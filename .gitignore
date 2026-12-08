@@ -1,0 +1,9 @@
+# --- junji: coding-agent & tool droppings ---
+# Managed by Yokai setup. These dirty the
+# tree but are never part of a phase's deliverable; leaving them tripped junji's
+# post-phase clean-tree check. Edit freely.
+.cursor/
+.DS_Store
+# Agent session handles (session ids) stay on this machine; never commit them.
+.koi/run/live-session.json*
+.koi/run/session-reuse/**/live.json*

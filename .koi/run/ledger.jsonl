@@ -1,0 +1,1 @@
+{"kind":"skip","phase":"P0","agent":"claude-personal","model":"opus","role":"plan","skip_reason":"unreachable","session_id":null,"tokens":null,"context_size":null,"cost_usd":null,"gate_passed":false,"advanced":false,"commit_made":false,"head_before":null,"head_after":null,"ended_at_unix":1796770383}

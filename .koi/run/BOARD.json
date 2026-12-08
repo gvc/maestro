@@ -1,0 +1,66 @@
+{
+  "nextAction": "/junji next",
+  "tasks": [
+    {
+      "id": "P0",
+      "title": "Task store and agent CLI",
+      "status": "done",
+      "description": "Go module `maestro` with `internal/store` (config.yml, Markdown task files, per-project flock, atomic byte-level edits) and `maestro comment` / `maestro done`. Bar green, also with -race; 30 parallel CLI processes kept all comments."
+    },
+    {
+      "id": "P1",
+      "title": "Tasks and Backlog views (read-only)",
+      "status": "todo",
+      "description": "depends_on: P0. Goal: `maestro` with no arguments starts the Bubble Tea v2 TUI. Views `1 Tasks` (grouped by task status: in progress, todo) and `2 Backlog`. Left/right cycles the project filter; up/down moves the selection. Detail area under one rule: title, ID, status, project, last comment. Re-read the store on a tick and refresh in place without moving the selection. Obey `.koi/run/DESIGN.md` in full: ANSI colors only, fixed columns, `…` truncation, `›` selection, glyph + word per state, key hints row. Read: `.koi/run/DESIGN.md`, `.koi/run/designs/01-alto-tui.md`. Acceptance: model tests drive keys and assert View output for grouping, filter, selection and truncation at 80 columns; a store change during a test refreshes the list and keeps the selected ID; no row wraps; verification bar green."
+    },
+    {
+      "id": "P2",
+      "title": "Create and move tasks in the TUI",
+      "status": "todo",
+      "description": "depends_on: P1. Goal: create and move tasks without leaving the TUI. A key opens an inline form: title, project (current filter preselected), optional description. The new task lands in the status of the active view (Tasks → todo, Backlog → backlog). Keys move the selected task between backlog and todo, and open its file in `$EDITOR` (TUI suspends, then resumes and re-reads). Every key appears in the hints row; obey `.koi/run/DESIGN.md`. Acceptance: model test creates a task and finds its file with the expected front matter; backlog ↔ todo rewrites only the status field; editor round trip tested with a fake `$EDITOR`; verification bar green."
+    },
+    {
+      "id": "P3",
+      "title": "Rex adapter",
+      "status": "todo",
+      "description": "depends_on: P0. Goal: one Go package drives Rex through the `rex` CLI. Learn the object model (session, window, block) from `rex --help`, `rex api`, `rex skill`; record it and the exact commands in NOTES. Operations: open a named tab in a per-project session that runs a command with env and working directory; focus a tab; open a split pane beside a tab running a command; close a tab; list live tabs with their IDs. Use only read-only commands (`rex ls`, `rex api` inspection) against the real Rex, to capture output fixtures into `testdata/`. Acceptance: tests run against a fake `rex` script in `testdata/` that logs its argv; each operation asserts the argv it sends; list parsing is tested on captured real output; tests never call the real Rex; verification bar green."
+    },
+    {
+      "id": "P4",
+      "title": "Agent state hooks",
+      "status": "todo",
+      "description": "depends_on: P1. Goal: Claude Code reports agent state to maestro. A `maestro hook` command reads the hook payload on stdin and writes `working`, `waiting` or `ready` for a task under `~/.maestro/` (record the file layout and how the hook knows its task ID in NOTES). A generator returns the settings JSON passed with `claude --settings`; it maps Claude Code hook events to states (record the map in NOTES) and calls the maestro binary by absolute path. The TUI shows agent state per row and in the detail area, glyph + word per `.koi/run/DESIGN.md` (working yellow `●`, ready green `✓`). Read: Claude Code hooks documentation (events, stdin payload); CONTEXT › Locked decisions (Agent state). Acceptance: test pipes a sample payload into `maestro hook` and finds the state file; generated settings JSON parses and names the expected events; TUI test renders each state with glyph and word; no user settings file is written; verification bar green."
+    },
+    {
+      "id": "P5",
+      "title": "Launch a task",
+      "status": "todo",
+      "description": "depends_on: P2, P3, P4. Goal: Enter on a todo or backlog task launches it. Order: create the git worktree and branch from the project repo (record path and branch naming in NOTES; alto uses `<repo>/.claude/worktrees/<id>` and `<user>/<id>-<title-slug>`); write the launch record (task, Rex tab, worktree, branch, Claude session ID) under `~/.maestro/` before the agent starts; open a Rex tab named after the task running `claude --session-id <uuid> --settings <hooks JSON>` with `CLAUDE_CONFIG_DIR` from the project, and `--permission-mode` only when the project sets it; pass the launch prompt (description, comments, work rules: one PR per task, task ID in commit and PR titles, tick checklist items, comment a summary with the PR link through `maestro comment`); set status in progress. Enter on a launched task focuses its tab. Never launch a second agent for a task with a live one. Read: `.koi/run/researches/01-alto.md` (launch prompt, naming). Acceptance: test with a real temporary git repo, fake `rex` and fake `claude` asserts worktree, branch, record contents, argv and env (`CLAUDE_CONFIG_DIR` set; no permission flag unless configured); second Enter focuses and does not relaunch; verification bar green."
+    },
+    {
+      "id": "P6",
+      "title": "PR split pane and merge",
+      "status": "todo",
+      "description": "depends_on: P5. Goal: review and merge without leaving maestro. Find the task's PR by branch with `gh pr view <branch> --json` (record fields in NOTES); show PR number, state and URL in the detail area. When agent state is ready and a PR exists, open a split pane beside the agent's tab showing the PR (record the pane command in NOTES), once per PR. A key opens the pane on demand. A merge key runs `gh pr merge` for that PR after a confirm step (record the merge method in NOTES). Obey `.koi/run/DESIGN.md`. Acceptance: tests with fake `gh` and fake `rex` cover no PR, open PR and merged PR; the split pane opens once; merge needs confirmation and sends the expected argv; verification bar green."
+    },
+    {
+      "id": "P7",
+      "title": "Done and cleanup",
+      "status": "todo",
+      "description": "depends_on: P6. Goal: a finished task leaves nothing behind. A task becomes done when `gh` reports its PR merged (checked on the refresh tick), on the `d` key, or after `maestro done`. Done triggers cleanup: close the Rex tab; remove the worktree only when `git status --porcelain` is empty; delete the local branch only when its PR is merged. A worktree with uncommitted work stays, and the task shows why. Cleanup progress is written to the launch record so an interrupted cleanup resumes. Read: CONTEXT › Locked decisions (Done). Acceptance: tests with a real temporary git repo, fake `rex` and fake `gh` cover merged PR → done → clean removal; the `d` key path; a dirty worktree kept with a visible reason; an interrupted cleanup resuming from the record; verification bar green."
+    },
+    {
+      "id": "P8",
+      "title": "Recovery on start",
+      "status": "todo",
+      "description": "depends_on: P7. Goal: killing the TUI loses no running work. On start, reconcile every launch record with Rex (tab alive), git (worktree present, clean or dirty) and `gh` (PR state). Show surviving agents with their state; run pending cleanup; show `stopped` for a recorded task whose agent is gone. Enter on a `stopped` task opens a new Rex tab running `claude --resume <session-id>` in the same worktree, with the same settings and env, and updates the record. Read: CONTEXT › Locked decisions (Recovery, No daemon). Acceptance: tests build records for each case (live tab, gone tab, missing worktree, merged PR with pending cleanup) and assert the reconciled view; resume argv uses the recorded session ID; a task with a live agent never gets a second one; verification bar green."
+    },
+    {
+      "id": "P9",
+      "title": "Live run on a scratch repo",
+      "status": "todo",
+      "gated": true,
+      "description": "GATED: explicit human go-ahead. depends_on: P8. Launches real Claude Code agents under the user's accounts, and opens and merges a real PR on a scratch GitHub repository that the human provides. Goal: prove the PLAN success criteria outside fakes. Steps: `go install ./cmd/maestro`; configure one project; create a task; press Enter; watch state go working → ready; review the PR in the split pane; merge; confirm cleanup; kill and reopen the TUI mid-run and confirm the agent survives. Acceptance: the human observes each step; results go in the phase Outcome; defects found are listed as follow-ups for `/junji iterate`; verification bar green."
+    }
+  ]
+}

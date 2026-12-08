@@ -1,0 +1,25 @@
+agent: claude
+model: opus
+sandbox:
+  enabled: false
+  backend: docker
+  image: ""
+model_mode: single
+tiers:
+  low:
+    - agent: claude-personal
+      model: opus
+  medium:
+    - agent: claude-personal
+      model: opus
+  high:
+    - agent: claude-personal
+      model: opus
+  ultra:
+    - agent: claude-personal
+      model: opus
+gate_review:
+  version: 2
+  bar_sha256: 4d9d8e3a4a2537d85286b10e87e17034626301772ff9bb5ddf7a5f405daf40a2
+  scripts: {}
+  environment_sha256: 4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145
