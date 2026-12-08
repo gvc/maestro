@@ -3,9 +3,15 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"maestro/internal/store"
 )
@@ -152,7 +158,6 @@ func TestErrors(t *testing.T) {
 		{"comment without ID", "", []string{"comment"}, 2, "needs a task ID"},
 		{"done without ID", "", []string{"done"}, 2, "exactly one task ID"},
 		{"unknown command", "", []string{"frobnicate"}, 2, `unknown command "frobnicate"`},
-		{"no command", "", nil, 2, "missing command"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -169,5 +174,66 @@ func TestHelp(t *testing.T) {
 	code, out, _ := e.run("", "--help")
 	if code != 0 || !strings.Contains(out, "maestro comment <ID>") {
 		t.Fatalf("exit %d, stdout %q", code, out)
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for one writer and one reader.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestNoArgsOpensTUI(t *testing.T) {
+	e := newEnv(t)
+	e.create(t, "maestro", "MAE", "Fix the login redirect")
+	in, typed := io.Pipe()
+	var out, errOut syncBuffer
+	exit := make(chan int, 1)
+	go func() { exit <- Main(nil, in, &out, &errOut, e.getenv) }()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(ansi.Strip(out.String()), "Fix the login redirect") {
+		if time.Now().After(deadline) {
+			t.Fatalf("TUI did not show the task; stdout %q, stderr %q", out.String(), errOut.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := io.WriteString(typed, "q"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-exit:
+		if code != 0 || errOut.String() != "" {
+			t.Fatalf("exit %d, stderr %q", code, errOut.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("TUI did not quit on q")
+	}
+	typed.Close()
+	if screen := ansi.Strip(out.String()); !strings.Contains(screen, "Tasks") || !strings.Contains(screen, "Backlog") {
+		t.Fatalf("stdout has no view tabs:\n%s", screen)
+	}
+}
+
+func TestNoArgsBadConfig(t *testing.T) {
+	e := newEnv(t)
+	if err := os.WriteFile(filepath.Join(e.home, store.ConfigFile), []byte("projects:\n  x:\n    bogus: 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := e.run("q")
+	if code != 1 || !strings.Contains(errOut, "config.yml") {
+		t.Fatalf("exit %d, stderr %q; want exit 1 naming config.yml", code, errOut)
 	}
 }

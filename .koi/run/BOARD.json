@@ -10,8 +10,8 @@
     {
       "id": "P1",
       "title": "Tasks and Backlog views (read-only)",
-      "status": "todo",
-      "description": "depends_on: P0. Goal: `maestro` with no arguments starts the Bubble Tea v2 TUI. Views `1 Tasks` (grouped by task status: in progress, todo) and `2 Backlog`. Left/right cycles the project filter; up/down moves the selection. Detail area under one rule: title, ID, status, project, last comment. Re-read the store on a tick and refresh in place without moving the selection. Obey `.koi/run/DESIGN.md` in full: ANSI colors only, fixed columns, `…` truncation, `›` selection, glyph + word per state, key hints row. Read: `.koi/run/DESIGN.md`, `.koi/run/designs/01-alto-tui.md`. Acceptance: model tests drive keys and assert View output for grouping, filter, selection and truncation at 80 columns; a store change during a test refreshes the list and keeps the selected ID; no row wraps; verification bar green."
+      "status": "done",
+      "description": "Read-only Bubble Tea v2 TUI: `maestro` opens views 1 Tasks / 2 Backlog with project filter, ID-keyed selection, detail area and 1s store reload, per DESIGN.md. Gate green (gofmt, vet, test incl. -race, build); 16 model tests + CLI end-to-end test."
     },
     {
       "id": "P2",

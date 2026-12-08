@@ -40,3 +40,17 @@ projects:
 - Status edits touch only the `status:` line; comments append to the file tail. Never re-render a whole task file (hand edits must survive).
 - Hidden files (`.lock`, temp files) live in project dirs; listing code must skip names that are not `<ID>.md`.
 - Store API: `Find`, `Get`, `List` (all projects; bad files skipped, errors joined), `Create(project, title, description, status)`, `SetStatus`, `AddComment`.
+
+### TUI (P1)
+
+- Package `internal/tui`. `tui.New(store, cfg)` builds the model; `tui.Run(m, in, out)` runs it. `cli.Main` with no arguments calls it: a missing `config.yml` is allowed (filter lists projects found on disk), an invalid one exits 1.
+- Deps (direct): `charm.land/bubbletea/v2` v2.2.0, `charm.land/lipgloss/v2` v2.1.1, `github.com/charmbracelet/x/ansi` v0.12.0.
+- `tui.Run` passes `tea.WithWindowSize(80, 24)`. A terminal output overrides it; a non-terminal output (tests) gets a 0×0 renderer without it.
+- Views live in the `views` table in `model.go` (key, name, statuses as groups). Tasks = in progress, todo; Backlog = backlog. Done tasks show nowhere yet.
+- Store reads run inside a `tea.Cmd`: `Init` loads, `loadedMsg` schedules `tickMsg` after `RefreshInterval` (1s), `tickMsg` loads again. P2 writes should also run in a `Cmd` and then reload.
+- Selection is a `(project, ID)` key, re-found after every load and key. If the task left the view, the row at the same index is selected.
+- Screen rows: tabs, project filter, dim hints, optional red `error:` line (joined `List` errors), scrolling list, dim rule, 3 detail lines (bold title; `ID · glyph status · project`; last comment `Jan 02 15:04  first line`). Constant `chromeRows`.
+- Row columns: marker 2, ID 8 + 1 gap, title (flex), project 12, created date `Jan 02` 6, gaps 2. `layout()` drops project, then date, when the title would be under 10 columns. P4 adds the agent-state column there.
+- Task status glyphs: backlog `◌`, todo `○`, in progress `◐`, done `✓` (green). No yellow: yellow `●` is reserved for agent `working` (P4).
+- Every line is cut to the width with `ansi.Truncate(…, "…")`. Text from task files goes through `clean()` (control characters → spaces).
+- Tests: drive `Update` with `tea.KeyPressMsg`; `refresh()` runs tick → load; assert `ansi.Strip(View().Content)`. The CLI end-to-end test feeds an `io.Pipe` and types `q` only after the first frame: a `q` read before the first frame quits with nothing drawn.

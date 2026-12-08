@@ -1,17 +1,20 @@
-// Package cli implements the maestro command line that agents use to write
-// back to their task.
+// Package cli implements the maestro command line: with no arguments it
+// opens the TUI; agents use its commands to write back to their task.
 package cli
 
 import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"strings"
 
 	"maestro/internal/store"
+	"maestro/internal/tui"
 )
 
 const usage = `usage:
+  maestro                          open the task list
   maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
   maestro done <ID>                mark the task done
 `
@@ -46,7 +49,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(
 
 func run(args []string, stdin io.Reader, stdout io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return usageError{"missing command"}
+		return runTUI(stdin, stdout, getenv)
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -85,6 +88,20 @@ func run(args []string, stdin io.Reader, stdout io.Writer, getenv func(string) s
 	default:
 		return usageError{fmt.Sprintf("unknown command %q", cmd)}
 	}
+}
+
+// runTUI opens the TUI on stdin and stdout. A missing config.yml is
+// allowed: the TUI then lists the projects found on disk.
+func runTUI(stdin io.Reader, stdout io.Writer, getenv func(string) string) error {
+	s, err := openStore(getenv)
+	if err != nil {
+		return err
+	}
+	cfg, err := store.LoadConfig(s.Home, getenv("HOME"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return tui.Run(tui.New(s, cfg), stdin, stdout)
 }
 
 func openStore(getenv func(string) string) (*store.Store, error) {
