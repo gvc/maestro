@@ -101,7 +101,7 @@ func runTUI(stdin io.Reader, stdout io.Writer, getenv func(string) string) error
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return tui.Run(tui.New(s, cfg), stdin, stdout)
+	return tui.Run(tui.New(s, cfg, getenv("EDITOR")), stdin, stdout)
 }
 
 func openStore(getenv func(string) string) (*store.Store, error) {

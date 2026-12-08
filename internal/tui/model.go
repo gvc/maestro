@@ -1,10 +1,14 @@
 // Package tui is maestro's terminal interface: the Tasks and Backlog views
-// over the task store.
+// over the task store, where the user creates, moves and edits tasks.
 package tui
 
 import (
+	"errors"
+	"fmt"
 	"io"
+	"os/exec"
 	"slices"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -21,12 +25,30 @@ type view struct {
 	key    string
 	name   string
 	groups []store.Status
+	// newStatus is the status of a task created in this view.
+	newStatus store.Status
+	// moveKey moves the selected task from moveFrom to moveTo.
+	moveKey          string
+	moveFrom, moveTo store.Status
 }
 
 var views = []view{
-	{"1", "Tasks", []store.Status{store.StatusInProgress, store.StatusTodo}},
-	{"2", "Backlog", []store.Status{store.StatusBacklog}},
+	{
+		key: "1", name: "Tasks",
+		groups:    []store.Status{store.StatusInProgress, store.StatusTodo},
+		newStatus: store.StatusTodo,
+		moveKey:   "b", moveFrom: store.StatusTodo, moveTo: store.StatusBacklog,
+	},
+	{
+		key: "2", name: "Backlog",
+		groups:    []store.Status{store.StatusBacklog},
+		newStatus: store.StatusBacklog,
+		moveKey:   "t", moveFrom: store.StatusBacklog, moveTo: store.StatusTodo,
+	},
 }
+
+// DefaultEditor opens task files when $EDITOR is empty.
+const DefaultEditor = "vi"
 
 // taskKey identifies a task across projects.
 type taskKey struct{ project, id string }
@@ -35,20 +57,45 @@ func keyOf(t store.Task) taskKey { return taskKey{t.Project, t.ID} }
 
 type tickMsg struct{}
 
+// loadedMsg is the result of one store read. gen is the write generation
+// when the read was requested; tick marks the reads of the refresh timer.
 type loadedMsg struct {
 	tasks []store.Task
 	err   error
+	gen   int
+	tick  bool
 }
 
-// Model is the TUI state. It reads the store on a timer and never writes.
+// wroteMsg reports a finished write: a create, a move or an editor run.
+type wroteMsg struct {
+	err    error
+	create bool       // the write was the form's create
+	task   store.Task // the created task
+}
+
+// execFunc runs an interactive command while the TUI is suspended.
+type execFunc func(*exec.Cmd, tea.ExecCallback) tea.Cmd
+
+// Model is the TUI state. It reads the store on a timer. Writes run in
+// commands and are followed by a fresh read.
 type Model struct {
-	store          *store.Store
-	configProjects []string
-	interval       time.Duration
+	store       *store.Store
+	config      []store.Project
+	interval    time.Duration
+	editor      string
+	execProcess execFunc
 
 	tasks   []store.Task
 	loadErr error
 	loaded  bool
+	// gen counts finished writes. A read requested before the last write
+	// finished is stale and dropped.
+	gen int
+
+	// actionErr is the error of the last key or write. The next key
+	// press clears it.
+	actionErr error
+	form      form
 
 	view     int
 	filter   string // project name; empty shows every project
@@ -60,13 +107,19 @@ type Model struct {
 }
 
 // New returns the TUI model for the store. The project filter offers the
-// projects of cfg and of every task on disk.
-func New(s *store.Store, cfg store.Config) Model {
-	m := Model{store: s, interval: RefreshInterval}
-	for _, p := range cfg.Projects {
-		m.configProjects = append(m.configProjects, p.Name)
+// projects of cfg and of every task on disk; new tasks go to projects of
+// cfg only. editor is the $EDITOR command line; empty means DefaultEditor.
+func New(s *store.Store, cfg store.Config, editor string) Model {
+	if strings.TrimSpace(editor) == "" {
+		editor = DefaultEditor
 	}
-	return m
+	return Model{
+		store:       s,
+		config:      cfg.Projects,
+		interval:    RefreshInterval,
+		editor:      editor,
+		execProcess: tea.ExecProcess,
+	}
 }
 
 // Default screen size, used until the terminal reports its size and when
@@ -87,13 +140,13 @@ func Run(m Model, in io.Reader, out io.Writer) error {
 	return err
 }
 
-// Init loads the tasks.
-func (m Model) Init() tea.Cmd { return loadTasks(m.store) }
+// Init loads the tasks and starts the refresh timer.
+func (m Model) Init() tea.Cmd { return loadTasks(m.store, m.gen, true) }
 
-func loadTasks(s *store.Store) tea.Cmd {
+func loadTasks(s *store.Store, gen int, tick bool) tea.Cmd {
 	return func() tea.Msg {
 		tasks, err := s.List()
-		return loadedMsg{tasks, err}
+		return loadedMsg{tasks, err, gen, tick}
 	}
 }
 
@@ -101,13 +154,18 @@ func tick(d time.Duration) tea.Cmd {
 	return tea.Tick(d, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
-// Update handles keys, window size and store reloads.
+// Update handles keys, paste, window size, store reloads and finished writes.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case tea.KeyPressMsg:
+		m.actionErr = nil
+		if m.form.open {
+			cmd = m.formKey(msg)
+			break
+		}
 		switch key := msg.String(); key {
 		case "q", "ctrl+c":
 			return m, tea.Quit
@@ -119,6 +177,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.move(-1)
 		case "down":
 			m.move(1)
+		case "n":
+			m.openForm()
+		case "e":
+			cmd = m.editSelected()
+		case views[m.view].moveKey:
+			cmd = m.moveSelected()
 		default:
 			for i, v := range views {
 				if key == v.key {
@@ -126,24 +190,169 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+	case tea.PasteMsg:
+		if m.form.open && !m.form.busy {
+			m.form.insert(msg.Content)
+		}
 	case tickMsg:
-		return m, loadTasks(m.store)
+		return m, loadTasks(m.store, m.gen, true)
 	case loadedMsg:
+		if msg.tick {
+			cmd = tick(m.interval)
+		}
+		if msg.gen < m.gen {
+			break // read before the last write finished
+		}
 		m.tasks, m.loadErr, m.loaded = msg.tasks, msg.err, true
 		if !slices.Contains(m.projects(), m.filter) {
 			m.filter = ""
 		}
 		m.reselect(m.selIndex)
-		cmd = tick(m.interval)
+	case wroteMsg:
+		m.gen++
+		if msg.err != nil {
+			m.actionErr = msg.err
+		}
+		if msg.create {
+			m.form.busy = false
+			if msg.err == nil {
+				m.form = form{}
+				m.selected = keyOf(msg.task)
+				if m.filter != "" && m.filter != msg.task.Project {
+					m.filter = msg.task.Project
+				}
+			}
+		}
+		cmd = loadTasks(m.store, m.gen, false)
 	}
 	m.clampScroll()
 	return m, cmd
 }
 
+// moveSelected moves the selected task with the active view's move key.
+func (m *Model) moveSelected() tea.Cmd {
+	t, ok := m.selectedTask()
+	if !ok {
+		return nil
+	}
+	v := views[m.view]
+	if t.Status != v.moveFrom {
+		m.actionErr = fmt.Errorf("%s is %s: only %s tasks move to %s",
+			t.ID, lookOf(t.Status).word, lookOf(v.moveFrom).word, lookOf(v.moveTo).word)
+		return nil
+	}
+	s, id, to := m.store, t.ID, v.moveTo
+	return func() tea.Msg { return wroteMsg{err: s.SetStatus(id, to)} }
+}
+
+// editSelected opens the selected task's file in the editor. The TUI
+// suspends until the editor exits, then reads the store again.
+func (m Model) editSelected() tea.Cmd {
+	t, ok := m.selectedTask()
+	if !ok {
+		return nil
+	}
+	return m.execProcess(editorCommand(m.editor, m.store.TaskPath(t.Project, t.ID)), func(err error) tea.Msg {
+		if err != nil {
+			err = fmt.Errorf("editor: %w", err)
+		}
+		return wroteMsg{err: err}
+	})
+}
+
+// editorCommand runs the editor command line through sh, so it may carry
+// arguments, with path as its last argument.
+func editorCommand(editor, path string) *exec.Cmd {
+	return exec.Command("sh", "-c", editor+` "$1"`, "sh", path)
+}
+
+// openForm opens the new-task form for the status of the active view.
+func (m *Model) openForm() {
+	if len(m.config) == 0 {
+		m.actionErr = errors.New("no projects in config.yml: add one to create tasks")
+		return
+	}
+	m.form = form{open: true, status: views[m.view].newStatus, project: m.preselectedProject()}
+}
+
+// preselectedProject returns the index in m.config of the filter's
+// project, else of the selected task's project, else 0.
+func (m Model) preselectedProject() int {
+	names := []string{m.filter}
+	if t, ok := m.selectedTask(); ok {
+		names = append(names, t.Project)
+	}
+	for _, name := range names {
+		i := slices.IndexFunc(m.config, func(p store.Project) bool { return p.Name == name })
+		if i >= 0 {
+			return i
+		}
+	}
+	return 0
+}
+
+// formKey handles a key while the form is open.
+func (m *Model) formKey(msg tea.KeyPressMsg) tea.Cmd {
+	f := &m.form
+	key := msg.String()
+	if key == "ctrl+c" {
+		return tea.Quit
+	}
+	if f.busy {
+		return nil
+	}
+	switch key {
+	case "esc":
+		m.form = form{}
+	case "enter":
+		return m.submitForm()
+	case "tab", "down":
+		f.focus = (f.focus + 1) % fieldCount
+	case "shift+tab", "up":
+		f.focus = (f.focus + fieldCount - 1) % fieldCount
+	case "left", "right":
+		if f.focus == fieldProject {
+			delta := 1
+			if key == "left" {
+				delta = -1
+			}
+			n := len(m.config)
+			f.project = (f.project + delta + n) % n
+		}
+	case "backspace":
+		f.deleteLast()
+	default:
+		if msg.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModMeta|tea.ModSuper|tea.ModHyper) == 0 {
+			f.insert(msg.Text)
+		}
+	}
+	return nil
+}
+
+// submitForm creates the task of the form in a command. The form stays
+// open, ignoring keys, until the create finishes.
+func (m *Model) submitForm() tea.Cmd {
+	f := &m.form
+	title := strings.TrimSpace(f.title)
+	if title == "" {
+		m.actionErr = errors.New("title is required")
+		return nil
+	}
+	f.busy = true
+	s, p, description, status := m.store, m.config[f.project], f.description, f.status
+	return func() tea.Msg {
+		t, err := s.Create(p, title, description, status)
+		return wroteMsg{err: err, create: true, task: t}
+	}
+}
+
 // projects returns the sorted names of the configured projects and of the
 // projects that hold tasks.
 func (m Model) projects() []string {
-	ps := slices.Clone(m.configProjects)
+	var ps []string
+	for _, p := range m.config {
+		ps = append(ps, p.Name)
+	}
 	for _, t := range m.tasks {
 		ps = append(ps, t.Project)
 	}
@@ -262,10 +471,21 @@ const (
 func (m Model) listHeight() int {
 	_, h := m.size()
 	h -= chromeRows
-	if m.loadErr != nil {
+	if m.errText() != "" {
 		h--
 	}
 	return max(h, minListRows)
+}
+
+// errText is the action error and the load error on one line, or "".
+func (m Model) errText() string {
+	var parts []string
+	for _, err := range []error{m.actionErr, m.loadErr} {
+		if err != nil {
+			parts = append(parts, err.Error())
+		}
+	}
+	return strings.ReplaceAll(strings.Join(parts, "\n"), "\n", "; ")
 }
 
 // clampScroll moves the list window so the selected row is visible, with

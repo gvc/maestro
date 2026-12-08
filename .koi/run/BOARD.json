@@ -16,8 +16,8 @@
     {
       "id": "P2",
       "title": "Create and move tasks in the TUI",
-      "status": "todo",
-      "description": "depends_on: P1. Goal: create and move tasks without leaving the TUI. A key opens an inline form: title, project (current filter preselected), optional description. The new task lands in the status of the active view (Tasks → todo, Backlog → backlog). Keys move the selected task between backlog and todo, and open its file in `$EDITOR` (TUI suspends, then resumes and re-reads). Every key appears in the hints row; obey `.koi/run/DESIGN.md`. Acceptance: model test creates a task and finds its file with the expected front matter; backlog ↔ todo rewrites only the status field; editor round trip tested with a fake `$EDITOR`; verification bar green."
+      "status": "done",
+      "description": "TUI writes: n form creates a task in the view's status (config projects); b/t move todo↔backlog rewriting only status:; e runs $EDITOR via tea.ExecProcess and re-reads. Writes reload by generation, no second timer. Gate green (incl. -race); 19 new tui tests; vi round trip checked under script."
     },
     {
       "id": "P3",

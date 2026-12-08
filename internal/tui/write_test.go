@@ -1,0 +1,543 @@
+package tui
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"maestro/internal/store"
+)
+
+// settle runs cmd and feeds each resulting message back into the model
+// until no command is left. It must not meet a timer: a write is followed
+// by one read and no new refresh tick.
+func settle(t *testing.T, m Model, cmd tea.Cmd) Model {
+	t.Helper()
+	for range 10 {
+		if cmd == nil {
+			return m
+		}
+		msg := cmd()
+		if loaded, ok := msg.(loadedMsg); ok && loaded.tick {
+			t.Fatal("a write started a second refresh timer")
+		}
+		m, cmd = update(t, m, msg)
+	}
+	t.Fatal("commands did not settle")
+	return m
+}
+
+// pressRun presses one key and settles the command it returns.
+func pressRun(t *testing.T, m Model, k string) Model {
+	t.Helper()
+	m, cmd := update(t, m, key(k))
+	return settle(t, m, cmd)
+}
+
+func typeText(t *testing.T, m Model, s string) Model {
+	t.Helper()
+	for _, r := range s {
+		m, _ = update(t, m, tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	return m
+}
+
+func taskFiles(t *testing.T, s *store.Store) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(s.Home, store.ProjectsDir, "*", "*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func detail(m Model) []string {
+	lines := screen(m)
+	return lines[len(lines)-detailRows:]
+}
+
+func TestHintsListEveryKey(t *testing.T) {
+	s, cfg := fixture(t)
+	m := open(t, s, cfg, 80, 24)
+	want := "3 tasks · ←/→ project  ↑/↓ select  1/2 view  n new  b backlog  e edit  q quit"
+	if got := screen(m)[2]; got != want {
+		t.Errorf("Tasks hints =\n%q\nwant\n%q", got, want)
+	}
+	m = press(t, m, "2")
+	want = "1 task · ←/→ project  ↑/↓ select  1/2 view  n new  t todo  e edit  q quit"
+	if got := screen(m)[2]; got != want {
+		t.Errorf("Backlog hints =\n%q\nwant\n%q", got, want)
+	}
+	m = press(t, m, "n")
+	want = "new backlog task · tab field  ←/→ project  enter create  esc cancel"
+	if got := screen(m)[2]; got != want {
+		t.Errorf("form hints =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestCreateTaskFromForm(t *testing.T) {
+	s, cfg := fixture(t)
+	m := press(t, open(t, s, cfg, 80, 24), "n")
+	if got := detail(m); got[0] != "› Title        required" || got[1] != "  Project      maestro  quiet  workbench" || got[2] != "  Description  optional" {
+		t.Fatalf("empty form =\n%s", strings.Join(got, "\n"))
+	}
+	m = typeText(t, m, "Add a create form")
+	m = press(t, m, "tab", "right", "tab") // project quiet, then description
+	m = typeText(t, m, "One line about it.")
+	if got := detail(m); got[0] != "  Title        Add a create form" || got[2] != "› Description  One line about it." {
+		t.Fatalf("filled form =\n%s", strings.Join(got, "\n"))
+	}
+	m = pressRun(t, m, "enter")
+
+	path := s.TaskPath("quiet", "QUI-1")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "---\ntitle: Add a create form\nstatus: todo\nproject: quiet\ncreated: 2026-12-08T18:30:00-03:00\n---\n\nOne line about it.\n"
+	if string(data) != want {
+		t.Errorf("%s =\n%s\nwant\n%s", path, data, want)
+	}
+	if m.form.open {
+		t.Error("form still open after create")
+	}
+	if sel := selectedLine(t, m); !strings.Contains(sel, "QUI-1") {
+		t.Errorf("selected = %q, want the new task", sel)
+	}
+	if got := detail(m)[1]; got != "QUI-1 · ○ todo · quiet" {
+		t.Errorf("detail meta = %q", got)
+	}
+	checkWidths(t, m, 80, 24)
+}
+
+func TestCreateInBacklogView(t *testing.T) {
+	s, cfg := fixture(t)
+	m := press(t, open(t, s, cfg, 80, 24), "2", "n")
+	m = typeText(t, m, "Someday")
+	m = pressRun(t, m, "enter")
+	task, err := s.Get("MAE-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Status != store.StatusBacklog || task.Title != "Someday" || task.Project != "maestro" || task.Description != "" {
+		t.Errorf("created %+v", task)
+	}
+	indexOf(t, screen(m), "◌ Backlog 2")
+	if sel := selectedLine(t, m); !strings.Contains(sel, "MAE-5") {
+		t.Errorf("selected = %q", sel)
+	}
+}
+
+func TestFormPreselectsProject(t *testing.T) {
+	s, cfg := fixture(t)
+	formProject := func(m Model) string { return m.config[m.form.project].Name }
+
+	m := press(t, open(t, s, cfg, 80, 24), "down", "down", "n") // WOR-1 selected, filter All
+	if got := formProject(m); got != "workbench" {
+		t.Errorf("filter All: preselected %q, want the selected task's project", got)
+	}
+
+	m = press(t, open(t, s, cfg, 80, 24), "right", "right", "n") // filter quiet, no tasks
+	if got := formProject(m); got != "quiet" {
+		t.Errorf("filter quiet: preselected %q", got)
+	}
+	raw := strings.Split(m.View().Content, "\n")
+	if line := raw[len(raw)-2]; !strings.Contains(line, styleAccent.Render("quiet")) {
+		t.Errorf("chosen project is not the accent color: %q", line)
+	}
+
+	// Change the project in the form: the filter follows the new task.
+	m = typeText(t, m, "Elsewhere")
+	m = press(t, m, "tab", "left") // maestro
+	m = pressRun(t, m, "enter")
+	if m.filter != "maestro" {
+		t.Errorf("filter = %q, want maestro", m.filter)
+	}
+	if sel := selectedLine(t, m); !strings.Contains(sel, "Elsewhere") {
+		t.Errorf("selected = %q", sel)
+	}
+}
+
+func TestFormPreselectsFirstWhenFilterIsNotConfigured(t *testing.T) {
+	s, cfg := fixture(t)
+	cfg.Projects = cfg.Projects[1:] // quiet, workbench; maestro only on disk
+	m := press(t, open(t, s, cfg, 80, 24), "right", "n")
+	if m.filter != "maestro" {
+		t.Fatalf("filter = %q", m.filter)
+	}
+	if got := m.config[m.form.project].Name; got != "quiet" {
+		t.Errorf("preselected %q, want the first configured project", got)
+	}
+}
+
+func TestFormRequiresTitleAndCancels(t *testing.T) {
+	s, cfg := fixture(t)
+	before := taskFiles(t, s)
+	m := press(t, open(t, s, cfg, 80, 24), "n")
+	m = typeText(t, m, "   ")
+	m, cmd := update(t, m, key("enter"))
+	if cmd != nil {
+		t.Fatal("enter with a blank title returned a command")
+	}
+	if got := screen(m)[3]; got != "error: title is required" {
+		t.Errorf("error line = %q", got)
+	}
+	if !m.form.open {
+		t.Fatal("form closed on a blank title")
+	}
+	checkWidths(t, m, 80, 24)
+
+	m = press(t, m, "esc")
+	if m.form.open {
+		t.Error("esc did not close the form")
+	}
+	if got := screen(m)[3]; strings.HasPrefix(got, "error:") {
+		t.Errorf("error line stayed after the next key: %q", got)
+	}
+	if got := detail(m)[0]; got != "Fix the login redirect" {
+		t.Errorf("detail after cancel = %q", got)
+	}
+	if after := taskFiles(t, s); !slices.Equal(before, after) {
+		t.Errorf("files changed: %q → %q", before, after)
+	}
+}
+
+func TestFormTakesListKeysAsText(t *testing.T) {
+	s, cfg := fixture(t)
+	m := press(t, open(t, s, cfg, 80, 24), "n")
+	for _, k := range []string{"q", "1", "2", "n", "e", "b", "t"} {
+		var cmd tea.Cmd
+		m, cmd = update(t, m, key(k))
+		if cmd != nil {
+			t.Fatalf("%q in the form returned a command", k)
+		}
+	}
+	m, _ = update(t, m, tea.KeyPressMsg{Code: ' ', Text: " "})
+	m = typeText(t, m, "x")
+	if m.form.title != "q12nebt x" || m.view != 0 {
+		t.Errorf("title %q, view %d", m.form.title, m.view)
+	}
+	_, cmd := update(t, m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	if cmd == nil {
+		t.Fatal("ctrl+c in the form: no command")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Error("ctrl+c in the form does not quit")
+	}
+}
+
+func TestFormFocusAndEditing(t *testing.T) {
+	s, cfg := fixture(t)
+	m := press(t, open(t, s, cfg, 80, 24), "n")
+	m = press(t, m, "shift+tab")
+	if m.form.focus != fieldDescription {
+		t.Fatalf("shift+tab from title: focus %d", m.form.focus)
+	}
+	m = press(t, m, "up", "up", "down")
+	if m.form.focus != fieldProject {
+		t.Fatalf("focus %d, want project", m.form.focus)
+	}
+	m = typeText(t, m, "ignored")
+	m = press(t, m, "up")
+	m = typeText(t, m, "café👍🏽")
+	m = press(t, m, "backspace")
+	if m.form.title != "café" {
+		t.Errorf("backspace left %q", m.form.title)
+	}
+	m, _ = update(t, m, tea.PasteMsg{Content: " line one\r\nline\ttwo\n"})
+	if m.form.title != "café line one line two " || m.form.description != "" {
+		t.Errorf("after paste: title %q, description %q", m.form.title, m.form.description)
+	}
+	m = press(t, m, "right") // not on the project field: no change
+	if m.form.project != 0 {
+		t.Errorf("right on the title moved the project to %d", m.form.project)
+	}
+}
+
+func TestFormCursor(t *testing.T) {
+	s, cfg := fixture(t)
+	m := open(t, s, cfg, 80, 24)
+	if m.View().Cursor != nil {
+		t.Error("cursor shown with the form closed")
+	}
+	m = typeText(t, press(t, m, "n"), "abc")
+	c := m.View().Cursor
+	if c == nil {
+		t.Fatal("no cursor in the title field")
+	}
+	if c.X != formValueCol+3 || c.Y != 21 || c.Blink {
+		t.Errorf("cursor at %d,%d blink %v; want %d,21 steady", c.X, c.Y, c.Blink, formValueCol+3)
+	}
+	m = press(t, m, "tab")
+	if m.View().Cursor != nil {
+		t.Error("cursor shown on the project field")
+	}
+	m = press(t, m, "tab")
+	if c := m.View().Cursor; c == nil || c.X != formValueCol || c.Y != 23 {
+		t.Errorf("description cursor = %+v, want %d,23", c, formValueCol)
+	}
+}
+
+func TestFormLongTitleShowsItsEnd(t *testing.T) {
+	s, cfg := fixture(t)
+	for _, width := range []int{80, 24} {
+		m := press(t, open(t, s, cfg, width, 12), "n")
+		m = typeText(t, m, strings.Repeat("abcdefghij", 10)+"END")
+		checkWidths(t, m, width, 12)
+		title := detail(m)[0]
+		if !strings.HasSuffix(title, "END") || !strings.Contains(title, "…") {
+			t.Errorf("width %d: title line = %q", width, title)
+		}
+		if c := m.View().Cursor; c == nil || c.X > width-1 {
+			t.Errorf("width %d: cursor = %+v", width, c)
+		}
+		for _, seq := range []string{"38;5;", "48;5;", "38;2;", "48;2;"} {
+			if strings.Contains(m.View().Content, seq) {
+				t.Errorf("form uses a 256-color or true-color sequence %q", seq)
+			}
+		}
+	}
+}
+
+func TestNewWithoutConfiguredProjects(t *testing.T) {
+	s, _ := fixture(t)
+	m := press(t, open(t, s, store.Config{}, 80, 24), "n")
+	if m.form.open {
+		t.Fatal("form opened with no configured project")
+	}
+	if got := screen(m)[3]; got != "error: no projects in config.yml: add one to create tasks" {
+		t.Errorf("error line = %q", got)
+	}
+	checkWidths(t, m, 80, 24)
+}
+
+const handWritten = `---
+title: Hand written
+# a comment kept as is
+status:   todo
+project: maestro
+created: 2026-12-08T18:30:00-03:00
+owner: someone
+---
+
+Some description.
+
+## Comments
+
+### 2026-12-08T18:30:00-03:00
+
+status: todo in a comment stays.
+`
+
+func TestMoveRewritesOnlyStatus(t *testing.T) {
+	s := newStore(t)
+	dir := filepath.Join(s.Home, store.ProjectsDir, "maestro")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "MAE-1.md")
+	if err := os.WriteFile(path, []byte(handWritten), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := store.Config{Projects: []store.Project{maestro}}
+	m := open(t, s, cfg, 80, 24)
+
+	m = pressRun(t, m, "b")
+	want := strings.Replace(handWritten, "status:   todo\n", "status: backlog\n", 1)
+	if got := string(readFile(t, path)); got != want {
+		t.Fatalf("after b:\n%s\nwant\n%s", got, want)
+	}
+	if got := screen(m)[3]; got != "No tasks" {
+		t.Errorf("Tasks view after b: first list line = %q", got)
+	}
+
+	m = pressRun(t, press(t, m, "2"), "t")
+	want = strings.Replace(handWritten, "status:   todo\n", "status: todo\n", 1)
+	if got := string(readFile(t, path)); got != want {
+		t.Fatalf("after t:\n%s\nwant\n%s", got, want)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("permissions after moves: %v %v", info.Mode(), err)
+	}
+	m = press(t, m, "1")
+	if sel := selectedLine(t, m); !strings.Contains(sel, "MAE-1") {
+		t.Errorf("back in Tasks: selected = %q", sel)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestMoveSelectsNextRow(t *testing.T) {
+	s, cfg := fixture(t)
+	m := press(t, open(t, s, cfg, 80, 24), "down") // MAE-1, todo
+	m = pressRun(t, m, "b")
+	if sel := selectedLine(t, m); !strings.Contains(sel, "WOR-1") {
+		t.Errorf("selected = %q, want the row that took MAE-1's place", sel)
+	}
+	indexOf(t, screen(m), "○ Todo 1")
+	if got, _ := s.Get("MAE-1"); got.Status != store.StatusBacklog {
+		t.Errorf("MAE-1 status = %s", got.Status)
+	}
+}
+
+func TestMoveRefusesInProgress(t *testing.T) {
+	s, cfg := fixture(t)
+	m := open(t, s, cfg, 80, 24) // MAE-2, in progress
+	before := readFile(t, s.TaskPath("maestro", "MAE-2"))
+	m, cmd := update(t, m, key("b"))
+	if cmd != nil {
+		t.Fatal("b on an in-progress task returned a command")
+	}
+	if got := screen(m)[3]; got != "error: MAE-2 is in progress: only todo tasks move to backlog" {
+		t.Errorf("error line = %q", got)
+	}
+	checkWidths(t, m, 80, 24)
+	if after := readFile(t, s.TaskPath("maestro", "MAE-2")); after != before {
+		t.Error("MAE-2 file changed")
+	}
+	m = press(t, m, "down")
+	if got := screen(m)[3]; strings.HasPrefix(got, "error:") {
+		t.Errorf("error stayed after the next key: %q", got)
+	}
+}
+
+func TestMoveKeyBelongsToItsView(t *testing.T) {
+	s, cfg := fixture(t)
+	m := press(t, open(t, s, cfg, 80, 24), "down") // MAE-1, todo
+	if _, cmd := update(t, m, key("t")); cmd != nil {
+		t.Error("t in the Tasks view returned a command")
+	}
+	m = press(t, m, "2") // MAE-3, backlog
+	if _, cmd := update(t, m, key("b")); cmd != nil {
+		t.Error("b in the Backlog view returned a command")
+	}
+	m = press(t, m, "right", "right") // quiet: no tasks
+	for _, k := range []string{"t", "e"} {
+		if _, cmd := update(t, m, key(k)); cmd != nil {
+			t.Errorf("%s with no selected task returned a command", k)
+		}
+	}
+}
+
+func TestStaleLoadAfterWriteIsDropped(t *testing.T) {
+	s, cfg := fixture(t)
+	m := press(t, open(t, s, cfg, 80, 24), "down") // MAE-1, todo
+	m, load := update(t, m, tickMsg{})
+	stale := load() // reads MAE-1 as todo
+
+	m, write := update(t, m, key("b"))
+	m, reload := update(t, m, write())
+	m, next := update(t, m, stale)
+	if next == nil {
+		t.Error("a dropped timer read did not schedule the next tick")
+	}
+	m, next = update(t, m, reload())
+	if next != nil {
+		t.Error("the read after a write scheduled a tick")
+	}
+	notOnScreen(t, m, "MAE-1")
+
+	// A stale read that arrives first is replaced by the fresh one.
+	m = press(t, m, "2") // MAE-1, MAE-3 in backlog
+	m, load = update(t, m, tickMsg{})
+	stale = load()
+	m, write = update(t, m, key("t"))
+	m, reload = update(t, m, write())
+	m, _ = update(t, m, reload())
+	m, _ = update(t, m, stale)
+	if got := screen(m); strings.Contains(strings.Join(got, "\n"), "MAE-1 ") {
+		t.Errorf("stale read brought MAE-1 back to the backlog:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// fakeEditor writes a shell script that logs its arguments, one per line,
+// then replaces the file named by its last argument with content and exits
+// with code.
+func fakeEditor(t *testing.T, content string, code int) (script, argvLog string) {
+	t.Helper()
+	dir := t.TempDir()
+	argvLog = filepath.Join(dir, "argv")
+	src := filepath.Join(dir, "content.md")
+	if err := os.WriteFile(src, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script = filepath.Join(dir, "fake-editor")
+	body := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > '%s'\nfor last in \"$@\"; do :; done\ncat '%s' > \"$last\"\nexit %d\n", argvLog, src, code)
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return script, argvLog
+}
+
+// runNow stands in for tea.ExecProcess: it runs the command at once, with
+// no terminal to hand over.
+func runNow(c *exec.Cmd, fn tea.ExecCallback) tea.Cmd {
+	return func() tea.Msg { return fn(c.Run()) }
+}
+
+const editedTask = "---\ntitle: Edited title\nstatus: in-progress\nproject: maestro\n---\n\nNew description.\n"
+
+func TestEditorRoundTrip(t *testing.T) {
+	s, cfg := fixture(t)
+	script, argvLog := fakeEditor(t, editedTask, 0)
+	m := New(s, cfg, script+" --wait")
+	m.execProcess = runNow
+	m = start(t, m, 80, 24) // MAE-2 selected
+
+	m = pressRun(t, m, "e")
+	want := "--wait\n" + s.TaskPath("maestro", "MAE-2") + "\n"
+	if got := readFile(t, argvLog); got != want {
+		t.Errorf("editor argv =\n%s\nwant\n%s", got, want)
+	}
+	if got := detail(m)[0]; got != "Edited title" {
+		t.Errorf("detail title after edit = %q", got)
+	}
+	if sel := selectedLine(t, m); !strings.Contains(sel, "MAE-2") || !strings.Contains(sel, "Edited title") {
+		t.Errorf("selected = %q", sel)
+	}
+}
+
+func TestEditorFailureShowsError(t *testing.T) {
+	s, cfg := fixture(t)
+	script, _ := fakeEditor(t, editedTask, 3)
+	m := New(s, cfg, script)
+	m.execProcess = runNow
+	m = pressRun(t, start(t, m, 80, 24), "e")
+	if got := screen(m)[3]; got != "error: editor: exit status 3" {
+		t.Errorf("error line = %q", got)
+	}
+	if got := detail(m)[0]; got != "Edited title" {
+		t.Errorf("the TUI did not re-read after a failed editor: %q", got)
+	}
+}
+
+func TestEditorDefaultsToVi(t *testing.T) {
+	s, cfg := fixture(t)
+	var ran *exec.Cmd
+	m := New(s, cfg, "  ")
+	m.execProcess = func(c *exec.Cmd, fn tea.ExecCallback) tea.Cmd {
+		ran = c
+		return func() tea.Msg { return fn(nil) }
+	}
+	m = pressRun(t, start(t, m, 80, 24), "e")
+	if ran == nil {
+		t.Fatal("e ran no command")
+	}
+	want := []string{"sh", "-c", `vi "$1"`, "sh", s.TaskPath("maestro", "MAE-2")}
+	if !slices.Equal(ran.Args, want) {
+		t.Errorf("editor command = %q, want %q", ran.Args, want)
+	}
+}

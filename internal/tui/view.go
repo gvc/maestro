@@ -57,19 +57,21 @@ func layout(width int) columns {
 	return c
 }
 
-// View renders the screen. Every line fits the terminal width.
+// View renders the screen. Every line fits the terminal width. The
+// terminal cursor shows only in a text field of the form.
 func (m Model) View() tea.View {
-	v := tea.NewView(m.render())
+	content, cursor := m.render()
+	v := tea.NewView(content)
 	v.AltScreen = true
 	v.WindowTitle = "maestro"
+	v.Cursor = cursor
 	return v
 }
 
-func (m Model) render() string {
+func (m Model) render() (string, *tea.Cursor) {
 	width, _ := m.size()
 	lines := []string{m.tabsLine(), m.filterLine(), m.hintsLine()}
-	if m.loadErr != nil {
-		msg := strings.ReplaceAll(m.loadErr.Error(), "\n", "; ")
+	if msg := m.errText(); msg != "" {
 		lines = append(lines, styleDanger.Render(clean("error: "+msg)))
 	}
 
@@ -83,12 +85,22 @@ func (m Model) render() string {
 	}
 
 	lines = append(lines, styleMuted.Render(strings.Repeat("─", width)))
-	lines = append(lines, m.detailLines()...)
+	var cursor *tea.Cursor
+	if m.form.open {
+		form, x := m.formLines(width)
+		if x >= 0 {
+			cursor = tea.NewCursor(min(x, width-1), len(lines)+int(m.form.focus))
+			cursor.Blink = false
+		}
+		lines = append(lines, form...)
+	} else {
+		lines = append(lines, m.detailLines()...)
+	}
 
 	for i, l := range lines {
 		lines[i] = ansi.Truncate(l, width, ellipsis)
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, "\n"), cursor
 }
 
 func (m Model) tabsLine() string {
@@ -104,8 +116,10 @@ func (m Model) filterLine() string {
 	for _, p := range m.projects() {
 		entries = append(entries, choice(p, p == m.filter))
 	}
-	return strings.Join(entries, "  ")
+	return strings.Join(entries, choiceGap)
 }
+
+const choiceGap = "  "
 
 // choice renders a tab or filter entry: blue when active, dim otherwise.
 func choice(s string, active bool) string {
@@ -115,14 +129,27 @@ func choice(s string, active bool) string {
 	return styleMuted.Render(s)
 }
 
+// hintsLine lists every key of the current mode: the task list of the
+// active view, or the form.
 func (m Model) hintsLine() string {
+	if m.form.open {
+		return styleMuted.Render("new " + lookOf(m.form.status).word + " task · " +
+			strings.Join([]string{"tab field", "←/→ project", "enter create", "esc cancel"}, hintGap))
+	}
 	n := len(m.rows())
 	count := fmt.Sprintf("%d tasks", n)
 	if n == 1 {
 		count = "1 task"
 	}
-	return styleMuted.Render(count + " · ←/→ project · ↑/↓ select · 1/2 view · q quit")
+	v := views[m.view]
+	keys := []string{
+		"←/→ project", "↑/↓ select", "1/2 view", "n new",
+		v.moveKey + " " + lookOf(v.moveTo).word, "e edit", "q quit",
+	}
+	return styleMuted.Render(count + " · " + strings.Join(keys, hintGap))
 }
+
+const hintGap = "  "
 
 func (m Model) listLines(width int) []string {
 	if !m.loaded {
@@ -198,6 +225,64 @@ func (m Model) detailLines() []string {
 		last = styleMuted.Render(formatTime(c.Time, dateLong)) + "  " + styleText.Render(clean(firstLine(c.Text)))
 	}
 	return []string{styleTitle.Render(clean(t.Title)), meta, last}
+}
+
+// Form layout: marker, label column, then the value.
+const (
+	formLabelWidth = 13 // "Description" and a gap
+	formValueCol   = markerWidth + formLabelWidth
+)
+
+var fieldLabels = [fieldCount]string{"Title", "Project", "Description"}
+
+// formLines renders the new-task form in the detail area, one line per
+// field. x is the cursor column after the focused text, or -1 when the
+// focus is on the project field.
+func (m Model) formLines(width int) (lines []string, x int) {
+	f := m.form
+	x = -1
+	avail := max(width-formValueCol-1, 1) // one cell for the cursor
+	for i := range fieldCount {
+		mark := " "
+		if i == f.focus {
+			mark = marker
+		}
+		line := styleText.Render(fit(mark, markerWidth)) + styleMuted.Render(fit(fieldLabels[i], formLabelWidth))
+		switch i {
+		case fieldProject:
+			names := make([]string, len(m.config))
+			for j, p := range m.config {
+				names[j] = choice(p.Name, j == f.project)
+			}
+			line += strings.Join(names, choiceGap)
+		default:
+			value, placeholder := f.title, "required"
+			if i == fieldDescription {
+				value, placeholder = f.description, "optional"
+			}
+			shown := tail(value, avail)
+			if shown == "" {
+				line += styleMuted.Render(placeholder)
+			} else {
+				line += styleText.Render(shown)
+			}
+			if i == f.focus {
+				x = formValueCol + ansi.StringWidth(shown)
+			}
+		}
+		lines = append(lines, line)
+	}
+	return lines, x
+}
+
+// tail returns s when it fits in width columns, else its end after "…",
+// so the end of a long field stays next to the cursor.
+func tail(s string, width int) string {
+	w := ansi.StringWidth(s)
+	if w <= width {
+		return s
+	}
+	return ansi.TruncateLeft(s, w-width+1, ellipsis)
 }
 
 // fit truncates s to width columns with an ellipsis, then pads it with

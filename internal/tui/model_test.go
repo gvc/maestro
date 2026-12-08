@@ -61,22 +61,36 @@ func refresh(t *testing.T, m Model) Model {
 // open builds a loaded model at the given size.
 func open(t *testing.T, s *store.Store, cfg store.Config, width, height int) Model {
 	t.Helper()
-	m := New(s, cfg)
+	return start(t, New(s, cfg, ""), width, height)
+}
+
+// start sizes m and runs its first load.
+func start(t *testing.T, m Model, width, height int) Model {
+	t.Helper()
 	m, _ = update(t, m, tea.WindowSizeMsg{Width: width, Height: height})
 	m, _ = update(t, m, m.Init()())
 	return m
 }
 
-var keyCodes = map[string]rune{"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft, "right": tea.KeyRight}
+var keyCodes = map[string]rune{
+	"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft, "right": tea.KeyRight,
+	"enter": tea.KeyEnter, "esc": tea.KeyEscape, "tab": tea.KeyTab, "backspace": tea.KeyBackspace,
+}
+
+func key(k string) tea.KeyPressMsg {
+	if k == "shift+tab" {
+		return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	}
+	if code, ok := keyCodes[k]; ok {
+		return tea.KeyPressMsg{Code: code}
+	}
+	return tea.KeyPressMsg{Code: rune(k[0]), Text: k}
+}
 
 func press(t *testing.T, m Model, keys ...string) Model {
 	t.Helper()
 	for _, k := range keys {
-		msg := tea.KeyPressMsg{Code: keyCodes[k]}
-		if msg.Code == 0 {
-			msg = tea.KeyPressMsg{Code: rune(k[0]), Text: k}
-		}
-		m, _ = update(t, m, msg)
+		m, _ = update(t, m, key(k))
 	}
 	return m
 }
@@ -469,7 +483,7 @@ func TestQuit(t *testing.T) {
 
 func TestBeforeFirstLoad(t *testing.T) {
 	s, cfg := fixture(t)
-	m := New(s, cfg)
+	m := New(s, cfg, "")
 	if got := screen(m)[3]; got != "Loading…" {
 		t.Errorf("first list line = %q", got)
 	}

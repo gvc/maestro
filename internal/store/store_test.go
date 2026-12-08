@@ -97,6 +97,9 @@ func TestCreateAllocatesIDs(t *testing.T) {
 		t.Fatalf("IDs = %s, %s; want MAE-1, MAE-2", first.ID, second.ID)
 	}
 	want := "---\ntitle: First task\nstatus: todo\nproject: maestro\ncreated: 2026-12-08T18:30:00-03:00\n---\n\nLine one.\nLine two.\n"
+	if p := s.TaskPath("maestro", "MAE-1"); p != filepath.Join(dir, "MAE-1.md") {
+		t.Fatalf("TaskPath = %s", p)
+	}
 	if got := string(readFile(t, filepath.Join(dir, "MAE-1.md"))); got != want {
 		t.Fatalf("MAE-1.md =\n%s\nwant\n%s", got, want)
 	}

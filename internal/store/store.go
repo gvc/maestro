@@ -48,6 +48,12 @@ func (s *Store) projectDir(project string) string {
 	return filepath.Join(s.Home, ProjectsDir, project)
 }
 
+// TaskPath returns the path of the file of task id in project. The file may
+// not exist.
+func (s *Store) TaskPath(project, id string) string {
+	return filepath.Join(s.projectDir(project), id+".md")
+}
+
 // Find returns the path and project of the task file for id.
 func (s *Store) Find(id string) (path, project string, err error) {
 	if !ValidID(id) {
