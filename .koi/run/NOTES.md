@@ -186,3 +186,20 @@ projects:
 - P9: does a Rex pane close when its command exits (no `--keep-open`), and the tab with it when it was the only pane? `stopped` relies on the pane leaving `window ls`.
 - Fake rex (`internal/testkit`) is stateful: `panes` file of `<session> <tab> <pane>`; default `new`, `window new`, `split` add a line, `window close` drops the tab, default `window ls` lists the session from it (a pane stays listed after its command ends). `AddPane`, `ClosePane`. Replies still win (no state change). TUI tests filter agent checks with `actions(calls)`; a test with a hand-made record calls `AddPane` so its agent runs.
 - Tests: `internal/launch/recover_test.go` (`launchedTask`: real launch, agent = `session:2`/`window:2`/`block:2`), `internal/tui/recover_test.go` (`record`, `rowOf`, `selectTask`; `TestStartReconcilesEveryRecord`, `TestRecoveryWithGitAndRex` end to end), `internal/testkit/testkit_test.go`. Mutation checks: 22 of 22 guards killed.
+
+### Live run (P9)
+
+- Run on 2026-12-09: scratch repo `gvc/maestro-test-repo` (private; clone `~/code/maestro-test-repo`), project `maestro-test`, prefix `MTR`, `claude_config_dir: ~/.claude-personal`, no `permission_mode`. Real `~/.maestro/` keeps `config.yml`, `MTR-1.md` (done) and the `.lock` files.
+- Answered live (Rex 0.1.0-preview.23, Claude Code 2.1.339, gh 2.106.1):
+  - `rex new` and `rex window new` JSON (`.session_id`, `.window_id`, `.block_ids[0]`) and `rex split` JSON match the adapter.
+  - `rex window close` on a gone tab exits 3 (`Error: window target "<id>" not found`).
+  - A pane started without `--keep-open` closes when its command exits, and its tab closes with it when it is the only pane. `stopped` detection holds.
+  - Hooks given by inline `--settings` fire; the prompt and the hooks JSON pass through Rex argv intact.
+  - Workspace trust: the first launch in a repo shows Claude's trust dialog for `.claude/worktrees/<ID>`; it says "yes" trusts the whole repository. No hook runs and no agent file exists until it is answered. Later worktrees of the same repo do not ask.
+  - Claude left no untracked or ignored files in the worktree; `worktree remove` succeeded without `--force`.
+  - `gh pr view <branch>` returns a merged PR (the TUI saw `MERGED`; cleanup deleted the local branch).
+  - `rex window focus` + `rex do session.select` returned no error (Rex Remote Control is on here). The failure text is still unseen.
+  - The agent ran in Claude's auto mode (a `~/.claude-personal` setting), so no permission prompt appeared and `waiting` was not seen live.
+- Left after cleanup: the remote branch on GitHub; the Rex session `maestro-test` with no windows (the next launch reuses it by label); an empty `.claude/worktrees/` folder (ignored).
+- Local `main` of the repo is not updated after a merge: the next launch branches from the stale `HEAD` (no fetch). See the P9 follow-ups.
+- `rex capture -b <block>` needs `-s <session>` for a block in another session (tooling note; maestro does not capture).

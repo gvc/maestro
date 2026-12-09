@@ -1,5 +1,5 @@
 {
-  "nextAction": "/junji next",
+  "nextAction": "/junji consolidate",
   "tasks": [
     {
       "id": "P0",
@@ -58,9 +58,9 @@
     {
       "id": "P9",
       "title": "Live run on a scratch repo",
-      "status": "todo",
+      "status": "done",
       "gated": true,
-      "description": "GATED: explicit human go-ahead. depends_on: P8. Launches real Claude Code agents under the user's accounts, and opens and merges a real PR on a scratch GitHub repository that the human provides. Goal: prove the PLAN success criteria outside fakes. Steps: `go install ./cmd/maestro`; configure one project; create a task; press Enter; watch state go working → ready; review the PR in the split pane; merge; confirm cleanup; kill and reopen the TUI mid-run and confirm the agent survives. Acceptance: the human observes each step; results go in the phase Outcome; defects found are listed as follow-ups for `/junji iterate`; verification bar green."
+      "description": "Live v0 loop on gvc/maestro-test-repo: create, launch, working → ready via real hooks, TUI killed and reopened with the agent alive, PR pane auto-opened, squash merge from the TUI, cleanup removed tab, worktree, local branch and records. Left: remote branch, empty Rex session; stale local main is follow-up 1. Gate green."
     }
   ]
 }
