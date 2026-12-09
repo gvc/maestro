@@ -1,0 +1,16 @@
+#!/bin/sh
+# Fake rex for tests: it never talks to a Rex server.
+#
+# Each call appends to $FAKE_REX_DIR/calls its argument count, then each
+# argument, every field followed by a NUL byte. The n-th call (counting
+# from 1) prints $FAKE_REX_DIR/n.out to stdout and n.err to stderr, and exits
+# with the status in n.code: 0 when the file is absent.
+set -eu
+dir=${FAKE_REX_DIR:?FAKE_REX_DIR is not set}
+n=$(($(cat "$dir/count" 2>/dev/null || echo 0) + 1))
+printf '%s\n' "$n" >"$dir/count"
+printf '%s\0' "$#" "$@" >>"$dir/calls"
+if [ -f "$dir/$n.out" ]; then cat "$dir/$n.out"; fi
+if [ -f "$dir/$n.err" ]; then cat "$dir/$n.err" >&2; fi
+if [ -f "$dir/$n.code" ]; then exit "$(cat "$dir/$n.code")"; fi
+exit 0

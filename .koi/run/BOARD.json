@@ -22,8 +22,8 @@
     {
       "id": "P3",
       "title": "Rex adapter",
-      "status": "todo",
-      "description": "depends_on: P0. Goal: one Go package drives Rex through the `rex` CLI. Learn the object model (session, window, block) from `rex --help`, `rex api`, `rex skill`; record it and the exact commands in NOTES. Operations: open a named tab in a per-project session that runs a command with env and working directory; focus a tab; open a split pane beside a tab running a command; close a tab; list live tabs with their IDs. Use only read-only commands (`rex ls`, `rex api` inspection) against the real Rex, to capture output fixtures into `testdata/`. Acceptance: tests run against a fake `rex` script in `testdata/` that logs its argv; each operation asserts the argv it sends; list parsing is tested on captured real output; tests never call the real Rex; verification bar green."
+      "status": "done",
+      "description": "internal/rex drives Rex via the rex CLI: Sessions, Tabs, Open (find-or-create project session, env via env prefix, dir checked), Focus (window focus + app session.select), Split, CloseTab (gone = ok); 19 tests on a fake rex and captured real list output; gate green."
     },
     {
       "id": "P4",

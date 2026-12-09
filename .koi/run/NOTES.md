@@ -66,3 +66,25 @@ projects:
 - `store.TaskPath(project, id)` gives the task file path.
 - Hints row budget: Tasks hints are 77 columns (`3 tasks · ←/→ project  ↑/↓ select  1/2 view  n new  b backlog  e edit  q quit`). P5 `enter launch` and P7 `d done` do not fit at 80: they need a new scheme (for example keys by the selected task's status).
 - Tests: `key()` builds named keys (`enter`, `esc`, `tab`, `shift+tab`, `backspace`); `typeText`; `pressRun`/`settle` run a write to the end and fail if it starts a timer; `fakeEditor` writes a logging script; `runNow` replaces `tea.ExecProcess`. `tea.ExecProcess` cannot run in tests with a pipe input (the cancel reader cannot stop a pipe read): suspend and resume are checked by hand under `script`.
+
+### Rex adapter (P3)
+
+- Package `internal/rex`. `rex.Client{Path, Env}`: the zero value runs `rex` from PATH; `Env` exists for tests (fake). A `*Client` must not be copied. Every method takes a `context.Context`.
+- Rex 0.1.0-preview.23, API revision 19. Model: a **session** holds **windows** (app tabs); a window holds **blocks** (app panes). IDs: `session:<uuid>`, `window:<uuid>`, `block:<uuid>`. The adapter says `Tab` for a window and `Pane` for a block. `rex.Pane{Session, Tab, ID}` is what P5 records as "Rex tab".
+- Always pass full IDs: rex also matches labels and ID suffixes. An empty `-s` means the caller's own session (`$REX_BLOCK`), so the adapter refuses empty IDs and labels that start with `-`.
+- Exact commands:
+  - `Sessions`: `rex ls --json` → `.sessions[].session_id`, `.label`.
+  - `Tabs(session)`: `rex window ls -s <session> --json` → `.session_id`, `.windows[].window_id`, `.label`, `.windows[].layers[].blocks[].block_id`. A gone session (exit 3) gives an empty list. `window ls -A --json` is refused by rex: it needs one session.
+  - `Open(sessionLabel, tabLabel, cmd)`: `rex ls --json`; first session whose label equals `sessionLabel` → `rex window new -s <id> -c <dir> --focus=false --json <tabLabel> -- <argv>` (`.window_id`, `.block_ids[0]`). No match → `rex new -c <dir> --window=<tabLabel> --json <sessionLabel> -- <argv>` (`.session_id`, `.initial_windows[0].window_id`, `.block_ids[0]`). A mutex on the Client serializes Open, so parallel launches create one session.
+  - `Focus(pane)`: `rex window focus -s <session> <window>`, then `rex do session.select --timeout=5s session_id=<session> window_id=<window>`. The second is a Rex app client action: it needs the app's Remote Control setting (off by default) and exactly one connected app. Its error comes back after the tab is already active in its session.
+  - `Split(anchor, label, cmd)`: `rex split -s <session> -b <block> --split=right --focus=false --label=<label> -c <dir> --json -- <argv>` → `.block_ids[0]`.
+  - `CloseTab(pane)`: `rex window close -s <session> <window>`. Exit 3 (already gone) is success.
+- Env: Rex has no env option in the CLI or the API (terminal block options: `shell`, `command`, `args`, `login`, `interactive`, `cwd`, `path_prepend`, `size`, `theme`, `exit`, `initial_input`). `Command.Env` becomes `env K=V … <program> <args>`. Names must match `^[A-Za-z_][A-Za-z0-9_]*$`.
+- Rex runs a command through the login shell's environment (profile, not `~/.zshrc`). P5: `claude` must be on that PATH, or pass its absolute path.
+- Rex starts a pane in `$HOME` when its cwd is missing, without an error. `Command.Dir` must be an absolute path to an existing directory, or no rex call is made.
+- Exit codes seen: 0 ok, 2 usage, 3 target not found (`Error: window target "<id>" not found`). Errors are `*rex.Error{Command, Code, Message}` (`rex window close: <first stderr line>`); `errors.Is(err, rex.ErrNotFound)` for code 3.
+- Not run live (read-only rule): the JSON of `rex new|window new|split` (taken from the API output schemas and `rex skill show`), exit 3 from `window close` on a gone tab, and the `session.select` failure text. P9 checks them.
+- No `--keep-open` yet. P6: `gh pr view` exits at once and its pane closes; add `KeepOpen` to `Command` or run a long-lived command.
+- The session label is the caller's choice (P5 decides; the plain project name joins any session the user already has with that label).
+- Fake: `internal/rex/testdata/fake-rex`, driven by `FAKE_REX_DIR` (passed via `Client.Env`, never `os.Setenv`). Calls log to `calls` as NUL-terminated fields: argc, then each argument. Call n replies with `n.out`, `n.err`, `n.code`. Test helpers `newFake`, `reply`, `replyFixture`, `fail`, `calls`, `wantCalls` live in `rex_test.go`; other packages need their own copy or a shared test helper.
+- Fixtures: `ls.json`, `window-ls.json` (two one-pane tabs), `window-ls-split.json` (one tab, horizontal split). Captured from the real Rex; work names in labels replaced, structure unchanged.
