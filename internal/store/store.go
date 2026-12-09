@@ -248,6 +248,14 @@ func (s *Store) SetStatus(id string, status Status) error {
 	})
 }
 
+// SetChecked ticks (done) or clears checklist item n of the task, counting
+// from 1. Only that item's box changes.
+func (s *Store) SetChecked(id string, n int, done bool) error {
+	return s.update(id, func(raw []byte) ([]byte, error) {
+		return setChecked(raw, n, done)
+	})
+}
+
 // AddComment appends a comment, dated now, to the end of the task file.
 func (s *Store) AddComment(id, text string) error {
 	now := s.now()

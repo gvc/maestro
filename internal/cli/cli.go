@@ -8,9 +8,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
+	"os/user"
+	"strconv"
 	"strings"
 
 	"maestro/internal/claude"
+	"maestro/internal/launch"
+	"maestro/internal/rex"
 	"maestro/internal/store"
 	"maestro/internal/tui"
 )
@@ -18,6 +23,7 @@ import (
 const usage = `usage:
   maestro                          open the task list
   maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
+  maestro check <ID> <N>           tick checklist item N of the task
   maestro done <ID>                mark the task done
   maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
 `
@@ -79,6 +85,19 @@ func run(args []string, stdin io.Reader, stdout io.Writer, getenv func(string) s
 			return err
 		}
 		return s.AddComment(rest[0], text)
+	case "check":
+		if len(rest) != 2 {
+			return usageError{"check needs a task ID and an item number"}
+		}
+		n, err := strconv.Atoi(rest[1])
+		if err != nil || n < 1 {
+			return usageError{fmt.Sprintf("item number %q is not a number from 1", rest[1])}
+		}
+		s, err := openStore(getenv)
+		if err != nil {
+			return err
+		}
+		return s.SetChecked(rest[0], n, true)
 	case "done":
 		if len(rest) != 1 {
 			return usageError{"done needs exactly one task ID"}
@@ -137,7 +156,24 @@ func runTUI(stdin io.Reader, stdout io.Writer, getenv func(string) string) error
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return tui.Run(tui.New(s, cfg, getenv("EDITOR")), stdin, stdout)
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("find the maestro binary: %w", err)
+	}
+	launcher := &launch.Launcher{Store: s, Rex: &rex.Client{}, Maestro: exe, User: userName(getenv)}
+	return tui.Run(tui.New(s, cfg, getenv("EDITOR"), launcher), stdin, stdout)
+}
+
+// userName is the login name that starts branch names: $USER, else the
+// current user's.
+func userName(getenv func(string) string) string {
+	if name := getenv("USER"); name != "" {
+		return name
+	}
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return ""
 }
 
 func openStore(getenv func(string) string) (*store.Store, error) {

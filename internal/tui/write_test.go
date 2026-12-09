@@ -62,15 +62,22 @@ func detail(m Model) []string {
 	return lines[len(lines)-detailRows:]
 }
 
-func TestHintsListEveryKey(t *testing.T) {
+func TestHintsListTheKeysOfTheSelectedTask(t *testing.T) {
 	s, cfg := fixture(t)
 	m := open(t, s, cfg, 80, 24)
-	want := "3 tasks · ←/→ project  ↑/↓ select  1/2 view  n new  b backlog  e edit  q quit"
+	nav := "←→ project  ↑↓ select  1/2 view  n new  "
+	want := nav + "e edit  q quit" // MAE-2, in progress, not launched
 	if got := screen(m)[2]; got != want {
-		t.Errorf("Tasks hints =\n%q\nwant\n%q", got, want)
+		t.Errorf("in progress hints =\n%q\nwant\n%q", got, want)
 	}
+	m = press(t, m, "down") // MAE-1, todo
+	want = nav + "enter launch  b backlog  e edit  q quit"
+	if got := screen(m)[2]; got != want {
+		t.Errorf("todo hints =\n%q\nwant\n%q", got, want)
+	}
+	checkWidths(t, m, 80, 24)
 	m = press(t, m, "2")
-	want = "1 task · ←/→ project  ↑/↓ select  1/2 view  n new  t todo  e edit  q quit"
+	want = nav + "enter launch  t todo  e edit  q quit"
 	if got := screen(m)[2]; got != want {
 		t.Errorf("Backlog hints =\n%q\nwant\n%q", got, want)
 	}
@@ -493,7 +500,7 @@ const editedTask = "---\ntitle: Edited title\nstatus: in-progress\nproject: maes
 func TestEditorRoundTrip(t *testing.T) {
 	s, cfg := fixture(t)
 	script, argvLog := fakeEditor(t, editedTask, 0)
-	m := New(s, cfg, script+" --wait")
+	m := New(s, cfg, script+" --wait", nil)
 	m.execProcess = runNow
 	m = start(t, m, 80, 24) // MAE-2 selected
 
@@ -513,7 +520,7 @@ func TestEditorRoundTrip(t *testing.T) {
 func TestEditorFailureShowsError(t *testing.T) {
 	s, cfg := fixture(t)
 	script, _ := fakeEditor(t, editedTask, 3)
-	m := New(s, cfg, script)
+	m := New(s, cfg, script, nil)
 	m.execProcess = runNow
 	m = pressRun(t, start(t, m, 80, 24), "e")
 	if got := screen(m)[3]; got != "error: editor: exit status 3" {
@@ -527,7 +534,7 @@ func TestEditorFailureShowsError(t *testing.T) {
 func TestEditorDefaultsToVi(t *testing.T) {
 	s, cfg := fixture(t)
 	var ran *exec.Cmd
-	m := New(s, cfg, "  ")
+	m := New(s, cfg, "  ", nil)
 	m.execProcess = func(c *exec.Cmd, fn tea.ExecCallback) tea.Cmd {
 		ran = c
 		return func() tea.Msg { return fn(nil) }

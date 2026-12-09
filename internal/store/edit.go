@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -95,4 +96,44 @@ func hasCommentsHeading(body string) bool {
 		return true
 	})
 	return found
+}
+
+// setChecked ticks (done) or clears checklist item n, counting from 1 in
+// the order Parse lists them. Only the character between the brackets
+// changes.
+func setChecked(raw []byte, n int, done bool) ([]byte, error) {
+	_, _, bodyStart, err := splitFrontMatter(raw)
+	if err != nil {
+		return nil, err
+	}
+	off, count, target := bodyStart, 0, -1
+	inChecklist := false
+	bodyLines(string(raw[bodyStart:]), func(line string, outside bool) bool {
+		start := off
+		off += len(line) + 1
+		if outside && strings.HasPrefix(line, "## ") {
+			heading := strings.TrimSpace(line)
+			inChecklist = heading == checklistHeading
+			return heading != commentsHeading // comments run to the end
+		}
+		if inChecklist && outside {
+			if m := checkItemRE.FindStringSubmatchIndex(line); m != nil {
+				if count++; count == n {
+					target = start + m[2]
+					return false
+				}
+			}
+		}
+		return true
+	})
+	if target < 0 {
+		return nil, fmt.Errorf("no checklist item %d: the checklist has %d", n, count)
+	}
+	mark := byte(' ')
+	if done {
+		mark = 'x'
+	}
+	out := append([]byte{}, raw...)
+	out[target] = mark
+	return out, nil
 }

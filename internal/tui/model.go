@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -57,23 +58,41 @@ func keyOf(t store.Task) taskKey { return taskKey{t.Project, t.ID} }
 
 type tickMsg struct{}
 
-// loadedMsg is the result of one store read: tasks and agent states. gen
-// is the write generation when the read was requested; tick marks the
-// reads of the refresh timer.
+// loadedMsg is the result of one store read: tasks, agent states and
+// launch records. gen is the write generation when the read was requested;
+// tick marks the reads of the refresh timer.
 type loadedMsg struct {
-	tasks  []store.Task
-	agents []store.Agent
-	err    error
-	gen    int
-	tick   bool
+	tasks    []store.Task
+	agents   []store.Agent
+	launches []store.Launch
+	err      error
+	gen      int
+	tick     bool
 }
 
-// wroteMsg reports a finished write: a create, a move or an editor run.
+// wroteMsg reports a finished action that may have changed the store: a
+// create, a move, an editor run, a launch or a focus.
 type wroteMsg struct {
 	err    error
 	create bool       // the write was the form's create
 	task   store.Task // the created task
+	launch taskKey    // the launched task; zero for other actions
 }
+
+// Launcher starts the agent of a task and shows the tab of a launched one.
+type Launcher interface {
+	// Launch gives a todo or backlog task its worktree, launch record and
+	// agent tab, then sets it in progress.
+	Launch(ctx context.Context, p store.Project, id string) (store.Launch, error)
+	// Focus shows the agent tab of a launched task.
+	Focus(ctx context.Context, l store.Launch) error
+}
+
+// Time limits of the launcher's actions.
+const (
+	launchTimeout = 2 * time.Minute
+	focusTimeout  = 15 * time.Second
+)
 
 // execFunc runs an interactive command while the TUI is suspended.
 type execFunc func(*exec.Cmd, tea.ExecCallback) tea.Cmd
@@ -86,11 +105,15 @@ type Model struct {
 	interval    time.Duration
 	editor      string
 	execProcess execFunc
+	launcher    Launcher
 
-	tasks   []store.Task
-	agents  map[taskKey]store.Agent
-	loadErr error
-	loaded  bool
+	tasks    []store.Task
+	agents   map[taskKey]store.Agent
+	launches map[taskKey]store.Launch
+	// launching holds the tasks whose launch has not returned yet.
+	launching []taskKey
+	loadErr   error
+	loaded    bool
 	// gen counts finished writes. A read requested before the last write
 	// finished is stale and dropped.
 	gen int
@@ -111,8 +134,9 @@ type Model struct {
 
 // New returns the TUI model for the store. The project filter offers the
 // projects of cfg and of every task on disk; new tasks go to projects of
-// cfg only. editor is the $EDITOR command line; empty means DefaultEditor.
-func New(s *store.Store, cfg store.Config, editor string) Model {
+// cfg only, and only their tasks launch. editor is the $EDITOR command
+// line; empty means DefaultEditor. A nil launcher refuses launches.
+func New(s *store.Store, cfg store.Config, editor string, launcher Launcher) Model {
 	if strings.TrimSpace(editor) == "" {
 		editor = DefaultEditor
 	}
@@ -122,6 +146,7 @@ func New(s *store.Store, cfg store.Config, editor string) Model {
 		interval:    RefreshInterval,
 		editor:      editor,
 		execProcess: tea.ExecProcess,
+		launcher:    launcher,
 	}
 }
 
@@ -150,7 +175,8 @@ func loadTasks(s *store.Store, gen int, tick bool) tea.Cmd {
 	return func() tea.Msg {
 		tasks, err := s.List()
 		agents, agentErr := s.Agents()
-		return loadedMsg{tasks, agents, errors.Join(err, agentErr), gen, tick}
+		launches, launchErr := s.Launches()
+		return loadedMsg{tasks, agents, launches, errors.Join(err, agentErr, launchErr), gen, tick}
 	}
 }
 
@@ -185,6 +211,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.openForm()
 		case "e":
 			cmd = m.editSelected()
+		case "enter":
+			cmd = m.enterSelected()
 		case views[m.view].moveKey:
 			cmd = m.moveSelected()
 		default:
@@ -212,6 +240,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for _, a := range msg.agents {
 			m.agents[taskKey{a.Project, a.ID}] = a
 		}
+		m.launches = make(map[taskKey]store.Launch, len(msg.launches))
+		for _, l := range msg.launches {
+			m.launches[taskKey{l.Project, l.ID}] = l
+		}
 		if !slices.Contains(m.projects(), m.filter) {
 			m.filter = ""
 		}
@@ -220,6 +252,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.gen++
 		if msg.err != nil {
 			m.actionErr = msg.err
+		}
+		if msg.launch != (taskKey{}) {
+			m.launching = slices.DeleteFunc(slices.Clone(m.launching), func(k taskKey) bool { return k == msg.launch })
 		}
 		if msg.create {
 			m.form.busy = false
@@ -251,6 +286,59 @@ func (m *Model) moveSelected() tea.Cmd {
 	}
 	s, id, to := m.store, t.ID, v.moveTo
 	return func() tea.Msg { return wroteMsg{err: s.SetStatus(id, to)} }
+}
+
+// enterSelected focuses the agent tab of the selected task when it has a
+// launch record, else launches it.
+func (m *Model) enterSelected() tea.Cmd {
+	t, ok := m.selectedTask()
+	if !ok {
+		return nil
+	}
+	k := keyOf(t)
+	if slices.Contains(m.launching, k) {
+		m.actionErr = fmt.Errorf("%s is launching", t.ID)
+		return nil
+	}
+	if m.launcher == nil {
+		m.actionErr = errors.New("launching is not set up")
+		return nil
+	}
+	launcher := m.launcher
+	if rec, ok := m.launches[k]; ok {
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), focusTimeout)
+			defer cancel()
+			if err := launcher.Focus(ctx, rec); err != nil {
+				return wroteMsg{err: fmt.Errorf("focus %s: %w", rec.ID, err)}
+			}
+			return wroteMsg{}
+		}
+	}
+	if !launchable(t.Status) {
+		m.actionErr = fmt.Errorf("%s is %s: only todo and backlog tasks launch", t.ID, lookOf(t.Status).word)
+		return nil
+	}
+	i := slices.IndexFunc(m.config, func(p store.Project) bool { return p.Name == t.Project })
+	if i < 0 {
+		m.actionErr = fmt.Errorf("project %s is not in config.yml: add it to launch its tasks", t.Project)
+		return nil
+	}
+	m.launching = append(slices.Clone(m.launching), k)
+	p, id := m.config[i], t.ID
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), launchTimeout)
+		defer cancel()
+		_, err := launcher.Launch(ctx, p, id)
+		if err != nil {
+			err = fmt.Errorf("launch %s: %w", id, err)
+		}
+		return wroteMsg{err: err, launch: k}
+	}
+}
+
+func launchable(s store.Status) bool {
+	return s == store.StatusTodo || s == store.StatusBacklog
 }
 
 // editSelected opens the selected task's file in the editor. The TUI

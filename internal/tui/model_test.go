@@ -61,7 +61,7 @@ func refresh(t *testing.T, m Model) Model {
 // open builds a loaded model at the given size.
 func open(t *testing.T, s *store.Store, cfg store.Config, width, height int) Model {
 	t.Helper()
-	return start(t, New(s, cfg, ""), width, height)
+	return start(t, New(s, cfg, "", nil), width, height)
 }
 
 // start sizes m and runs its first load.
@@ -168,7 +168,7 @@ func TestTasksViewGroupsByStatus(t *testing.T) {
 	if !strings.HasPrefix(lines[0], "1 Tasks  2 Backlog") {
 		t.Errorf("tabs line = %q", lines[0])
 	}
-	if !strings.HasPrefix(lines[2], "3 tasks ·") {
+	if !strings.HasPrefix(lines[2], "←→ project") {
 		t.Errorf("hints line = %q", lines[2])
 	}
 	inProgress := indexOf(t, lines, "◐ In progress 1")
@@ -220,8 +220,8 @@ func TestProjectFilterCycles(t *testing.T) {
 	if got := screen(m)[3]; got != "No tasks" {
 		t.Errorf("quiet project: first list line = %q, want No tasks", got)
 	}
-	if got := screen(m)[2]; !strings.HasPrefix(got, "0 tasks") {
-		t.Errorf("quiet project: hints = %q", got)
+	if got := screen(m)[2]; got != "←→ project  ↑↓ select  1/2 view  n new  q quit" {
+		t.Errorf("quiet project: hints = %q, want no task keys", got)
 	}
 
 	m = press(t, m, "right")
@@ -484,7 +484,7 @@ func TestQuit(t *testing.T) {
 
 func TestBeforeFirstLoad(t *testing.T) {
 	s, cfg := fixture(t)
-	m := New(s, cfg, "")
+	m := New(s, cfg, "", nil)
 	if got := screen(m)[3]; got != "Loading…" {
 		t.Errorf("first list line = %q", got)
 	}

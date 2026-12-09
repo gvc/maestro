@@ -1,14 +1,9 @@
 package store
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -68,76 +63,25 @@ func (s *Store) SetAgent(id string, state AgentState, event, sessionID string) e
 	if err != nil {
 		return err
 	}
-	path := s.AgentPath(project, id)
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	unlock, err := lockDir(dir)
+	unlock, err := s.lockRecords(AgentsDir, project)
 	if err != nil {
 		return err
 	}
 	defer unlock()
 
 	// A missing or broken file is (re)written: the new state is the truth.
-	if old, err := readAgent(path); err == nil && old.State == state && old.SessionID == sessionID {
+	path := s.AgentPath(project, id)
+	if old, err := readRecord[Agent](path); err == nil && old.State == state && old.SessionID == sessionID {
 		return nil
 	}
-	data, err := json.MarshalIndent(Agent{State: state, Event: event, SessionID: sessionID, Since: s.now()}, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeAtomic(path, append(data, '\n'), 0o644)
-}
-
-func readAgent(path string) (Agent, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return Agent{}, err
-	}
-	var a Agent
-	if err := json.Unmarshal(data, &a); err != nil {
-		return Agent{}, err
-	}
-	return a, nil
+	return writeRecord(path, Agent{State: state, Event: event, SessionID: sessionID, Since: s.now()})
 }
 
 // Agents reads every agent file of every project. A file that fails to
 // parse is left out, and its error is joined into the returned error. An
 // unknown state is kept as written.
 func (s *Store) Agents() ([]Agent, error) {
-	root := filepath.Join(s.Home, AgentsDir)
-	projects, err := os.ReadDir(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var agents []Agent
-	var errs []error
-	for _, p := range projects {
-		if !p.IsDir() || !projectNameRE.MatchString(p.Name()) {
-			continue
-		}
-		entries, err := os.ReadDir(filepath.Join(root, p.Name()))
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		for _, e := range entries {
-			id, ok := strings.CutSuffix(e.Name(), ".json")
-			if !ok || e.IsDir() || !ValidID(id) {
-				continue
-			}
-			a, err := readAgent(s.AgentPath(p.Name(), id))
-			if err != nil {
-				errs = append(errs, fmt.Errorf("agent state %s: %w", id, err))
-				continue
-			}
-			a.Project, a.ID = p.Name(), id
-			agents = append(agents, a)
-		}
-	}
-	return agents, errors.Join(errs...)
+	return records(s.Home, AgentsDir, "agent state", func(a *Agent, project, id string) {
+		a.Project, a.ID = project, id
+	})
 }

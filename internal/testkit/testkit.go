@@ -1,0 +1,222 @@
+// Package testkit gives tests a fake rex, a fake claude and real temporary
+// git repositories. Tests never run the real rex or claude.
+package testkit
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"maestro/internal/rex"
+)
+
+// fakeRex logs every call and answers it. The n-th call (from 1) prints
+// $FAKE_REX_DIR/n.err to stderr and exits with the status in n.code when
+// that file exists. Otherwise it prints n.out, or a default answer for ls,
+// new, window new and split. A command after "--" runs to its end in the
+// -c directory, with a clean environment as a fresh login shell would have
+// it (HOME, PATH, FAKE_REX_DIR); its output goes to n.pane.
+const fakeRex = `#!/bin/sh
+set -eu
+dir=${FAKE_REX_DIR:?FAKE_REX_DIR is not set}
+n=$(($(cat "$dir/count" 2>/dev/null || echo 0) + 1))
+printf '%s\n' "$n" >"$dir/count"
+printf '%s\0' "$#" "$@" >>"$dir/calls"
+if [ -f "$dir/$n.err" ]; then cat "$dir/$n.err" >&2; fi
+if [ -f "$dir/$n.code" ]; then exit "$(cat "$dir/$n.code")"; fi
+sub=$1
+if [ "$sub" = window ]; then sub="window ${2-}"; fi
+cwd=
+while [ $# -gt 0 ] && [ "$1" != -- ]; do
+	if [ "$1" = -c ]; then cwd=$2; fi
+	shift
+done
+if [ -f "$dir/$n.out" ]; then
+	cat "$dir/$n.out"
+else
+	case $sub in
+	ls) printf '{"sessions":[]}\n' ;;
+	new) printf '{"session_id":"session:%s","initial_windows":[{"window_id":"window:%s","block_ids":["block:%s"]}]}\n' "$n" "$n" "$n" ;;
+	"window new") printf '{"window_id":"window:%s","block_ids":["block:%s"]}\n' "$n" "$n" ;;
+	split) printf '{"block_ids":["block:%s"]}\n' "$n" ;;
+	esac
+fi
+if [ $# -gt 0 ]; then
+	shift
+	(cd "$cwd" && exec env -i HOME="$dir" PATH="$PATH" FAKE_REX_DIR="$dir" "$@") >"$dir/$n.pane" 2>&1 || true
+fi
+`
+
+// fakeClaude records each run in run-<k>/ next to itself: argv
+// (NUL-terminated), the working directory and the environment.
+const fakeClaude = `#!/bin/sh
+set -eu
+log=$(dirname "$0")
+k=$(($(cat "$log/count" 2>/dev/null || echo 0) + 1))
+printf '%s\n' "$k" >"$log/count"
+mkdir "$log/run-$k"
+printf '%s\0' "$@" >"$log/run-$k/argv"
+pwd -P >"$log/run-$k/cwd"
+env >"$log/run-$k/env"
+`
+
+func writeScript(t testing.TB, path, script string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Rex is a fake rex and a client that runs it.
+type Rex struct {
+	t   testing.TB
+	Dir string
+	// Client runs the fake.
+	Client *rex.Client
+}
+
+// NewRex writes a fake rex into a temporary directory.
+func NewRex(t testing.TB) *Rex {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rex")
+	writeScript(t, path, fakeRex)
+	return &Rex{t: t, Dir: dir, Client: &rex.Client{Path: path, Env: []string{"FAKE_REX_DIR=" + dir}}}
+}
+
+func (f *Rex) write(name, data string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.Dir, name), []byte(data), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// Reply sets the stdout of call n (counting from 1).
+func (f *Rex) Reply(n int, stdout string) { f.write(strconv.Itoa(n)+".out", stdout) }
+
+// Fail makes call n print stderr and exit with code, without running its
+// command.
+func (f *Rex) Fail(n, code int, stderr string) {
+	f.write(strconv.Itoa(n)+".err", stderr)
+	f.write(strconv.Itoa(n)+".code", strconv.Itoa(code))
+}
+
+// Calls returns the argv of every call so far, without the program name.
+func (f *Rex) Calls() [][]string {
+	f.t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.Dir, "calls"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	fields := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
+	var calls [][]string
+	for len(fields) > 0 {
+		n, err := strconv.Atoi(fields[0])
+		if err != nil || n > len(fields)-1 {
+			f.t.Fatalf("bad calls log %q", data)
+		}
+		calls = append(calls, append([]string{}, fields[1:1+n]...))
+		fields = fields[1+n:]
+	}
+	return calls
+}
+
+// Claude is a fake claude.
+type Claude struct {
+	t testing.TB
+	// Path is the absolute path of the fake.
+	Path string
+}
+
+// ClaudeRun is one run of the fake claude.
+type ClaudeRun struct {
+	Args []string // without the program name
+	Dir  string   // physical working directory
+	Env  map[string]string
+}
+
+// NewClaude writes a fake claude into a temporary directory.
+func NewClaude(t testing.TB) *Claude {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "claude")
+	writeScript(t, path, fakeClaude)
+	return &Claude{t: t, Path: path}
+}
+
+// Runs returns every run of the fake so far.
+func (c *Claude) Runs() []ClaudeRun {
+	c.t.Helper()
+	var runs []ClaudeRun
+	for k := 1; ; k++ {
+		dir := filepath.Join(filepath.Dir(c.Path), "run-"+strconv.Itoa(k))
+		argv, err := os.ReadFile(filepath.Join(dir, "argv"))
+		if errors.Is(err, os.ErrNotExist) {
+			return runs
+		}
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		cwd, err := os.ReadFile(filepath.Join(dir, "cwd"))
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		env, err := os.ReadFile(filepath.Join(dir, "env"))
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		run := ClaudeRun{Dir: strings.TrimSuffix(string(cwd), "\n"), Env: map[string]string{}}
+		if s := strings.TrimSuffix(string(argv), "\x00"); s != "" {
+			run.Args = strings.Split(s, "\x00")
+		}
+		for _, line := range strings.Split(string(env), "\n") {
+			if k, v, ok := strings.Cut(line, "="); ok {
+				run.Env[k] = v
+			}
+		}
+		runs = append(runs, run)
+	}
+}
+
+// GitEnv keeps the user's and the system's git configuration, such as hooks
+// or signing, out of the tests.
+var GitEnv = []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
+
+// Git runs git in dir with GitEnv and returns its trimmed output.
+func Git(t testing.TB, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), GitEnv...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// GitRepo creates a git repository with one commit on main, in a temporary
+// directory, and returns its path with symlinks resolved.
+func GitRepo(t testing.TB) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = filepath.Join(dir, "repo")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	Git(t, dir, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# repo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	Git(t, dir, "add", "README.md")
+	Git(t, dir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "first")
+	return dir
+}

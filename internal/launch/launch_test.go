@@ -1,0 +1,400 @@
+package launch
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"maestro/internal/claude"
+	"maestro/internal/store"
+	"maestro/internal/testkit"
+)
+
+var (
+	ctx      = context.Background()
+	fixedNow = time.Date(2026, 12, 9, 10, 0, 0, 0, time.FixedZone("BRT", -3*3600))
+	uuidRE   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+)
+
+// maestroBin is where the launcher says maestro lives. Tests never run it.
+const maestroBin = "/opt/maestro tools/maestro"
+
+type env struct {
+	store    *store.Store
+	project  store.Project
+	rex      *testkit.Rex
+	claude   *testkit.Claude
+	launcher *Launcher
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	s := store.New(t.TempDir())
+	s.Now = func() time.Time { return fixedNow }
+	e := &env{
+		store:   s,
+		project: store.Project{Name: "maestro", Repo: testkit.GitRepo(t), Prefix: "MAE"},
+		rex:     testkit.NewRex(t),
+		claude:  testkit.NewClaude(t),
+	}
+	e.launcher = &Launcher{
+		Store: s, Rex: e.rex.Client, Maestro: maestroBin, Claude: e.claude.Path,
+		User: "Dev", GitEnv: testkit.GitEnv, Now: s.Now,
+	}
+	return e
+}
+
+func (e *env) task(t *testing.T, title, description string, status store.Status) store.Task {
+	t.Helper()
+	task, err := e.store.Create(e.project, title, description, status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task
+}
+
+func (e *env) status(t *testing.T, id string) store.Status {
+	t.Helper()
+	task, err := e.store.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task.Status
+}
+
+func TestLaunchCreatesWorktreeRecordAndAgent(t *testing.T) {
+	e := newEnv(t)
+	e.project.ClaudeConfigDir = "/Users/dev/.claude-work"
+	task := e.task(t, "Fix the login redirect", "Keep ?next= on redirect.", store.StatusTodo)
+
+	rec, err := e.launcher.Launch(ctx, e.project, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wt := filepath.Join(e.project.Repo, ".claude", "worktrees", "MAE-1")
+	branch := "dev/mae-1-fix-the-login-redirect"
+	if got := testkit.Git(t, wt, "rev-parse", "--abbrev-ref", "HEAD"); got != branch {
+		t.Errorf("worktree branch = %q, want %q", got, branch)
+	}
+	if got, want := testkit.Git(t, wt, "rev-parse", "HEAD"), testkit.Git(t, e.project.Repo, "rev-parse", "main"); got != want {
+		t.Errorf("branch starts at %s, want main's %s", got, want)
+	}
+
+	// The record on disk, with the pane Rex returned for call 2 (rex new).
+	saved, err := e.store.GetLaunch("maestro", "MAE-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !uuidRE.MatchString(saved.SessionID) {
+		t.Errorf("session ID %q is not a v4 UUID", saved.SessionID)
+	}
+	want := store.Launch{
+		Project: "maestro", ID: "MAE-1", SessionID: saved.SessionID,
+		Worktree: wt, Branch: branch,
+		Rex:      store.RexPane{Session: "session:2", Tab: "window:2", Pane: "block:2"},
+		Launched: saved.Launched,
+	}
+	if !reflect.DeepEqual(saved, want) || !saved.Launched.Equal(fixedNow) {
+		t.Errorf("record = %+v\nwant %+v at %v", saved, want, fixedNow)
+	}
+	if !rec.Launched.Equal(saved.Launched) {
+		t.Errorf("Launch returned time %v, record holds %v", rec.Launched, saved.Launched)
+	}
+	rec.Launched = saved.Launched
+	if !reflect.DeepEqual(rec, saved) {
+		t.Errorf("Launch returned %+v, record holds %+v", rec, saved)
+	}
+
+	// Rex: no session labelled maestro, so a new one, in the worktree.
+	settings, err := claude.Settings(maestroBin, e.store.Home, "MAE-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := Prompt(task, branch, maestroBin)
+	calls := e.rex.Calls()
+	wantNew := []string{
+		"new", "-c", wt, "--window=MAE-1 Fix the login redirect", "--json", "maestro", "--",
+		"env", "MAESTRO_HOME=" + e.store.Home, "CLAUDE_CONFIG_DIR=/Users/dev/.claude-work",
+		e.claude.Path, "--session-id", saved.SessionID, "--settings", string(settings), prompt,
+	}
+	if len(calls) != 2 || !reflect.DeepEqual(calls[0], []string{"ls", "--json"}) || !reflect.DeepEqual(calls[1], wantNew) {
+		t.Fatalf("rex calls:\n got %q\nwant [ls --json] %q", calls, wantNew)
+	}
+
+	// What claude saw.
+	runs := e.claude.Runs()
+	if len(runs) != 1 {
+		t.Fatalf("claude ran %d times, want 1", len(runs))
+	}
+	run := runs[0]
+	wantArgs := []string{"--session-id", saved.SessionID, "--settings", string(settings), prompt}
+	if !reflect.DeepEqual(run.Args, wantArgs) {
+		t.Errorf("claude argv =\n%q\nwant\n%q", run.Args, wantArgs)
+	}
+	if run.Dir != wt {
+		t.Errorf("claude ran in %s, want %s", run.Dir, wt)
+	}
+	if run.Env["CLAUDE_CONFIG_DIR"] != "/Users/dev/.claude-work" || run.Env["MAESTRO_HOME"] != e.store.Home {
+		t.Errorf("claude env CLAUDE_CONFIG_DIR=%q MAESTRO_HOME=%q", run.Env["CLAUDE_CONFIG_DIR"], run.Env["MAESTRO_HOME"])
+	}
+
+	if got := e.status(t, "MAE-1"); got != store.StatusInProgress {
+		t.Errorf("status = %s, want in-progress", got)
+	}
+}
+
+func TestLaunchPermissionModeAndNoConfigDir(t *testing.T) {
+	e := newEnv(t)
+	e.project.PermissionMode = "acceptEdits"
+	task := e.task(t, "Someday", "", store.StatusBacklog)
+	// A session labelled maestro exists: the tab opens in it.
+	e.rex.Reply(1, `{"sessions":[{"session_id":"session:home","label":"home"},{"session_id":"session:m","label":"maestro"}]}`)
+
+	if _, err := e.launcher.Launch(ctx, e.project, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	calls := e.rex.Calls()
+	if len(calls) != 2 || !reflect.DeepEqual(calls[1][:9], []string{
+		"window", "new", "-s", "session:m", "-c", filepath.Join(e.project.Repo, ".claude", "worktrees", "MAE-1"),
+		"--focus=false", "--json", "MAE-1 Someday",
+	}) {
+		t.Fatalf("rex calls = %q", calls)
+	}
+	runs := e.claude.Runs()
+	if len(runs) != 1 {
+		t.Fatalf("claude ran %d times", len(runs))
+	}
+	args := runs[0].Args
+	if len(args) != 7 || args[4] != "--permission-mode" || args[5] != "acceptEdits" {
+		t.Errorf("claude argv = %q, want --permission-mode acceptEdits before the prompt", args)
+	}
+	if v, ok := runs[0].Env["CLAUDE_CONFIG_DIR"]; ok {
+		t.Errorf("CLAUDE_CONFIG_DIR = %q, want it unset", v)
+	}
+	if rec, err := e.store.GetLaunch("maestro", "MAE-1"); err != nil || rec.Rex != (store.RexPane{Session: "session:m", Tab: "window:2", Pane: "block:2"}) {
+		t.Errorf("record = %+v, %v", rec, err)
+	}
+	if got := e.status(t, "MAE-1"); got != store.StatusInProgress {
+		t.Errorf("status = %s", got)
+	}
+}
+
+func TestNoPermissionFlagByDefault(t *testing.T) {
+	e := newEnv(t)
+	task := e.task(t, "Task", "", store.StatusTodo)
+	if _, err := e.launcher.Launch(ctx, e.project, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range e.claude.Runs()[0].Args {
+		if strings.HasPrefix(a, "--permission") || strings.HasPrefix(a, "--dangerously") {
+			t.Errorf("claude got %q with no permission_mode set", a)
+		}
+	}
+}
+
+func TestLaunchRefusesLaunchedTask(t *testing.T) {
+	e := newEnv(t)
+	task := e.task(t, "Task", "", store.StatusTodo)
+	if _, err := e.launcher.Launch(ctx, e.project, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Back to todo by hand: the record still stands for a live agent.
+	if err := e.store.SetStatus(task.ID, store.StatusTodo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.launcher.Launch(ctx, e.project, task.ID); !errors.Is(err, store.ErrLaunched) {
+		t.Fatalf("second launch = %v, want ErrLaunched", err)
+	}
+	if n := len(e.rex.Calls()); n != 2 {
+		t.Errorf("rex ran %d times, want 2 (one launch)", n)
+	}
+	if n := len(e.claude.Runs()); n != 1 {
+		t.Errorf("claude ran %d times, want 1", n)
+	}
+}
+
+func TestLaunchRefusesOtherStatuses(t *testing.T) {
+	e := newEnv(t)
+	for _, status := range []store.Status{store.StatusInProgress, store.StatusDone} {
+		task := e.task(t, "Task", "", status)
+		if _, err := e.launcher.Launch(ctx, e.project, task.ID); err == nil || !strings.Contains(err.Error(), "only todo and backlog") {
+			t.Errorf("%s task: err = %v", status, err)
+		}
+	}
+	if calls := e.rex.Calls(); calls != nil {
+		t.Errorf("rex calls = %q", calls)
+	}
+	if _, err := os.Stat(filepath.Join(e.project.Repo, ".claude")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a refused launch touched the repo: %v", err)
+	}
+}
+
+func TestRexFailureRemovesRecordAndRetryReusesWorktree(t *testing.T) {
+	e := newEnv(t)
+	task := e.task(t, "Task", "", store.StatusTodo)
+	e.rex.Fail(2, 1, "Error: server not running\n")
+
+	if _, err := e.launcher.Launch(ctx, e.project, task.ID); err == nil || !strings.Contains(err.Error(), "server not running") {
+		t.Fatalf("err = %v, want the rex error", err)
+	}
+	if _, err := e.store.GetLaunch("maestro", task.ID); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("record after a failed open: %v", err)
+	}
+	if got := e.status(t, task.ID); got != store.StatusTodo {
+		t.Fatalf("status = %s, want todo", got)
+	}
+	wt := filepath.Join(e.project.Repo, ".claude", "worktrees", "MAE-1")
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatalf("worktree removed: %v", err)
+	}
+
+	// Retry: the worktree is reused, Rex answers.
+	rec, err := e.launcher.Launch(ctx, e.project, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Worktree != wt || rec.Branch != "dev/mae-1-task" {
+		t.Errorf("record = %+v", rec)
+	}
+	if n := len(e.claude.Runs()); n != 1 {
+		t.Errorf("claude ran %d times, want 1", n)
+	}
+}
+
+func TestLaunchChecksOutExistingBranch(t *testing.T) {
+	e := newEnv(t)
+	task := e.task(t, "Task", "", store.StatusTodo)
+	testkit.Git(t, e.project.Repo, "branch", "dev/mae-1-task")
+	rec, err := e.launcher.Launch(ctx, e.project, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := testkit.Git(t, rec.Worktree, "rev-parse", "--abbrev-ref", "HEAD"); got != "dev/mae-1-task" {
+		t.Errorf("worktree branch = %q", got)
+	}
+}
+
+func TestLaunchKeepsBranchOfExistingWorktree(t *testing.T) {
+	e := newEnv(t)
+	task := e.task(t, "Task", "", store.StatusTodo)
+	wt := filepath.Join(e.project.Repo, ".claude", "worktrees", "MAE-1")
+	testkit.Git(t, e.project.Repo, "worktree", "add", "-q", "-b", "dev/old-name", wt)
+	rec, err := e.launcher.Launch(ctx, e.project, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Branch != "dev/old-name" {
+		t.Errorf("branch = %q, want the worktree's dev/old-name", rec.Branch)
+	}
+}
+
+func TestLaunchRefusesPathThatIsNotAWorktree(t *testing.T) {
+	e := newEnv(t)
+	task := e.task(t, "Task", "", store.StatusTodo)
+	if err := os.MkdirAll(filepath.Join(e.project.Repo, ".claude", "worktrees", "MAE-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.launcher.Launch(ctx, e.project, task.ID); err == nil || !strings.Contains(err.Error(), "is not a worktree") {
+		t.Fatalf("err = %v", err)
+	}
+	if e.rex.Calls() != nil {
+		t.Error("rex ran")
+	}
+}
+
+func TestFocus(t *testing.T) {
+	e := newEnv(t)
+	rec := store.Launch{Project: "maestro", ID: "MAE-1", Rex: store.RexPane{Session: "session:s", Tab: "window:w", Pane: "block:b"}}
+	if err := e.launcher.Focus(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{
+		{"window", "focus", "-s", "session:s", "window:w"},
+		{"do", "session.select", "--timeout=5s", "session_id=session:s", "window_id=window:w"},
+	}
+	if got := e.rex.Calls(); !reflect.DeepEqual(got, want) {
+		t.Errorf("rex calls = %q, want %q", got, want)
+	}
+
+	rec.Rex = store.RexPane{}
+	if err := e.launcher.Focus(ctx, rec); err == nil || !strings.Contains(err.Error(), "no Rex tab") {
+		t.Errorf("focus without a pane = %v", err)
+	}
+}
+
+func TestBranchName(t *testing.T) {
+	tests := []struct{ user, id, title, want string }{
+		{"dev", "MAE-12", "Launch a task", "dev/mae-12-launch-a-task"},
+		{"Guila", "MAE-3", "Corrigir a navegação do menu", "guila/mae-3-corrigir-a-navegacao-do-menu"},
+		{"dev", "MAE-4", "Fix: `go vet` fails on CI!!", "dev/mae-4-fix-go-vet-fails-on-ci"},
+		{"", "MAE-5", "No user", "mae-5-no-user"},
+		{"dev", "MAE-6", "日本語", "dev/mae-6"},
+		{"dev", "MAE-7", "One two three four five six seven eight nine ten eleven", "dev/mae-7-one-two-three-four-five-six-seven-eight"},
+		{"dev", "MAE-8", strings.Repeat("x", 50), "dev/mae-8-" + strings.Repeat("x", 40)},
+	}
+	for _, tt := range tests {
+		if got := BranchName(tt.user, tt.id, tt.title); got != tt.want {
+			t.Errorf("BranchName(%q, %q, %q) = %q, want %q", tt.user, tt.id, tt.title, got, tt.want)
+		}
+	}
+}
+
+func TestTabLabel(t *testing.T) {
+	if got := TabLabel("MAE-1", "Fix\tthe  login\x1b[2J"); got != "MAE-1 Fix the login [2J" {
+		t.Errorf("TabLabel = %q", got)
+	}
+	long := TabLabel("MAE-2", strings.Repeat("abcd ", 20))
+	if !strings.HasSuffix(long, "…") || len([]rune(long)) != len("MAE-2 ")+maxTabTitle {
+		t.Errorf("long TabLabel = %q", long)
+	}
+	if got := TabLabel("MAE-3", ""); got != "MAE-3" {
+		t.Errorf("empty title TabLabel = %q", got)
+	}
+}
+
+func TestPrompt(t *testing.T) {
+	data := "---\ntitle: Fix the login redirect\nstatus: todo\nproject: maestro\n---\n\nKeep ?next= on redirect.\n\n" +
+		"## Checklist\n\n- [ ] Reproduce\n- [x] Find the handler\n\n## Comments\n\n### 2026-12-08T10:00:00-03:00\n\nLook at auth/redirect.go.\n"
+	task, err := store.Parse("MAE-12", []byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.Project = "maestro"
+	got := Prompt(task, "dev/mae-12-fix-the-login-redirect", "/opt/maestro tools/maestro")
+	want := `Work on task MAE-12 of the project maestro: Fix the login redirect
+
+Keep ?next= on redirect.
+
+Checklist:
+1. [ ] Reproduce
+2. [x] Find the handler
+
+Comments:
+
+2026-12-08T10:00:00-03:00:
+Look at auth/redirect.go.
+
+Work rules:
+- Work in this worktree, on the branch dev/mae-12-fix-the-login-redirect. Open one pull request for this task, no more.
+- End every commit title and the pull request title with the task ID, like this: "Fix the login redirect (MAE-12)".
+- When you finish a checklist item, tick it: '/opt/maestro tools/maestro' check MAE-12 <item number>
+- When the pull request is open, comment a short summary with its link: '/opt/maestro tools/maestro' comment MAE-12 "<summary and link>"
+  (or pipe the text into '/opt/maestro tools/maestro' comment MAE-12)
+`
+	if got != want {
+		t.Errorf("Prompt =\n%s\nwant\n%s", got, want)
+	}
+
+	bare := Prompt(store.Task{ID: "MAE-1", Project: "maestro", Title: "Bare"}, "b", "/usr/local/bin/maestro")
+	if strings.Contains(bare, "Checklist:") || strings.Contains(bare, "Comments:") || !strings.Contains(bare, "tick it: /usr/local/bin/maestro check MAE-1") {
+		t.Errorf("bare Prompt =\n%s", bare)
+	}
+}

@@ -34,8 +34,8 @@
     {
       "id": "P5",
       "title": "Launch a task",
-      "status": "todo",
-      "description": "depends_on: P2, P3, P4. Goal: Enter on a todo or backlog task launches it. Order: create the git worktree and branch from the project repo (record path and branch naming in NOTES; alto uses `<repo>/.claude/worktrees/<id>` and `<user>/<id>-<title-slug>`); write the launch record (task, Rex tab, worktree, branch, Claude session ID) under `~/.maestro/` before the agent starts; open a Rex tab named after the task running `claude --session-id <uuid> --settings <hooks JSON>` with `CLAUDE_CONFIG_DIR` from the project, and `--permission-mode` only when the project sets it; pass the launch prompt (description, comments, work rules: one PR per task, task ID in commit and PR titles, tick checklist items, comment a summary with the PR link through `maestro comment`); set status in progress. Enter on a launched task focuses its tab. Never launch a second agent for a task with a live one. Read: `.koi/run/researches/01-alto.md` (launch prompt, naming). Acceptance: test with a real temporary git repo, fake `rex` and fake `claude` asserts worktree, branch, record contents, argv and env (`CLAUDE_CONFIG_DIR` set; no permission flag unless configured); second Enter focuses and does not relaunch; verification bar green."
+      "status": "done",
+      "description": "Enter launches a todo/backlog task (worktree <repo>/.claude/worktrees/<ID>, branch <user>/<id>-<slug>, launch record, Rex tab running claude with hook settings and prompt, status in progress) and focuses a launched one; maestro check ticks items. Gate green."
     },
     {
       "id": "P6",

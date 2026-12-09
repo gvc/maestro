@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -131,24 +132,31 @@ func choice(s string, active bool) string {
 	return styleMuted.Render(s)
 }
 
-// hintsLine lists every key of the current mode: the task list of the
-// active view, or the form.
+// hintsLine lists the keys of the current mode: the form, or the task list
+// with the keys that apply to the selected task.
 func (m Model) hintsLine() string {
 	if m.form.open {
 		return styleMuted.Render("new " + lookOf(m.form.status).word + " task · " +
 			strings.Join([]string{"tab field", "←/→ project", "enter create", "esc cancel"}, hintGap))
 	}
-	n := len(m.rows())
-	count := fmt.Sprintf("%d tasks", n)
-	if n == 1 {
-		count = "1 task"
+	keys := []string{"←→ project", "↑↓ select", "1/2 view", "n new"}
+	if t, ok := m.selectedTask(); ok {
+		k := keyOf(t)
+		_, launched := m.launches[k]
+		switch {
+		case slices.Contains(m.launching, k):
+		case launched:
+			keys = append(keys, "enter focus")
+		case launchable(t.Status):
+			keys = append(keys, "enter launch")
+		}
+		if v := views[m.view]; t.Status == v.moveFrom {
+			keys = append(keys, v.moveKey+" "+lookOf(v.moveTo).word)
+		}
+		keys = append(keys, "e edit")
 	}
-	v := views[m.view]
-	keys := []string{
-		"←/→ project", "↑/↓ select", "1/2 view", "n new",
-		v.moveKey + " " + lookOf(v.moveTo).word, "e edit", "q quit",
-	}
-	return styleMuted.Render(count + " · " + strings.Join(keys, hintGap))
+	keys = append(keys, "q quit")
+	return styleMuted.Render(strings.Join(keys, hintGap))
 }
 
 const hintGap = "  "

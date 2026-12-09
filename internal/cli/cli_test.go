@@ -141,6 +141,39 @@ func TestParallelCommentsOnTwoTasks(t *testing.T) {
 	}
 }
 
+func TestCheck(t *testing.T) {
+	e := newEnv(t)
+	p := store.Project{Name: "maestro", Repo: "/r", Prefix: "MAE"}
+	task, err := e.store.Create(p, "Task", "Do it.", store.StatusInProgress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := e.store.TaskPath("maestro", task.ID)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withList := string(before) + "\n## Checklist\n\n- [ ] First\n- [ ] Second\n"
+	if err := os.WriteFile(path, []byte(withList), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // ticking twice is still success
+		if code, out, errOut := e.run("", "check", task.ID, "2"); code != 0 || out != "" || errOut != "" {
+			t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Replace(withList, "- [ ] Second", "- [x] Second", 1); string(after) != want {
+		t.Fatalf("file =\n%s\nwant\n%s", after, want)
+	}
+	if code, _, errOut := e.run("", "check", task.ID, "3"); code != 1 || !strings.Contains(errOut, "no checklist item 3: the checklist has 2") {
+		t.Fatalf("item 3: exit %d, stderr %q", code, errOut)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	e := newEnv(t)
 	e.create(t, "maestro", "MAE", "Task")
@@ -157,6 +190,9 @@ func TestErrors(t *testing.T) {
 		{"empty comment", "  \n", []string{"comment", "MAE-1"}, 2, "comment text is empty"},
 		{"comment without ID", "", []string{"comment"}, 2, "needs a task ID"},
 		{"done without ID", "", []string{"done"}, 2, "exactly one task ID"},
+		{"check without number", "", []string{"check", "MAE-1"}, 2, "needs a task ID and an item number"},
+		{"check with a bad number", "", []string{"check", "MAE-1", "0"}, 2, `item number "0"`},
+		{"check unknown ID", "", []string{"check", "MAE-99", "1"}, 1, "unknown task MAE-99"},
 		{"unknown command", "", []string{"frobnicate"}, 2, `unknown command "frobnicate"`},
 	}
 	for _, tt := range tests {
