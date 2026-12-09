@@ -25,7 +25,7 @@ const usage = `usage:
   maestro                          open the task list
   maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
   maestro check <ID> <N>           tick checklist item N of the task
-  maestro done <ID>                mark the task done
+  maestro done <ID>                mark the task done; the TUI then closes its tab and removes its worktree
   maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
 `
 

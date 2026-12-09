@@ -46,8 +46,8 @@
     {
       "id": "P7",
       "title": "Done and cleanup",
-      "status": "todo",
-      "description": "depends_on: P6. Goal: a finished task leaves nothing behind. A task becomes done when `gh` reports its PR merged (checked on the refresh tick), on the `d` key, or after `maestro done`. Done triggers cleanup: close the Rex tab; remove the worktree only when `git status --porcelain` is empty; delete the local branch only when its PR is merged. A worktree with uncommitted work stays, and the task shows why. Cleanup progress is written to the launch record so an interrupted cleanup resumes. Read: CONTEXT › Locked decisions (Done). Acceptance: tests with a real temporary git repo, fake `rex` and fake `gh` cover merged PR → done → clean removal; the `d` key path; a dirty worktree kept with a visible reason; an interrupted cleanup resuming from the record; verification bar green."
+      "status": "done",
+      "description": "A task becomes done on a merged PR, on d then y, or after maestro done; the TUI then runs Launcher.Cleanup: close the Rex tab and agent file, remove the worktree only when git status is empty (else the record and work line show why), delete the branch only when its merged PR holds its tip, remove the record. Progress lives in the record's cleanup field, so cleanup resumes; tests on real temp repos with fake rex and gh; gate green."
     },
     {
       "id": "P8",

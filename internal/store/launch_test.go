@@ -196,3 +196,32 @@ func TestSetChecked(t *testing.T) {
 		t.Fatal("a refused tick changed the file")
 	}
 }
+
+func TestCleanupProgressRoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.CreateLaunch(Launch{Project: "maestro", ID: "MAE-1", Branch: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(readFile(t, s.LaunchPath("maestro", "MAE-1")), &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["cleanup"]; ok {
+		t.Error("zero cleanup written")
+	}
+
+	c := Cleanup{TabClosed: true, Kept: "uncommitted changes in 2 files"}
+	if err := s.UpdateLaunch("maestro", "MAE-1", func(l *Launch) error { l.Cleanup = c; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(readFile(t, s.LaunchPath("maestro", "MAE-1")), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"tab_closed": true, "kept": "uncommitted changes in 2 files"}
+	if !reflect.DeepEqual(got["cleanup"], want) {
+		t.Errorf("cleanup = %v, want %v", got["cleanup"], want)
+	}
+	if l, err := s.GetLaunch("maestro", "MAE-1"); err != nil || l.Cleanup != c {
+		t.Errorf("GetLaunch = %+v, %v", l, err)
+	}
+}

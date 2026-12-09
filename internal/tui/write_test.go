@@ -92,7 +92,7 @@ func TestHintsListTheKeysOfTheSelectedTask(t *testing.T) {
 	s, cfg := fixture(t)
 	m := open(t, s, cfg, 80, 24)
 	nav := "←→ project  ↑↓ select  n new  "
-	want := nav + "e edit  q quit" // MAE-2, in progress, not launched
+	want := nav + "d done  e edit  q quit" // MAE-2, in progress, not launched
 	if got := screen(m)[2]; got != want {
 		t.Errorf("in progress hints =\n%q\nwant\n%q", got, want)
 	}

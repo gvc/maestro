@@ -1,7 +1,10 @@
 package store
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -75,6 +78,24 @@ func (s *Store) SetAgent(id string, state AgentState, event, sessionID string) e
 		return nil
 	}
 	return writeRecord(path, Agent{State: state, Event: event, SessionID: sessionID, Since: s.now()})
+}
+
+// RemoveAgent deletes the agent file of task id in project. A missing file
+// is not an error.
+func (s *Store) RemoveAgent(project, id string) error {
+	if err := checkRecordKey(project, id); err != nil {
+		return err
+	}
+	unlock, err := s.lockRecords(AgentsDir, project)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	err = os.Remove(s.AgentPath(project, id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // Agents reads every agent file of every project. A file that fails to

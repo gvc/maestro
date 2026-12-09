@@ -35,6 +35,21 @@ type Launch struct {
 	PR PRPane `json:"pr,omitzero"`
 	// Launched is when the launch started.
 	Launched time.Time `json:"launched"`
+	// Cleanup is the progress of the cleanup of a done task. It is zero
+	// until the cleanup finishes its first step.
+	Cleanup Cleanup `json:"cleanup,omitzero"`
+}
+
+// Cleanup is how far the cleanup of a done task got, so an interrupted
+// cleanup resumes where it stopped.
+type Cleanup struct {
+	// TabClosed reports that the agent's Rex tab is closed.
+	TabClosed bool `json:"tab_closed,omitempty"`
+	// WorktreeRemoved reports that the task's worktree is removed.
+	WorktreeRemoved bool `json:"worktree_removed,omitempty"`
+	// Kept says why the worktree stays, as in "uncommitted changes in 2
+	// files". Empty when it does not.
+	Kept string `json:"kept,omitempty"`
 }
 
 // RexPane is a Rex pane and the tab and session that hold it.

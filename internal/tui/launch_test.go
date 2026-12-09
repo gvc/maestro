@@ -17,7 +17,8 @@ import (
 )
 
 // fakeLauncher records calls. A launch writes the record and the status,
-// and an opened PR pane its PR, the way the real launcher does.
+// an opened PR pane its PR, and a cleanup removes the record or keeps it
+// with kept, the way the real launcher does.
 type fakeLauncher struct {
 	store    *store.Store
 	launched []string
@@ -31,6 +32,24 @@ type fakeLauncher struct {
 	openErr  error
 	merged   []string // project/ID#number
 	mergeErr error
+
+	cleaned  []string // project/ID
+	cleanErr error
+	kept     string // when set, a cleanup keeps the worktree for this reason
+}
+
+func (f *fakeLauncher) Cleanup(_ context.Context, p store.Project, id string) error {
+	f.cleaned = append(f.cleaned, p.Name+"/"+id)
+	switch {
+	case f.cleanErr != nil:
+		return f.cleanErr
+	case f.kept != "":
+		return f.store.UpdateLaunch(p.Name, id, func(r *store.Launch) error {
+			r.Cleanup = store.Cleanup{TabClosed: true, Kept: f.kept}
+			return nil
+		})
+	}
+	return f.store.RemoveLaunch(p.Name, id)
 }
 
 func (f *fakeLauncher) PR(_ context.Context, l store.Launch) (gh.PR, bool, error) {

@@ -136,14 +136,24 @@ func choice(s string, active bool) string {
 	return styleMuted.Render(s)
 }
 
-// hintsLine lists the keys of the current mode: the merge question, the
-// form, or the task list with the keys that apply to the selected task.
-// The view keys show in the tabs row.
+// hintsLine lists the keys of the current mode: a question, the form, or
+// the task list with the keys that apply to the selected task. The view
+// keys show in the tabs row.
 func (m Model) hintsLine() string {
-	if m.confirm.open {
-		method := strings.TrimPrefix(gh.MergeMethod, "--")
-		return styleText.Render(fmt.Sprintf("merge PR #%d with %s?", m.confirm.pr.Number, method)) +
-			styleMuted.Render(" · "+strings.Join([]string{"y merge", "n cancel"}, hintGap))
+	if q := m.confirm; q.open() {
+		var text, yes string
+		switch q.kind {
+		case mergeQuestion:
+			text = fmt.Sprintf("merge PR #%d with %s?", q.pr.Number, strings.TrimPrefix(gh.MergeMethod, "--"))
+			yes = "y merge"
+		case doneQuestion:
+			text = fmt.Sprintf("mark %s done?", q.key.id)
+			if q.launched {
+				text = fmt.Sprintf("mark %s done and close its tab?", q.key.id)
+			}
+			yes = "y done"
+		}
+		return styleText.Render(clean(text)) + styleMuted.Render(" · "+strings.Join([]string{yes, "n cancel"}, hintGap))
 	}
 	if m.form.open {
 		return styleMuted.Render("new " + lookOf(m.form.status).word + " task · " +
@@ -153,18 +163,25 @@ func (m Model) hintsLine() string {
 	if t, ok := m.selectedTask(); ok {
 		k := keyOf(t)
 		_, launched := m.launches[k]
+		done, launching := t.Status == store.StatusDone, slices.Contains(m.launching, k)
 		switch {
-		case slices.Contains(m.launching, k):
+		case done, launching:
 		case launched:
 			keys = append(keys, "enter focus")
 		case launchable(t.Status):
 			keys = append(keys, "enter launch")
 		}
-		if st, ok := m.prs[k]; ok && launched && st.found {
+		if st, ok := m.prs[k]; ok && launched && st.found && !done {
 			keys = append(keys, "p pr")
 			if st.pr.State == gh.StateOpen && !st.pr.IsDraft && !slices.Contains(m.merging, k) {
 				keys = append(keys, "m merge")
 			}
+		}
+		switch {
+		case t.Status == store.StatusInProgress && !launching:
+			keys = append(keys, "d done")
+		case done && launched && !slices.Contains(m.cleaning, k):
+			keys = append(keys, "d clean up")
 		}
 		if v := views[m.view]; t.Status == v.moveFrom {
 			keys = append(keys, v.moveKey+" "+lookOf(v.moveTo).word)
@@ -261,8 +278,9 @@ func (m Model) detailLines() []string {
 	return []string{styleTitle.Render(clean(t.Title)), meta, m.workLine(t), last}
 }
 
-// workLine shows where the task's work is: not launched, its branch, or
-// its pull request with number, state and URL.
+// workLine shows where the task's work is: not launched, its branch, its
+// pull request with number, state and URL, or, for a done task, how its
+// cleanup goes.
 func (m Model) workLine(t store.Task) string {
 	k := keyOf(t)
 	rec, launched := m.launches[k]
@@ -271,6 +289,19 @@ func (m Model) workLine(t store.Task) string {
 	}
 	sep := styleMuted.Render(" · ")
 	branch := styleMuted.Render(clean(rec.Branch))
+	if t.Status == store.StatusDone {
+		err := m.cleanups[k]
+		switch {
+		case slices.Contains(m.cleaning, k):
+			return branch + sep + styleMuted.Render("cleaning up")
+		case err != nil:
+			return branch + sep + styleDanger.Render(clean("cleanup failed: "+err.Error()))
+		case rec.Cleanup.Kept != "":
+			return styleText.Render(clean("worktree kept: "+rec.Cleanup.Kept)) + sep + styleMuted.Render(clean(rec.Worktree))
+		default:
+			return branch + sep + styleMuted.Render("cleanup pending")
+		}
+	}
 	st, checked := m.prs[k]
 	switch {
 	case !checked:

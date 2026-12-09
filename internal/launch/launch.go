@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"maestro/internal/claude"
@@ -18,7 +19,9 @@ import (
 	"maestro/internal/store"
 )
 
-// Launcher launches tasks and focuses the tabs of launched tasks.
+// Launcher launches tasks, focuses the tabs of launched tasks, shows and
+// merges their pull requests, and cleans up done tasks. A Launcher must
+// not be copied after first use.
 type Launcher struct {
 	Store *store.Store
 	Rex   *rex.Client
@@ -37,6 +40,10 @@ type Launcher struct {
 	GitEnv []string
 	// Now dates launch records. Nil means time.Now.
 	Now func() time.Time
+
+	// cleanMu runs cleanups one at a time, so two cleanups never write to
+	// one repository's refs at once.
+	cleanMu sync.Mutex
 }
 
 func (l *Launcher) now() time.Time {

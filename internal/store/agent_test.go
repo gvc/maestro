@@ -166,3 +166,22 @@ func TestAgentsListsEveryProject(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoveAgent(t *testing.T) {
+	s, task := newAgentStore(t)
+	if err := s.RemoveAgent("maestro", task.ID); err != nil {
+		t.Fatalf("remove missing file = %v", err)
+	}
+	if err := s.SetAgent(task.ID, AgentReady, "Stop", "sess-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveAgent("maestro", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.AgentPath("maestro", task.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("agent file after remove: %v", err)
+	}
+	if err := s.RemoveAgent("../x", task.ID); err == nil {
+		t.Error("RemoveAgent with a bad project = nil, want an error")
+	}
+}

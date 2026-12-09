@@ -1,5 +1,6 @@
 // Package tui is maestro's terminal interface: the Tasks and Backlog views
-// over the task store, where the user creates, moves and edits tasks.
+// over the task store, where the user creates, moves, edits and launches
+// tasks, merges their pull requests, and marks them done.
 package tui
 
 import (
@@ -40,10 +41,13 @@ type view struct {
 	moveFrom, moveTo store.Status
 }
 
+// views are the tabs. A done task shows, in the Tasks view, only while it
+// has a launch record: its cleanup is pending, running, or stopped at a
+// worktree with uncommitted work.
 var views = []view{
 	{
 		key: "1", name: "Tasks",
-		groups:    []store.Status{store.StatusInProgress, store.StatusTodo},
+		groups:    []store.Status{store.StatusInProgress, store.StatusTodo, store.StatusDone},
 		newStatus: store.StatusTodo,
 		moveKey:   "b", moveFrom: store.StatusTodo, moveTo: store.StatusBacklog,
 	},
@@ -78,13 +82,18 @@ type loadedMsg struct {
 }
 
 // wroteMsg reports a finished action that may have changed the store: a
-// create, a move, an editor run, a launch or a focus.
+// create, a move, an editor run, a launch, a focus, a merge, a done mark
+// or a cleanup.
 type wroteMsg struct {
 	err    error
 	create bool       // the write was the form's create
 	task   store.Task // the created task
 	launch taskKey    // the launched task; zero for other actions
 	merged taskKey    // the task whose PR merge ran; zero for other actions
+	// cleaned is the task whose cleanup ran, zero for other actions, and
+	// cleanErr its error. It shows in the work line, not the error line.
+	cleaned  taskKey
+	cleanErr error
 }
 
 // prState is the last PR check of a launched task.
@@ -104,13 +113,27 @@ type prResult struct {
 	state prState
 }
 
-// mergeConfirm is an open "merge this PR?" question.
-type mergeConfirm struct {
-	open bool
+// question is an open yes/no question about one task. y answers yes; any
+// other key cancels.
+type question struct {
+	kind questionKind
 	key  taskKey
-	rec  store.Launch
-	pr   gh.PR
+	// mergeQuestion: the task's launch record and the PR to merge.
+	rec store.Launch
+	pr  gh.PR
+	// doneQuestion: the task has a launch record, so its tab closes.
+	launched bool
 }
+
+type questionKind int
+
+const (
+	noQuestion    questionKind = iota
+	mergeQuestion              // merge the task's PR?
+	doneQuestion               // mark the task done?
+)
+
+func (q question) open() bool { return q.kind != noQuestion }
 
 // Launcher starts the agent of a task and shows the tab of a launched one.
 type Launcher interface {
@@ -127,14 +150,18 @@ type Launcher interface {
 	OpenPR(ctx context.Context, l store.Launch, pr gh.PR) error
 	// Merge merges the pull request.
 	Merge(ctx context.Context, l store.Launch, pr gh.PR) error
+	// Cleanup closes the tab of a done task and removes its worktree,
+	// branch and launch record, as far as each is safe to remove.
+	Cleanup(ctx context.Context, p store.Project, id string) error
 }
 
 // Time limits of the launcher's actions.
 const (
-	launchTimeout = 2 * time.Minute
-	focusTimeout  = 15 * time.Second
-	prTimeout     = 30 * time.Second
-	mergeTimeout  = time.Minute
+	launchTimeout  = 2 * time.Minute
+	focusTimeout   = 15 * time.Second
+	prTimeout      = 30 * time.Second
+	mergeTimeout   = time.Minute
+	cleanupTimeout = 2 * time.Minute
 )
 
 // execFunc runs an interactive command while the TUI is suspended.
@@ -166,9 +193,15 @@ type Model struct {
 	prOpened   map[taskKey]int
 	prInterval time.Duration
 	now        func() time.Time
-	confirm    mergeConfirm
-	loadErr    error
-	loaded     bool
+	confirm    question
+	// cleaning holds the done tasks whose cleanup has not returned;
+	// cleanups the done tasks whose cleanup ran in this session, with its
+	// error. A task in cleanups is not cleaned up again on its own: d
+	// tries again.
+	cleaning []taskKey
+	cleanups map[taskKey]error
+	loadErr  error
+	loaded   bool
 	// gen counts finished writes. A read requested before the last write
 	// finished is stale and dropped.
 	gen int
@@ -253,14 +286,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = m.formKey(msg)
 			break
 		}
-		if m.confirm.open {
-			c := m.confirm
-			m.confirm = mergeConfirm{}
+		if m.confirm.open() {
+			q := m.confirm
+			m.confirm = question{}
 			switch msg.String() {
 			case "ctrl+c":
 				return m, tea.Quit
 			case "y":
-				cmd = m.merge(c)
+				cmd = m.answer(q)
 			}
 			break
 		}
@@ -285,6 +318,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = m.openPRSelected()
 		case "m":
 			m.askMerge()
+		case "d":
+			cmd = m.doneSelected()
 		case views[m.view].moveKey:
 			cmd = m.moveSelected()
 		default:
@@ -319,8 +354,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !slices.Contains(m.projects(), m.filter) {
 			m.filter = ""
 		}
+		m.cleanups = maps.Clone(m.cleanups)
+		maps.DeleteFunc(m.cleanups, func(k taskKey, _ error) bool {
+			_, launched := m.launches[k]
+			return !launched // cleaned up: a new record starts afresh
+		})
 		m.reselect(m.selIndex)
-		cmd = tea.Batch(cmd, m.checkPRs())
+		cmd = tea.Batch(cmd, m.checkPRs(), m.startCleanups())
 	case prsMsg:
 		prs := maps.Clone(m.prs)
 		if prs == nil {
@@ -333,7 +373,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.prs = prs
 		var cmds []tea.Cmd
 		for _, r := range msg {
-			cmds = append(cmds, m.autoOpenPR(r.key))
+			t, ok := m.task(r.key)
+			switch {
+			case !ok || t.Status == store.StatusDone:
+			case r.state.found && r.state.pr.State == gh.StateMerged:
+				cmds = append(cmds, m.markDone(r.key))
+			default:
+				cmds = append(cmds, m.autoOpenPR(r.key))
+			}
 		}
 		cmd = tea.Batch(cmds...)
 	case wroteMsg:
@@ -348,6 +395,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.merging = without(m.merging, msg.merged)
 			m.prs = maps.Clone(m.prs)
 			delete(m.prs, msg.merged) // check it again
+		}
+		if msg.cleaned != (taskKey{}) {
+			m.cleaning = without(m.cleaning, msg.cleaned)
+			m.setCleanup(msg.cleaned, msg.cleanErr)
 		}
 		if msg.create {
 			m.form.busy = false
@@ -391,6 +442,10 @@ func (m *Model) enterSelected() tea.Cmd {
 	k := keyOf(t)
 	if slices.Contains(m.launching, k) {
 		m.actionErr = fmt.Errorf("%s is launching", t.ID)
+		return nil
+	}
+	if t.Status == store.StatusDone {
+		m.actionErr = fmt.Errorf("%s is done", t.ID)
 		return nil
 	}
 	if m.launcher == nil {
@@ -446,15 +501,20 @@ func without(keys []taskKey, k taskKey) []taskKey {
 
 // checkPRs starts a PR check for each launched task that is due: never
 // checked, checked prInterval ago or more, or whose agent turned ready
-// since its last check. A task whose check or merge is running is skipped.
+// since its last check. A task whose check or merge is running is skipped,
+// and so is a done task.
 func (m *Model) checkPRs() tea.Cmd {
 	if m.launcher == nil {
 		return nil
 	}
+	done := map[taskKey]bool{}
+	for _, t := range m.tasks {
+		done[keyOf(t)] = t.Status == store.StatusDone
+	}
 	now := m.now()
 	var due []prResult
 	for k := range m.launches {
-		if slices.Contains(m.prChecking, k) || slices.Contains(m.merging, k) {
+		if done[k] || slices.Contains(m.prChecking, k) || slices.Contains(m.merging, k) {
 			continue
 		}
 		last, checked := m.prs[k]
@@ -536,6 +596,8 @@ func (m *Model) selectedPR() (store.Launch, gh.PR, bool) {
 	rec, launched := m.launches[k]
 	st, checked := m.prs[k]
 	switch {
+	case t.Status == store.StatusDone:
+		m.actionErr = fmt.Errorf("%s is done", t.ID)
 	case !launched:
 		m.actionErr = fmt.Errorf("%s is not launched", t.ID)
 	case !checked:
@@ -578,12 +640,23 @@ func (m *Model) askMerge() {
 	case pr.IsDraft:
 		m.actionErr = fmt.Errorf("%s: PR #%d is a draft", rec.ID, pr.Number)
 	default:
-		m.confirm = mergeConfirm{open: true, key: k, rec: rec, pr: pr}
+		m.confirm = question{kind: mergeQuestion, key: k, rec: rec, pr: pr}
 	}
 }
 
+// answer runs the action of a question answered yes.
+func (m *Model) answer(q question) tea.Cmd {
+	switch q.kind {
+	case mergeQuestion:
+		return m.merge(q)
+	case doneQuestion:
+		return m.markDone(q.key)
+	}
+	return nil
+}
+
 // merge merges the PR of an answered merge question.
-func (m *Model) merge(c mergeConfirm) tea.Cmd {
+func (m *Model) merge(c question) tea.Cmd {
 	m.merging = with(m.merging, c.key)
 	launcher := m.launcher
 	return func() tea.Msg {
@@ -595,6 +668,92 @@ func (m *Model) merge(c mergeConfirm) tea.Cmd {
 		}
 		return wroteMsg{err: err, merged: c.key}
 	}
+}
+
+// doneSelected asks to mark the selected in-progress task done. On a done
+// task that still has a launch record, it runs the cleanup again.
+func (m *Model) doneSelected() tea.Cmd {
+	t, ok := m.selectedTask()
+	if !ok {
+		return nil
+	}
+	k := keyOf(t)
+	_, launched := m.launches[k]
+	switch {
+	case t.Status == store.StatusDone && launched:
+		if slices.Contains(m.cleaning, k) {
+			m.actionErr = fmt.Errorf("%s is cleaning up", t.ID)
+			return nil
+		}
+		return m.cleanUp(t)
+	case t.Status != store.StatusInProgress:
+		m.actionErr = fmt.Errorf("%s is %s: only in progress tasks are marked done", t.ID, lookOf(t.Status).word)
+	case slices.Contains(m.launching, k):
+		m.actionErr = fmt.Errorf("%s is launching", t.ID)
+	default:
+		m.confirm = question{kind: doneQuestion, key: k, launched: launched}
+	}
+	return nil
+}
+
+// markDone sets task k done. The read after the write starts its cleanup.
+func (m Model) markDone(k taskKey) tea.Cmd {
+	s := m.store
+	return func() tea.Msg {
+		if err := s.SetStatus(k.id, store.StatusDone); err != nil {
+			return wroteMsg{err: fmt.Errorf("done %s: %w", k.id, err)}
+		}
+		return wroteMsg{}
+	}
+}
+
+// startCleanups cleans up each done task that has a launch record and
+// that this session has not cleaned up yet. A cleanup that failed, or that
+// kept a worktree, waits for d.
+func (m *Model) startCleanups() tea.Cmd {
+	if m.launcher == nil {
+		return nil
+	}
+	var cmds []tea.Cmd
+	for _, t := range m.tasks {
+		k := keyOf(t)
+		_, launched := m.launches[k]
+		_, tried := m.cleanups[k]
+		if t.Status == store.StatusDone && launched && !tried && !slices.Contains(m.cleaning, k) {
+			cmds = append(cmds, m.cleanUp(t))
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+// cleanUp runs the cleanup of done task t in a command.
+func (m *Model) cleanUp(t store.Task) tea.Cmd {
+	k := keyOf(t)
+	if m.launcher == nil {
+		m.actionErr = errors.New("cleaning up is not set up")
+		return nil
+	}
+	i := slices.IndexFunc(m.config, func(p store.Project) bool { return p.Name == t.Project })
+	if i < 0 {
+		m.setCleanup(k, fmt.Errorf("project %s is not in config.yml: add it to clean up its tasks", t.Project))
+		return nil
+	}
+	m.cleaning = with(m.cleaning, k)
+	launcher, p := m.launcher, m.config[i]
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+		defer cancel()
+		return wroteMsg{cleaned: k, cleanErr: launcher.Cleanup(ctx, p, k.id)}
+	}
+}
+
+// setCleanup records that the cleanup of task k ran, with its error.
+func (m *Model) setCleanup(k taskKey, err error) {
+	m.cleanups = maps.Clone(m.cleanups)
+	if m.cleanups == nil {
+		m.cleanups = map[taskKey]error{}
+	}
+	m.cleanups[k] = err
 }
 
 // editSelected opens the selected task's file in the editor. The TUI
@@ -725,9 +884,13 @@ func (m Model) groups() []group {
 	for _, status := range views[m.view].groups {
 		g := group{status: status}
 		for _, t := range m.tasks {
-			if t.Status == status && (m.filter == "" || t.Project == m.filter) {
-				g.tasks = append(g.tasks, t)
+			if t.Status != status || (m.filter != "" && t.Project != m.filter) {
+				continue
 			}
+			if _, launched := m.launches[keyOf(t)]; status == store.StatusDone && !launched {
+				continue
+			}
+			g.tasks = append(g.tasks, t)
 		}
 		if len(g.tasks) > 0 {
 			gs = append(gs, g)
@@ -743,6 +906,15 @@ func (m Model) rows() []store.Task {
 		rows = append(rows, g.tasks...)
 	}
 	return rows
+}
+
+// task returns the loaded task k, if any.
+func (m Model) task(k taskKey) (store.Task, bool) {
+	i := slices.IndexFunc(m.tasks, func(t store.Task) bool { return keyOf(t) == k })
+	if i < 0 {
+		return store.Task{}, false
+	}
+	return m.tasks[i], true
 }
 
 // selectedTask returns the selected task, if any.
