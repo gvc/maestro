@@ -52,8 +52,8 @@
     {
       "id": "P8",
       "title": "Recovery on start",
-      "status": "todo",
-      "description": "depends_on: P7. Goal: killing the TUI loses no running work. On start, reconcile every launch record with Rex (tab alive), git (worktree present, clean or dirty) and `gh` (PR state). Show surviving agents with their state; run pending cleanup; show `stopped` for a recorded task whose agent is gone. Enter on a `stopped` task opens a new Rex tab running `claude --resume <session-id>` in the same worktree, with the same settings and env, and updates the record. Read: CONTEXT › Locked decisions (Recovery, No daemon). Acceptance: tests build records for each case (live tab, gone tab, missing worktree, merged PR with pending cleanup) and assert the reconciled view; resume argv uses the recorded session ID; a task with a live agent never gets a second one; verification bar green."
+      "status": "done",
+      "description": "On start and every 5 s the TUI checks each launched task's agent in Rex: a gone agent shows ■ stopped with its worktree's uncommitted file count (or worktree missing), and enter resumes it with claude --resume <recorded session ID> in the same worktree and env, re-checked under the record lock so a live agent never gets a second one; merged PRs and pending cleanups reconcile at start (P7). Gate green; 22/22 mutants killed."
     },
     {
       "id": "P9",

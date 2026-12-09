@@ -163,16 +163,23 @@ func (m Model) hintsLine() string {
 	if t, ok := m.selectedTask(); ok {
 		k := keyOf(t)
 		_, launched := m.launches[k]
-		done, launching := t.Status == store.StatusDone, slices.Contains(m.launching, k)
+		c, stopped := m.stopped(k)
+		done := t.Status == store.StatusDone
+		launching := slices.Contains(m.launching, k) || slices.Contains(m.resuming, k)
 		switch {
 		case done, launching:
+		case stopped && c.WorktreeMissing:
+		case stopped:
+			keys = append(keys, "enter resume")
 		case launched:
 			keys = append(keys, "enter focus")
 		case launchable(t.Status):
 			keys = append(keys, "enter launch")
 		}
 		if st, ok := m.prs[k]; ok && launched && st.found && !done {
-			keys = append(keys, "p pr")
+			if !stopped {
+				keys = append(keys, "p pr")
+			}
 			if st.pr.State == gh.StateOpen && !st.pr.IsDraft && !slices.Contains(m.merging, k) {
 				keys = append(keys, "m merge")
 			}
@@ -210,16 +217,16 @@ func (m Model) listLines(width int) []string {
 			" " + styleMuted.Render(fmt.Sprint(len(g.tasks)))
 		lines = append(lines, heading)
 		for _, t := range g.tasks {
-			lines = append(lines, row(t, m.agents[keyOf(t)], cols, keyOf(t) == m.selected))
+			lines = append(lines, row(t, m.agentState(keyOf(t)), cols, keyOf(t) == m.selected))
 		}
 	}
 	return lines
 }
 
-// row renders one task and its agent state (zero when none) in fixed
+// row renders one task and its agent state (empty when none) in fixed
 // columns. The selected row has the surface background on every cell and
 // a bold title.
-func row(t store.Task, a store.Agent, cols columns, selected bool) string {
+func row(t store.Task, a store.AgentState, cols columns, selected bool) string {
 	cell := func(s string, width int, style lipgloss.Style) string {
 		if selected {
 			style = style.Background(surface)
@@ -240,10 +247,10 @@ func row(t store.Task, a store.Agent, cols columns, selected bool) string {
 	}
 	if cols.agent > 0 {
 		b.WriteString(gap)
-		if a.State == "" {
+		if a == "" {
 			b.WriteString(cell("", cols.agent, styleText))
 		} else {
-			look := agentLook(a.State)
+			look := agentLook(a)
 			b.WriteString(cell(look.glyph, 1, look.style) + cell(" "+look.word, cols.agent-1, styleText))
 		}
 	}
@@ -265,8 +272,8 @@ func (m Model) detailLines() []string {
 	meta := styleMuted.Render(clean(t.ID)) + sep +
 		look.style.Render(look.glyph) + styleText.Render(" "+look.word) + sep +
 		styleMuted.Render(clean(t.Project))
-	if a, ok := m.agents[keyOf(t)]; ok {
-		look := agentLook(a.State)
+	if a := m.agentState(keyOf(t)); a != "" {
+		look := agentLook(a)
 		meta += sep + look.style.Render(look.glyph) + styleText.Render(" "+clean(look.word))
 	}
 
@@ -279,8 +286,8 @@ func (m Model) detailLines() []string {
 }
 
 // workLine shows where the task's work is: not launched, its branch, its
-// pull request with number, state and URL, or, for a done task, how its
-// cleanup goes.
+// pull request with number, state and URL, what is left of a stopped
+// agent's worktree, or, for a done task, how its cleanup goes.
 func (m Model) workLine(t store.Task) string {
 	k := keyOf(t)
 	rec, launched := m.launches[k]
@@ -303,6 +310,21 @@ func (m Model) workLine(t store.Task) string {
 		}
 	}
 	st, checked := m.prs[k]
+	if ac, ok := m.checks[k]; ok && ac.err != nil && ac.pane == rec.Rex {
+		return branch + sep + styleDanger.Render(clean("agent check failed: "+ac.err.Error()))
+	}
+	if c, stopped := m.stopped(k); stopped {
+		if c.WorktreeMissing {
+			return styleDanger.Render(clean("worktree missing: " + rec.Worktree))
+		}
+		line := branch + sep + changesText(c.Changes)
+		if checked && st.err == nil && st.found {
+			look := prLook(st.pr)
+			line += sep + styleText.Render(fmt.Sprintf("PR #%d ", st.pr.Number)) +
+				look.style.Render(look.glyph) + styleText.Render(" "+look.word)
+		}
+		return line
+	}
 	switch {
 	case !checked:
 		return branch
@@ -315,6 +337,19 @@ func (m Model) workLine(t store.Task) string {
 	return styleText.Render(fmt.Sprintf("PR #%d", st.pr.Number)) + sep +
 		look.style.Render(look.glyph) + styleText.Render(" "+look.word) + sep +
 		styleMuted.Render(clean(st.pr.URL))
+}
+
+// changesText says how many files in a worktree have changes that are not
+// committed.
+func changesText(n int) string {
+	switch n {
+	case 0:
+		return styleMuted.Render("no uncommitted changes")
+	case 1:
+		return styleText.Render("1 uncommitted file")
+	default:
+		return styleText.Render(fmt.Sprintf("%d uncommitted files", n))
+	}
 }
 
 // Form layout: marker, label column, then the value.

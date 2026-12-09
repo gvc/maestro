@@ -345,6 +345,7 @@ func TestPRFlowWithGHAndRex(t *testing.T) {
 	}
 	setAgent(t, s, "MAE-1", store.AgentReady)
 	fakeRex, fakeGH := testkit.NewRex(t), testkit.NewGH(t)
+	fakeRex.AddPane("session:s", "window:w", "block:agent") // the agent runs
 	l := &launch.Launcher{Store: s, Rex: fakeRex.Client, GH: &gh.Client{Path: fakeGH.Path}, GitEnv: testkit.GitEnv}
 	m := startPR(t, New(s, store.Config{Projects: []store.Project{p}}, "", l))
 
@@ -355,7 +356,7 @@ func TestPRFlowWithGHAndRex(t *testing.T) {
 	if got := workLine(m.Model); got != "dev/mae-1-fix · no PR" {
 		t.Errorf("no PR: work line = %q", got)
 	}
-	if calls := fakeRex.Calls(); calls != nil {
+	if calls := actions(fakeRex.Calls()); calls != nil {
 		t.Fatalf("rex calls without a PR = %q", calls)
 	}
 
@@ -372,11 +373,11 @@ func TestPRFlowWithGHAndRex(t *testing.T) {
 		"split", "-s", "session:s", "-b", "block:agent", "--split=right", "--focus=false", "--label=PR #7",
 		"-c", wt, "--keep-open", "--json", "--", fakeGH.Path, "pr", "view", url, "--comments",
 	}
-	if calls := fakeRex.Calls(); len(calls) != 1 || !reflect.DeepEqual(calls[0], wantSplit) {
+	if calls := actions(fakeRex.Calls()); len(calls) != 1 || !reflect.DeepEqual(calls[0], wantSplit) {
 		t.Fatalf("rex calls = %q, want one split %q", calls, wantSplit)
 	}
 	m = m.later(t)
-	if n := len(fakeRex.Calls()); n != 1 {
+	if n := len(actions(fakeRex.Calls())); n != 1 {
 		t.Fatalf("rex ran %d times after another check, want 1", n)
 	}
 
@@ -401,7 +402,7 @@ func TestPRFlowWithGHAndRex(t *testing.T) {
 	if task, err := s.Get("MAE-1"); err != nil || task.Status != store.StatusDone {
 		t.Fatalf("MAE-1 = %+v, %v; want done", task.Status, err)
 	}
-	if rc := fakeRex.Calls(); len(rc) != 2 || !reflect.DeepEqual(rc[1], []string{"window", "close", "-s", "session:s", "window:w"}) {
+	if rc := actions(fakeRex.Calls()); len(rc) != 2 || !reflect.DeepEqual(rc[1], []string{"window", "close", "-s", "session:s", "window:w"}) {
 		t.Errorf("rex calls = %q, want the split then the tab closed", rc)
 	}
 	if _, err := os.Stat(wt); !errors.Is(err, fs.ErrNotExist) {

@@ -1,6 +1,6 @@
 // Package tui is maestro's terminal interface: the Tasks and Backlog views
-// over the task store, where the user creates, moves, edits and launches
-// tasks, merges their pull requests, and marks them done.
+// over the task store, where the user creates, moves, edits, launches and
+// resumes tasks, merges their pull requests, and marks them done.
 package tui
 
 import (
@@ -18,6 +18,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"maestro/internal/gh"
+	"maestro/internal/launch"
 	"maestro/internal/store"
 )
 
@@ -27,6 +28,15 @@ const RefreshInterval = time.Second
 // PRInterval is how often the TUI checks the pull request of each launched
 // task. A task whose agent turns ready is checked at once.
 const PRInterval = 30 * time.Second
+
+// AgentInterval is how often the TUI checks that the agent of each
+// launched task still runs. A task is also checked on sight and when its
+// launch record names a new pane.
+const AgentInterval = 5 * time.Second
+
+// agentStopped is the agent state shown for a launched task whose agent
+// pane is gone from Rex. Hooks never write it.
+const agentStopped store.AgentState = "stopped"
 
 // view is one tab of the TUI: the task statuses it shows, one group per
 // status, top to bottom.
@@ -89,6 +99,7 @@ type wroteMsg struct {
 	create bool       // the write was the form's create
 	task   store.Task // the created task
 	launch taskKey    // the launched task; zero for other actions
+	resume taskKey    // the task whose resume ran; zero for other actions
 	merged taskKey    // the task whose PR merge ran; zero for other actions
 	// cleaned is the task whose cleanup ran, zero for other actions, and
 	// cleanErr its error. It shows in the work line, not the error line.
@@ -103,6 +114,22 @@ type prState struct {
 	err   error
 	at    time.Time   // when the check started
 	agent store.Agent // the task's agent state when the check started
+}
+
+// agentCheck is the last check of the agent of a launched task.
+type agentCheck struct {
+	check launch.Check
+	err   error
+	at    time.Time     // when the check started
+	pane  store.RexPane // the record's pane when the check started
+}
+
+// checksMsg holds the results of one round of agent checks.
+type checksMsg []checkResult
+
+type checkResult struct {
+	key   taskKey
+	state agentCheck
 }
 
 // prsMsg holds the results of one round of PR checks.
@@ -142,6 +169,12 @@ type Launcher interface {
 	Launch(ctx context.Context, p store.Project, id string) (store.Launch, error)
 	// Focus shows the agent tab of a launched task.
 	Focus(ctx context.Context, l store.Launch) error
+	// Check reports whether the agent of a launched task still runs and,
+	// when it does not, what is left of its worktree.
+	Check(ctx context.Context, l store.Launch) (launch.Check, error)
+	// Resume gives a launched task whose agent stopped a new agent tab
+	// that resumes its Claude session. It refuses while the agent runs.
+	Resume(ctx context.Context, p store.Project, id string) (store.Launch, error)
 	// PR returns the pull request of a launched task's branch, and false
 	// when it has none.
 	PR(ctx context.Context, l store.Launch) (gh.PR, bool, error)
@@ -159,6 +192,7 @@ type Launcher interface {
 const (
 	launchTimeout  = 2 * time.Minute
 	focusTimeout   = 15 * time.Second
+	checkTimeout   = 15 * time.Second
 	prTimeout      = 30 * time.Second
 	mergeTimeout   = time.Minute
 	cleanupTimeout = 2 * time.Minute
@@ -180,8 +214,15 @@ type Model struct {
 	tasks    []store.Task
 	agents   map[taskKey]store.Agent
 	launches map[taskKey]store.Launch
-	// launching holds the tasks whose launch has not returned yet.
+	// launching holds the tasks whose launch has not returned yet;
+	// resuming the tasks whose resume has not returned yet.
 	launching []taskKey
+	resuming  []taskKey
+	// checks holds the last agent check of each launched task;
+	// agentChecking the tasks whose check has not returned.
+	checks        map[taskKey]agentCheck
+	agentChecking []taskKey
+	agentInterval time.Duration
 	// prs holds the last PR check of each launched task; prChecking the
 	// tasks whose check has not returned; merging the tasks whose merge has
 	// not returned.
@@ -229,14 +270,15 @@ func New(s *store.Store, cfg store.Config, editor string, launcher Launcher) Mod
 		editor = DefaultEditor
 	}
 	return Model{
-		store:       s,
-		config:      cfg.Projects,
-		interval:    RefreshInterval,
-		editor:      editor,
-		execProcess: tea.ExecProcess,
-		launcher:    launcher,
-		prInterval:  PRInterval,
-		now:         time.Now,
+		store:         s,
+		config:        cfg.Projects,
+		interval:      RefreshInterval,
+		editor:        editor,
+		execProcess:   tea.ExecProcess,
+		launcher:      launcher,
+		prInterval:    PRInterval,
+		agentInterval: AgentInterval,
+		now:           time.Now,
 	}
 }
 
@@ -360,7 +402,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return !launched // cleaned up: a new record starts afresh
 		})
 		m.reselect(m.selIndex)
-		cmd = tea.Batch(cmd, m.checkPRs(), m.startCleanups())
+		cmd = tea.Batch(cmd, m.checkPRs(), m.checkAgents(), m.startCleanups())
+	case checksMsg:
+		checks := maps.Clone(m.checks)
+		if checks == nil {
+			checks = map[taskKey]agentCheck{}
+		}
+		for _, r := range msg {
+			m.agentChecking = without(m.agentChecking, r.key)
+			checks[r.key] = r.state
+		}
+		m.checks = checks
+		// The PR check may have come first: its pane opens now.
+		var cmds []tea.Cmd
+		for _, r := range msg {
+			cmds = append(cmds, m.autoOpenPR(r.key))
+		}
+		cmd = tea.Batch(cmds...)
 	case prsMsg:
 		prs := maps.Clone(m.prs)
 		if prs == nil {
@@ -390,6 +448,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.launch != (taskKey{}) {
 			m.launching = without(m.launching, msg.launch)
+		}
+		if k := msg.resume; k != (taskKey{}) {
+			// Check the agent again, and let its PR pane open again in
+			// the new tab.
+			m.resuming = without(m.resuming, k)
+			m.checks = maps.Clone(m.checks)
+			delete(m.checks, k)
+			m.prOpened = maps.Clone(m.prOpened)
+			delete(m.prOpened, k)
 		}
 		if msg.merged != (taskKey{}) {
 			m.merging = without(m.merging, msg.merged)
@@ -433,7 +500,8 @@ func (m *Model) moveSelected() tea.Cmd {
 }
 
 // enterSelected focuses the agent tab of the selected task when it has a
-// launch record, else launches it.
+// launch record, resumes its agent when the agent stopped, and launches a
+// task that has no record.
 func (m *Model) enterSelected() tea.Cmd {
 	t, ok := m.selectedTask()
 	if !ok {
@@ -442,6 +510,10 @@ func (m *Model) enterSelected() tea.Cmd {
 	k := keyOf(t)
 	if slices.Contains(m.launching, k) {
 		m.actionErr = fmt.Errorf("%s is launching", t.ID)
+		return nil
+	}
+	if slices.Contains(m.resuming, k) {
+		m.actionErr = fmt.Errorf("%s is resuming", t.ID)
 		return nil
 	}
 	if t.Status == store.StatusDone {
@@ -454,6 +526,13 @@ func (m *Model) enterSelected() tea.Cmd {
 	}
 	launcher := m.launcher
 	if rec, ok := m.launches[k]; ok {
+		if c, stopped := m.stopped(k); stopped {
+			if c.WorktreeMissing {
+				m.actionErr = fmt.Errorf("%s: its worktree is missing: %s", t.ID, rec.Worktree)
+				return nil
+			}
+			return m.resume(t)
+		}
 		return func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), focusTimeout)
 			defer cancel()
@@ -467,13 +546,13 @@ func (m *Model) enterSelected() tea.Cmd {
 		m.actionErr = fmt.Errorf("%s is %s: only todo and backlog tasks launch", t.ID, lookOf(t.Status).word)
 		return nil
 	}
-	i := slices.IndexFunc(m.config, func(p store.Project) bool { return p.Name == t.Project })
-	if i < 0 {
+	p, ok := m.project(t.Project)
+	if !ok {
 		m.actionErr = fmt.Errorf("project %s is not in config.yml: add it to launch its tasks", t.Project)
 		return nil
 	}
 	m.launching = with(m.launching, k)
-	p, id := m.config[i], t.ID
+	id := t.ID
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), launchTimeout)
 		defer cancel()
@@ -483,6 +562,36 @@ func (m *Model) enterSelected() tea.Cmd {
 		}
 		return wroteMsg{err: err, launch: k}
 	}
+}
+
+// resume gives the stopped task t a new agent in a command.
+func (m *Model) resume(t store.Task) tea.Cmd {
+	p, ok := m.project(t.Project)
+	if !ok {
+		m.actionErr = fmt.Errorf("project %s is not in config.yml: add it to resume its tasks", t.Project)
+		return nil
+	}
+	k := keyOf(t)
+	m.resuming = with(m.resuming, k)
+	launcher := m.launcher
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), launchTimeout)
+		defer cancel()
+		_, err := launcher.Resume(ctx, p, k.id)
+		if err != nil {
+			err = fmt.Errorf("resume %s: %w", k.id, err)
+		}
+		return wroteMsg{err: err, resume: k}
+	}
+}
+
+// project returns the configured project named name.
+func (m Model) project(name string) (store.Project, bool) {
+	i := slices.IndexFunc(m.config, func(p store.Project) bool { return p.Name == name })
+	if i < 0 {
+		return store.Project{}, false
+	}
+	return m.config[i], true
 }
 
 func launchable(s store.Status) bool {
@@ -527,9 +636,7 @@ func (m *Model) checkPRs() tea.Cmd {
 	if len(due) == 0 {
 		return nil
 	}
-	slices.SortFunc(due, func(a, b prResult) int {
-		return cmp.Or(strings.Compare(a.key.project, b.key.project), strings.Compare(a.key.id, b.key.id))
-	})
+	slices.SortFunc(due, func(a, b prResult) int { return compareKeys(a.key, b.key) })
 	recs := make([]store.Launch, len(due))
 	for i, r := range due {
 		recs[i] = m.launches[r.key]
@@ -547,19 +654,97 @@ func (m *Model) checkPRs() tea.Cmd {
 	}
 }
 
+// compareKeys orders tasks by project, then ID.
+func compareKeys(a, b taskKey) int {
+	return cmp.Or(strings.Compare(a.project, b.project), strings.Compare(a.id, b.id))
+}
+
+// checkAgents starts a check of the agent of each launched task that is
+// due: never checked, checked for another pane than its record's, or
+// checked agentInterval ago or more. Done tasks, and tasks whose launch,
+// resume or check is running, are skipped.
+func (m *Model) checkAgents() tea.Cmd {
+	if m.launcher == nil {
+		return nil
+	}
+	now := m.now()
+	var due []checkResult
+	for k, rec := range m.launches {
+		t, ok := m.task(k)
+		if !ok || t.Status == store.StatusDone || slices.Contains(m.launching, k) ||
+			slices.Contains(m.resuming, k) || slices.Contains(m.agentChecking, k) {
+			continue
+		}
+		last, checked := m.checks[k]
+		if !checked || last.pane != rec.Rex || now.Sub(last.at) >= m.agentInterval {
+			due = append(due, checkResult{key: k, state: agentCheck{at: now, pane: rec.Rex}})
+		}
+	}
+	if len(due) == 0 {
+		return nil
+	}
+	slices.SortFunc(due, func(a, b checkResult) int { return compareKeys(a.key, b.key) })
+	recs := make([]store.Launch, len(due))
+	for i, r := range due {
+		recs[i] = m.launches[r.key]
+		m.agentChecking = with(m.agentChecking, r.key)
+	}
+	launcher := m.launcher
+	return func() tea.Msg {
+		for i, rec := range recs {
+			ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
+			s := &due[i].state
+			s.check, s.err = launcher.Check(ctx, rec)
+			cancel()
+		}
+		return checksMsg(due)
+	}
+}
+
+// stopped returns the last check of task k when it says that the agent
+// of the task's current launch record does not run.
+func (m Model) stopped(k taskKey) (launch.Check, bool) {
+	c, checked := m.checks[k]
+	rec, launched := m.launches[k]
+	if !checked || !launched || c.err != nil || c.pane != rec.Rex || c.check.Running {
+		return launch.Check{}, false
+	}
+	return c.check, true
+}
+
+// running reports whether the last check of task k says that the agent
+// of the task's current launch record runs.
+func (m Model) running(k taskKey) bool {
+	c, checked := m.checks[k]
+	rec, launched := m.launches[k]
+	return checked && launched && c.err == nil && c.pane == rec.Rex && c.check.Running
+}
+
+// agentState is the agent state shown for task k: stopped when its last
+// check says so, else what its hooks wrote, if anything.
+func (m Model) agentState(k taskKey) store.AgentState {
+	if _, stopped := m.stopped(k); stopped {
+		return agentStopped
+	}
+	return m.agents[k].State
+}
+
 // sameAgent reports whether a and b are the same agent state record.
 // Times parsed from separate reads differ under ==, so Since uses Equal.
 func sameAgent(a, b store.Agent) bool {
 	return a.State == b.State && a.Event == b.Event && a.SessionID == b.SessionID && a.Since.Equal(b.Since)
 }
 
-// autoOpenPR opens the PR pane of task k once per PR: when its agent is
-// ready, its PR is open, and neither the record nor this session opened a
-// pane for that PR.
+// autoOpenPR opens the PR pane of task k once per PR: when its agent runs
+// and is ready, its PR is open, and neither the record nor this session
+// opened a pane for that PR. Done tasks get none.
 func (m *Model) autoOpenPR(k taskKey) tea.Cmd {
 	st, checked := m.prs[k]
 	rec, launched := m.launches[k]
 	if !checked || !launched || !st.found || st.pr.State != gh.StateOpen || m.agents[k].State != store.AgentReady {
+		return nil
+	}
+	if t, ok := m.task(k); !ok || t.Status == store.StatusDone || !m.running(k) {
 		return nil
 	}
 	if rec.PR.Number == st.pr.Number || m.prOpened[k] == st.pr.Number {
@@ -617,6 +802,10 @@ func (m *Model) openPRSelected() tea.Cmd {
 	}
 	rec, pr, ok := m.selectedPR()
 	if !ok {
+		return nil
+	}
+	if _, stopped := m.stopped(taskKey{rec.Project, rec.ID}); stopped {
+		m.actionErr = fmt.Errorf("%s: its agent is stopped: enter resumes it", rec.ID)
 		return nil
 	}
 	return m.openPR(rec, pr)
@@ -690,6 +879,8 @@ func (m *Model) doneSelected() tea.Cmd {
 		m.actionErr = fmt.Errorf("%s is %s: only in progress tasks are marked done", t.ID, lookOf(t.Status).word)
 	case slices.Contains(m.launching, k):
 		m.actionErr = fmt.Errorf("%s is launching", t.ID)
+	case slices.Contains(m.resuming, k):
+		m.actionErr = fmt.Errorf("%s is resuming", t.ID)
 	default:
 		m.confirm = question{kind: doneQuestion, key: k, launched: launched}
 	}
@@ -733,13 +924,13 @@ func (m *Model) cleanUp(t store.Task) tea.Cmd {
 		m.actionErr = errors.New("cleaning up is not set up")
 		return nil
 	}
-	i := slices.IndexFunc(m.config, func(p store.Project) bool { return p.Name == t.Project })
-	if i < 0 {
+	p, ok := m.project(t.Project)
+	if !ok {
 		m.setCleanup(k, fmt.Errorf("project %s is not in config.yml: add it to clean up its tasks", t.Project))
 		return nil
 	}
 	m.cleaning = with(m.cleaning, k)
-	launcher, p := m.launcher, m.config[i]
+	launcher := m.launcher
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 		defer cancel()

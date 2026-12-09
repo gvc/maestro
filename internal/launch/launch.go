@@ -83,11 +83,7 @@ func (l *Launcher) Launch(ctx context.Context, p store.Project, id string) (stor
 	if !filepath.IsAbs(p.Repo) {
 		return store.Launch{}, fmt.Errorf("project %s: repo %q is not an absolute path", p.Name, p.Repo)
 	}
-	claudePath, err := l.claudePath()
-	if err != nil {
-		return store.Launch{}, err
-	}
-	settings, err := claude.Settings(l.Maestro, l.Store.Home, id)
+	claudePath, agentArgs, err := l.agentArgs(p, id)
 	if err != nil {
 		return store.Launch{}, err
 	}
@@ -110,16 +106,9 @@ func (l *Launcher) Launch(ctx context.Context, p store.Project, id string) (stor
 		return store.Launch{}, err
 	}
 
-	args := []string{claudePath, "--session-id", session, "--settings", string(settings)}
-	if p.PermissionMode != "" {
-		args = append(args, "--permission-mode", p.PermissionMode)
-	}
+	args := append([]string{claudePath, "--session-id", session}, agentArgs...)
 	args = append(args, Prompt(t, branch, l.Maestro))
-	env := []string{store.HomeEnv + "=" + l.Store.Home}
-	if p.ClaudeConfigDir != "" {
-		env = append(env, "CLAUDE_CONFIG_DIR="+p.ClaudeConfigDir)
-	}
-	pane, err := l.Rex.Open(ctx, p.Name, TabLabel(id, t.Title), rex.Command{Args: args, Env: env, Dir: path})
+	pane, err := l.Rex.Open(ctx, p.Name, TabLabel(id, t.Title), rex.Command{Args: args, Env: l.agentEnv(p), Dir: path})
 	if err != nil {
 		if rmErr := l.Store.RemoveLaunch(p.Name, id); rmErr != nil {
 			err = errors.Join(err, rmErr)
@@ -132,6 +121,35 @@ func (l *Launcher) Launch(ctx context.Context, p store.Project, id string) (stor
 		return rec, err
 	}
 	return rec, l.Store.SetStatus(id, store.StatusInProgress)
+}
+
+// agentArgs returns the absolute path of claude and the arguments every
+// agent of task id gets after its session arguments: the hook settings,
+// and the permission mode when p sets one.
+func (l *Launcher) agentArgs(p store.Project, id string) (string, []string, error) {
+	claudePath, err := l.claudePath()
+	if err != nil {
+		return "", nil, err
+	}
+	settings, err := claude.Settings(l.Maestro, l.Store.Home, id)
+	if err != nil {
+		return "", nil, err
+	}
+	args := []string{"--settings", string(settings)}
+	if p.PermissionMode != "" {
+		args = append(args, "--permission-mode", p.PermissionMode)
+	}
+	return claudePath, args, nil
+}
+
+// agentEnv returns the environment of an agent of project p: the maestro
+// home, and CLAUDE_CONFIG_DIR only when p sets it.
+func (l *Launcher) agentEnv(p store.Project) []string {
+	env := []string{store.HomeEnv + "=" + l.Store.Home}
+	if p.ClaudeConfigDir != "" {
+		env = append(env, "CLAUDE_CONFIG_DIR="+p.ClaudeConfigDir)
+	}
+	return env
 }
 
 func (l *Launcher) claudePath() (string, error) {
@@ -173,7 +191,7 @@ func (l *Launcher) OpenPR(ctx context.Context, rec store.Launch, pr gh.PR) error
 		return errors.New("gh is not set up")
 	}
 	if rec.Rex.Pane == "" {
-		return fmt.Errorf("%s: the launch record has no Rex pane: %s", rec.ID, l.Store.LaunchPath(rec.Project, rec.ID))
+		return l.noPane(rec)
 	}
 	if rec.PR.Number == pr.Number && rec.PR.Pane != "" {
 		alive, err := l.paneAlive(ctx, rec.Rex, rec.PR.Pane)
@@ -201,6 +219,12 @@ func (l *Launcher) OpenPR(ctx context.Context, rec store.Launch, pr gh.PR) error
 		r.PR = store.PRPane{Number: pr.Number, Pane: pane.ID}
 		return nil
 	})
+}
+
+// noPane is the error for a launch record that holds no Rex pane: its
+// launch stopped before Rex opened the tab, or before the record was saved.
+func (l *Launcher) noPane(rec store.Launch) error {
+	return fmt.Errorf("%s: the launch record has no Rex pane: %s", rec.ID, l.Store.LaunchPath(rec.Project, rec.ID))
 }
 
 // paneAlive reports whether pane is in the tab of agent.

@@ -4,6 +4,7 @@ package testkit
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,12 +18,18 @@ import (
 // fakeRex logs every call and answers it. The n-th call (from 1) prints
 // $FAKE_REX_DIR/n.err to stderr and exits with the status in n.code when
 // that file exists. Otherwise it prints n.out, or a default answer for ls,
-// new, window new and split. A command after "--" runs to its end in the
-// -c directory, with a clean environment as a fresh login shell would have
-// it (HOME, PATH, FAKE_REX_DIR); its output goes to n.pane.
+// new, window new, split and window ls. A command after "--" runs to its
+// end in the -c directory, with a clean environment as a fresh login shell
+// would have it (HOME, PATH, FAKE_REX_DIR); its output goes to n.pane.
+//
+// The fake keeps the panes it opened with a default answer in panes, one
+// "<session> <tab> <pane>" line each: new, window new and split add one,
+// window close drops the tab's lines, and window ls lists the session's
+// tabs from them. A pane stays listed after its command ends.
 const fakeRex = `#!/bin/sh
 set -eu
 dir=${FAKE_REX_DIR:?FAKE_REX_DIR is not set}
+panes="$dir/panes"
 n=$(($(cat "$dir/count" 2>/dev/null || echo 0) + 1))
 printf '%s\n' "$n" >"$dir/count"
 printf '%s\0' "$#" "$@" >>"$dir/calls"
@@ -30,19 +37,53 @@ if [ -f "$dir/$n.err" ]; then cat "$dir/$n.err" >&2; fi
 if [ -f "$dir/$n.code" ]; then exit "$(cat "$dir/$n.code")"; fi
 sub=$1
 if [ "$sub" = window ]; then sub="window ${2-}"; fi
-cwd=
+cwd= session= block= last=
 while [ $# -gt 0 ] && [ "$1" != -- ]; do
-	if [ "$1" = -c ]; then cwd=$2; fi
+	case $1 in
+	-c) cwd=$2 ;;
+	-s) session=$2 ;;
+	-b) block=$2 ;;
+	esac
+	last=$1
 	shift
 done
+touch "$panes"
 if [ -f "$dir/$n.out" ]; then
 	cat "$dir/$n.out"
 else
 	case $sub in
 	ls) printf '{"sessions":[]}\n' ;;
-	new) printf '{"session_id":"session:%s","initial_windows":[{"window_id":"window:%s","block_ids":["block:%s"]}]}\n' "$n" "$n" "$n" ;;
-	"window new") printf '{"window_id":"window:%s","block_ids":["block:%s"]}\n' "$n" "$n" ;;
-	split) printf '{"block_ids":["block:%s"]}\n' "$n" ;;
+	new)
+		printf '{"session_id":"session:%s","initial_windows":[{"window_id":"window:%s","block_ids":["block:%s"]}]}\n' "$n" "$n" "$n"
+		printf 'session:%s window:%s block:%s\n' "$n" "$n" "$n" >>"$panes"
+		;;
+	"window new")
+		printf '{"window_id":"window:%s","block_ids":["block:%s"]}\n' "$n" "$n"
+		printf '%s window:%s block:%s\n' "$session" "$n" "$n" >>"$panes"
+		;;
+	split)
+		printf '{"block_ids":["block:%s"]}\n' "$n"
+		tab=$(awk -v s="$session" -v b="$block" '$1 == s && $3 == b { print $2; exit }' "$panes")
+		printf '%s %s block:%s\n' "$session" "$tab" "$n" >>"$panes"
+		;;
+	"window close")
+		awk -v s="$session" -v w="$last" '!($1 == s && $2 == w)' "$panes" >"$panes.tmp"
+		mv "$panes.tmp" "$panes"
+		;;
+	"window ls")
+		awk -v s="$session" '
+			$1 == s {
+				if (!($2 in blocks)) { tabs[++k] = $2; blocks[$2] = "" }
+				blocks[$2] = blocks[$2] (blocks[$2] == "" ? "" : ",") "{\"block_id\":\"" $3 "\"}"
+			}
+			END {
+				printf "{\"session_id\":\"%s\",\"windows\":[", s
+				for (i = 1; i <= k; i++) {
+					printf "%s{\"window_id\":\"%s\",\"label\":\"\",\"layers\":[{\"blocks\":[%s]}]}", (i > 1 ? "," : ""), tabs[i], blocks[tabs[i]]
+				}
+				print "]}"
+			}' "$panes"
+		;;
 	esac
 fi
 if [ $# -gt 0 ]; then
@@ -131,6 +172,42 @@ func (f *Rex) Reply(n int, stdout string) { f.write(strconv.Itoa(n)+".out", stdo
 func (f *Rex) Fail(n, code int, stderr string) {
 	f.write(strconv.Itoa(n)+".err", stderr)
 	f.write(strconv.Itoa(n)+".code", strconv.Itoa(code))
+}
+
+// AddPane makes window ls list pane in tab of session, as if the fake had
+// opened it.
+func (f *Rex) AddPane(session, tab, pane string) {
+	f.t.Helper()
+	file, err := os.OpenFile(filepath.Join(f.Dir, "panes"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(file, "%s %s %s\n", session, tab, pane); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// ClosePane takes pane off the panes window ls lists, as if its program
+// had exited.
+func (f *Rex) ClosePane(pane string) {
+	f.t.Helper()
+	path := filepath.Join(f.Dir, "panes")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var kept []string
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if fields := strings.Fields(line); len(fields) == 3 && fields[2] != pane {
+			kept = append(kept, line+"\n")
+		}
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(kept, "")), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 // Calls returns the argv of every call so far, without the program name.

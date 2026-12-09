@@ -50,7 +50,7 @@ func lookOf(s store.Status) statusLook {
 }
 
 // agentLook is how an agent state shows on screen, glyph and word. waiting
-// has no color role in DESIGN.md, so it keeps the text color.
+// and stopped have no color role in DESIGN.md, so they keep the text color.
 func agentLook(a store.AgentState) statusLook {
 	switch a {
 	case store.AgentWorking:
@@ -59,6 +59,8 @@ func agentLook(a store.AgentState) statusLook {
 		return statusLook{glyph: "◆", word: "waiting", style: styleText}
 	case store.AgentReady:
 		return statusLook{glyph: "✓", word: "ready", style: styleDone}
+	case agentStopped:
+		return statusLook{glyph: "■", word: "stopped", style: styleText}
 	default:
 		return statusLook{glyph: "?", word: string(a), style: styleText}
 	}

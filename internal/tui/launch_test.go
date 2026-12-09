@@ -17,8 +17,9 @@ import (
 )
 
 // fakeLauncher records calls. A launch writes the record and the status,
-// an opened PR pane its PR, and a cleanup removes the record or keeps it
-// with kept, the way the real launcher does.
+// an opened PR pane its PR, a resume the new pane, and a cleanup removes
+// the record or keeps it with kept, the way the real launcher does. An
+// agent runs unless stopped holds its check.
 type fakeLauncher struct {
 	store    *store.Store
 	launched []string
@@ -36,6 +37,41 @@ type fakeLauncher struct {
 	cleaned  []string // project/ID
 	cleanErr error
 	kept     string // when set, a cleanup keeps the worktree for this reason
+
+	stopped   map[string]launch.Check // by project/ID: the agent stopped
+	checkErr  error
+	checked   []string // project/ID
+	resumed   []string // project/ID
+	resumeErr error
+}
+
+func (f *fakeLauncher) Check(_ context.Context, l store.Launch) (launch.Check, error) {
+	key := l.Project + "/" + l.ID
+	f.checked = append(f.checked, key)
+	if f.checkErr != nil {
+		return launch.Check{}, f.checkErr
+	}
+	if c, ok := f.stopped[key]; ok {
+		return c, nil
+	}
+	return launch.Check{Running: true}, nil
+}
+
+func (f *fakeLauncher) Resume(_ context.Context, p store.Project, id string) (store.Launch, error) {
+	key := p.Name + "/" + id
+	f.resumed = append(f.resumed, key)
+	if f.resumeErr != nil {
+		return store.Launch{}, f.resumeErr
+	}
+	delete(f.stopped, key)
+	var rec store.Launch
+	err := f.store.UpdateLaunch(p.Name, id, func(r *store.Launch) error {
+		r.Rex = store.RexPane{Session: "session:r", Tab: "window:r", Pane: "block:r"}
+		r.PR, r.Cleanup = store.PRPane{}, store.Cleanup{}
+		rec = *r
+		return nil
+	})
+	return rec, err
 }
 
 func (f *fakeLauncher) Cleanup(_ context.Context, p store.Project, id string) error {
@@ -93,6 +129,17 @@ func (f *fakeLauncher) Launch(_ context.Context, p store.Project, id string) (st
 func (f *fakeLauncher) Focus(_ context.Context, l store.Launch) error {
 	f.focused = append(f.focused, l.Project+"/"+l.ID)
 	return f.err
+}
+
+// actions returns the rex calls other than the agent checks (window ls).
+func actions(calls [][]string) [][]string {
+	var out [][]string
+	for _, c := range calls {
+		if len(c) < 2 || c[0] != "window" || c[1] != "ls" {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func openWithLauncher(t *testing.T, s *store.Store, cfg store.Config, l Launcher) Model {
@@ -249,7 +296,7 @@ func TestEnterRunsTheRealLauncher(t *testing.T) {
 	}
 
 	m = pressRun(t, m, "enter")
-	calls := fakeRex.Calls()
+	calls := actions(fakeRex.Calls())
 	if len(calls) != 4 {
 		t.Fatalf("rex calls = %q, want ls, new, window focus, do", calls)
 	}
@@ -261,7 +308,7 @@ func TestEnterRunsTheRealLauncher(t *testing.T) {
 	}
 
 	// The Rex app has Remote Control off: the error shows.
-	fakeRex.Fail(6, 1, "Error: no client connected\n")
+	fakeRex.Fail(len(fakeRex.Calls())+2, 1, "Error: no client connected\n") // the do after window focus
 	m = pressRun(t, m, "enter")
 	if e := errLine(m); e != "error: focus MAE-1: rex do session.select: no client connected" {
 		t.Errorf("error line = %q", e)

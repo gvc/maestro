@@ -286,7 +286,7 @@ func TestDoneFlowWithGitAndRex(t *testing.T) {
 	}
 
 	m = m.press(t, "d").press(t, "y")
-	if rc := fakeRex.Calls(); len(rc) != 3 || !reflect.DeepEqual(rc[2], []string{"window", "close", "-s", "session:2", "window:2"}) {
+	if rc := actions(fakeRex.Calls()); len(rc) != 3 || !reflect.DeepEqual(rc[2], []string{"window", "close", "-s", "session:2", "window:2"}) {
 		t.Fatalf("rex calls = %q, want ls, new, window close", rc)
 	}
 	if got := workLine(m.Model); !strings.HasPrefix(got, "worktree kept: uncommitted changes in 1 file · "+wt[:20]) {
@@ -305,7 +305,7 @@ func TestDoneFlowWithGitAndRex(t *testing.T) {
 	testkit.Git(t, wt, "add", "fix.txt")
 	testkit.Git(t, wt, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "fix")
 	m = m.press(t, "d")
-	if n := len(fakeRex.Calls()); n != 3 {
+	if n := len(actions(fakeRex.Calls())); n != 3 {
 		t.Errorf("rex calls = %d, want no second close", n)
 	}
 	if _, err := os.Stat(wt); !errors.Is(err, fs.ErrNotExist) {
