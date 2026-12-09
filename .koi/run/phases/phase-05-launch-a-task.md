@@ -111,4 +111,4 @@ argv/env/cwd that fake claude saw, and the TUI's launch-then-focus flow.
 - [x] Hints fit 80 columns for every selection kind.
 - [x] NOTES records layout, naming, launch order and failure rules.
 - [x] Full verification bar exits 0.
-- [ ] Card compacted; committed on `main`.
+- [x] Card compacted; committed on `main`.
