@@ -1,8 +1,11 @@
 package tui
 
 import (
+	"strings"
+
 	"charm.land/lipgloss/v2"
 
+	"maestro/internal/gh"
 	"maestro/internal/store"
 )
 
@@ -58,5 +61,21 @@ func agentLook(a store.AgentState) statusLook {
 		return statusLook{glyph: "✓", word: "ready", style: styleDone}
 	default:
 		return statusLook{glyph: "?", word: string(a), style: styleText}
+	}
+}
+
+// prLook is how a pull request state shows on screen, glyph and word.
+func prLook(pr gh.PR) statusLook {
+	switch {
+	case pr.State == gh.StateOpen && pr.IsDraft:
+		return statusLook{glyph: "◌", word: "draft", style: styleText}
+	case pr.State == gh.StateOpen:
+		return statusLook{glyph: "○", word: "open", style: styleText}
+	case pr.State == gh.StateMerged:
+		return statusLook{glyph: "✓", word: "merged", style: styleDone}
+	case pr.State == gh.StateClosed:
+		return statusLook{glyph: "✕", word: "closed", style: styleText}
+	default:
+		return statusLook{glyph: "?", word: strings.ToLower(pr.State), style: styleText}
 	}
 }

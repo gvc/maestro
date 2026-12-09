@@ -220,7 +220,7 @@ func TestProjectFilterCycles(t *testing.T) {
 	if got := screen(m)[3]; got != "No tasks" {
 		t.Errorf("quiet project: first list line = %q, want No tasks", got)
 	}
-	if got := screen(m)[2]; got != "←→ project  ↑↓ select  1/2 view  n new  q quit" {
+	if got := screen(m)[2]; got != "←→ project  ↑↓ select  n new  q quit" {
 		t.Errorf("quiet project: hints = %q, want no task keys", got)
 	}
 
@@ -277,20 +277,20 @@ func TestDetailArea(t *testing.T) {
 	s, cfg := fixture(t)
 	m := open(t, s, cfg, 80, 24)
 	lines := screen(m)
-	rule := lines[len(lines)-4]
+	rule := lines[len(lines)-detailRows-1]
 	if rule != strings.Repeat("─", 80) {
 		t.Errorf("rule = %q", rule)
 	}
-	detail := lines[len(lines)-3:]
-	want := []string{"Fix the login redirect", "MAE-2 · ◐ in progress · maestro", "No comments"}
+	detail := lines[len(lines)-detailRows:]
+	want := []string{"Fix the login redirect", "MAE-2 · ◐ in progress · maestro", "Not launched", "No comments"}
 	for i := range want {
 		if detail[i] != want[i] {
 			t.Errorf("detail line %d = %q, want %q", i, detail[i], want[i])
 		}
 	}
 	raw := strings.Split(m.View().Content, "\n")
-	if !strings.Contains(raw[len(raw)-3], styleTitle.Render("Fix the login redirect")) {
-		t.Errorf("detail title is not bold: %q", raw[len(raw)-3])
+	if !strings.Contains(raw[len(raw)-detailRows], styleTitle.Render("Fix the login redirect")) {
+		t.Errorf("detail title is not bold: %q", raw[len(raw)-detailRows])
 	}
 
 	if err := s.AddComment("MAE-2", "Started on it"); err != nil {
@@ -330,9 +330,8 @@ func TestTruncationAt80Columns(t *testing.T) {
 	checkWidths(t, m, 80, 24)
 
 	m = press(t, m, "down") // MAE-1
-	lines = screen(m)
-	if !strings.HasSuffix(lines[len(lines)-3], "…") {
-		t.Errorf("long detail title not cut with …: %q", lines[len(lines)-3])
+	if title := detail(m)[0]; !strings.HasSuffix(title, "…") {
+		t.Errorf("long detail title not cut with …: %q", title)
 	}
 	checkWidths(t, m, 80, 24)
 }

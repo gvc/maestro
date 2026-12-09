@@ -30,6 +30,9 @@ type Launch struct {
 	Branch string `json:"branch"`
 	// Rex is the pane that runs the agent. It is zero until the pane opens.
 	Rex RexPane `json:"rex,omitzero"`
+	// PR is the pull request whose pane was opened beside the agent. It is
+	// zero until one opens.
+	PR PRPane `json:"pr,omitzero"`
 	// Launched is when the launch started.
 	Launched time.Time `json:"launched"`
 }
@@ -39,6 +42,12 @@ type RexPane struct {
 	Session string `json:"session"`
 	Tab     string `json:"tab"`
 	Pane    string `json:"pane"`
+}
+
+// PRPane is a pull request and the Rex pane that shows it.
+type PRPane struct {
+	Number int    `json:"number"`
+	Pane   string `json:"pane"`
 }
 
 // LaunchPath returns the path of the launch record of task id in project.
@@ -88,6 +97,30 @@ func (s *Store) SaveLaunch(l Launch) error {
 	}
 	defer unlock()
 	return writeRecord(s.LaunchPath(l.Project, l.ID), l)
+}
+
+// UpdateLaunch applies edit to the launch record of task id in project
+// while holding the lock, then writes the record. A missing record is an
+// error that wraps fs.ErrNotExist.
+func (s *Store) UpdateLaunch(project, id string, edit func(*Launch) error) error {
+	if err := checkRecordKey(project, id); err != nil {
+		return err
+	}
+	unlock, err := s.lockRecords(LaunchesDir, project)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	path := s.LaunchPath(project, id)
+	l, err := readRecord[Launch](path)
+	if err != nil {
+		return fmt.Errorf("launch record %s: %w", id, err)
+	}
+	l.Project, l.ID = project, id
+	if err := edit(&l); err != nil {
+		return err
+	}
+	return writeRecord(path, l)
 }
 
 // GetLaunch reads the launch record of task id in project. A missing record

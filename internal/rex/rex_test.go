@@ -319,6 +319,34 @@ func TestSplit(t *testing.T) {
 		"--label=PR #4", "-c", dir, "--json", "--", "env", "GH_PAGER=cat", "gh", "pr", "view", "4"))
 }
 
+func TestKeepOpen(t *testing.T) {
+	f := newFake(t)
+	dir := t.TempDir()
+	cmd := Command{Args: []string{"gh", "pr", "view", "4"}, Dir: dir, KeepOpen: true}
+	f.reply(1, `{"block_ids":["block:pr"]}`)
+	if _, err := f.c.Split(ctx, Pane{Session: "session:m", Tab: "window:w", ID: "block:b"}, "PR #4", cmd); err != nil {
+		t.Fatal(err)
+	}
+	f.reply(2, `{"sessions":[{"session_id":"session:m","label":"maestro"}]}`)
+	f.reply(3, `{"window_id":"window:w","block_ids":["block:b"]}`)
+	if _, err := f.c.Open(ctx, "maestro", "logs", cmd); err != nil {
+		t.Fatal(err)
+	}
+	f.reply(4, `{"sessions":[]}`)
+	f.reply(5, `{"session_id":"session:n","initial_windows":[{"window_id":"window:w","block_ids":["block:b"]}]}`)
+	if _, err := f.c.Open(ctx, "other", "logs", cmd); err != nil {
+		t.Fatal(err)
+	}
+	f.wantCalls(
+		args("split", "-s", "session:m", "-b", "block:b", "--split=right", "--focus=false", "--label=PR #4", "-c", dir,
+			"--keep-open", "--json", "--", "gh", "pr", "view", "4"),
+		args("ls", "--json"),
+		args("window", "new", "-s", "session:m", "-c", dir, "--focus=false", "--keep-open", "--json", "logs", "--", "gh", "pr", "view", "4"),
+		args("ls", "--json"),
+		args("new", "-c", dir, "--window=logs", "--keep-open", "--json", "other", "--", "gh", "pr", "view", "4"),
+	)
+}
+
 func TestCloseTab(t *testing.T) {
 	f := newFake(t)
 	if err := f.c.CloseTab(ctx, Pane{Session: "session:m", Tab: "window:w", ID: "block:b"}); err != nil {

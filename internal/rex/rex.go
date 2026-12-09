@@ -51,6 +51,9 @@ type Command struct {
 	Env []string
 	// Dir is the working directory: an absolute path to a directory.
 	Dir string
+	// KeepOpen keeps the pane open after the program exits, so its output
+	// stays on screen.
+	KeepOpen bool
 }
 
 // Session is a Rex session.
@@ -182,7 +185,8 @@ func (c *Client) Open(ctx context.Context, session, label string, cmd Command) (
 		if s.Label != session {
 			continue
 		}
-		args := append([]string{"window", "new", "-s", s.ID, "-c", cmd.Dir, "--focus=false", "--json", label, "--"}, argv...)
+		args := append([]string{"window", "new", "-s", s.ID, "-c", cmd.Dir, "--focus=false"}, cmd.options()...)
+		args = append(append(args, "--json", label, "--"), argv...)
 		out, err := c.run(ctx, args...)
 		if err != nil {
 			return Pane{}, err
@@ -194,7 +198,8 @@ func (c *Client) Open(ctx context.Context, session, label string, cmd Command) (
 		return v.pane(s.ID, "window new")
 	}
 
-	args := append([]string{"new", "-c", cmd.Dir, "--window=" + label, "--json", session, "--"}, argv...)
+	args := append([]string{"new", "-c", cmd.Dir, "--window=" + label}, cmd.options()...)
+	args = append(append(args, "--json", session, "--"), argv...)
 	out, err := c.run(ctx, args...)
 	if err != nil {
 		return Pane{}, err
@@ -243,7 +248,8 @@ func (c *Client) Split(ctx context.Context, anchor Pane, label string, cmd Comma
 	if err != nil {
 		return Pane{}, err
 	}
-	args := append([]string{"split", "-s", anchor.Session, "-b", anchor.ID, "--split=right", "--focus=false", "--label=" + label, "-c", cmd.Dir, "--json", "--"}, argv...)
+	args := append([]string{"split", "-s", anchor.Session, "-b", anchor.ID, "--split=right", "--focus=false", "--label=" + label, "-c", cmd.Dir}, cmd.options()...)
+	args = append(append(args, "--json", "--"), argv...)
 	out, err := c.run(ctx, args...)
 	if err != nil {
 		return Pane{}, err
@@ -290,6 +296,14 @@ func (p Pane) checkTab() error {
 		return err
 	}
 	return checkID("tab", p.Tab)
+}
+
+// options returns the rex options that c asks for.
+func (c Command) options() []string {
+	if c.KeepOpen {
+		return []string{"--keep-open"}
+	}
+	return nil
 }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

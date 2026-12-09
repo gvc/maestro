@@ -3,10 +3,12 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os/exec"
 	"slices"
 	"strings"
@@ -14,11 +16,16 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"maestro/internal/gh"
 	"maestro/internal/store"
 )
 
 // RefreshInterval is how often the TUI re-reads the task store.
 const RefreshInterval = time.Second
+
+// PRInterval is how often the TUI checks the pull request of each launched
+// task. A task whose agent turns ready is checked at once.
+const PRInterval = 30 * time.Second
 
 // view is one tab of the TUI: the task statuses it shows, one group per
 // status, top to bottom.
@@ -77,6 +84,32 @@ type wroteMsg struct {
 	create bool       // the write was the form's create
 	task   store.Task // the created task
 	launch taskKey    // the launched task; zero for other actions
+	merged taskKey    // the task whose PR merge ran; zero for other actions
+}
+
+// prState is the last PR check of a launched task.
+type prState struct {
+	pr    gh.PR
+	found bool
+	err   error
+	at    time.Time   // when the check started
+	agent store.Agent // the task's agent state when the check started
+}
+
+// prsMsg holds the results of one round of PR checks.
+type prsMsg []prResult
+
+type prResult struct {
+	key   taskKey
+	state prState
+}
+
+// mergeConfirm is an open "merge this PR?" question.
+type mergeConfirm struct {
+	open bool
+	key  taskKey
+	rec  store.Launch
+	pr   gh.PR
 }
 
 // Launcher starts the agent of a task and shows the tab of a launched one.
@@ -86,12 +119,22 @@ type Launcher interface {
 	Launch(ctx context.Context, p store.Project, id string) (store.Launch, error)
 	// Focus shows the agent tab of a launched task.
 	Focus(ctx context.Context, l store.Launch) error
+	// PR returns the pull request of a launched task's branch, and false
+	// when it has none.
+	PR(ctx context.Context, l store.Launch) (gh.PR, bool, error)
+	// OpenPR shows the pull request in a pane beside the task's agent, or
+	// focuses that pane's tab when it is still open.
+	OpenPR(ctx context.Context, l store.Launch, pr gh.PR) error
+	// Merge merges the pull request.
+	Merge(ctx context.Context, l store.Launch, pr gh.PR) error
 }
 
 // Time limits of the launcher's actions.
 const (
 	launchTimeout = 2 * time.Minute
 	focusTimeout  = 15 * time.Second
+	prTimeout     = 30 * time.Second
+	mergeTimeout  = time.Minute
 )
 
 // execFunc runs an interactive command while the TUI is suspended.
@@ -112,8 +155,20 @@ type Model struct {
 	launches map[taskKey]store.Launch
 	// launching holds the tasks whose launch has not returned yet.
 	launching []taskKey
-	loadErr   error
-	loaded    bool
+	// prs holds the last PR check of each launched task; prChecking the
+	// tasks whose check has not returned; merging the tasks whose merge has
+	// not returned.
+	prs        map[taskKey]prState
+	prChecking []taskKey
+	merging    []taskKey
+	// prOpened is the PR number whose pane this session opened, or tried
+	// to open, on its own for each task.
+	prOpened   map[taskKey]int
+	prInterval time.Duration
+	now        func() time.Time
+	confirm    mergeConfirm
+	loadErr    error
+	loaded     bool
 	// gen counts finished writes. A read requested before the last write
 	// finished is stale and dropped.
 	gen int
@@ -147,6 +202,8 @@ func New(s *store.Store, cfg store.Config, editor string, launcher Launcher) Mod
 		editor:      editor,
 		execProcess: tea.ExecProcess,
 		launcher:    launcher,
+		prInterval:  PRInterval,
+		now:         time.Now,
 	}
 }
 
@@ -196,6 +253,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = m.formKey(msg)
 			break
 		}
+		if m.confirm.open {
+			c := m.confirm
+			m.confirm = mergeConfirm{}
+			switch msg.String() {
+			case "ctrl+c":
+				return m, tea.Quit
+			case "y":
+				cmd = m.merge(c)
+			}
+			break
+		}
 		switch key := msg.String(); key {
 		case "q", "ctrl+c":
 			return m, tea.Quit
@@ -213,6 +281,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = m.editSelected()
 		case "enter":
 			cmd = m.enterSelected()
+		case "p":
+			cmd = m.openPRSelected()
+		case "m":
+			m.askMerge()
 		case views[m.view].moveKey:
 			cmd = m.moveSelected()
 		default:
@@ -248,13 +320,34 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.filter = ""
 		}
 		m.reselect(m.selIndex)
+		cmd = tea.Batch(cmd, m.checkPRs())
+	case prsMsg:
+		prs := maps.Clone(m.prs)
+		if prs == nil {
+			prs = map[taskKey]prState{}
+		}
+		for _, r := range msg {
+			m.prChecking = without(m.prChecking, r.key)
+			prs[r.key] = r.state
+		}
+		m.prs = prs
+		var cmds []tea.Cmd
+		for _, r := range msg {
+			cmds = append(cmds, m.autoOpenPR(r.key))
+		}
+		cmd = tea.Batch(cmds...)
 	case wroteMsg:
 		m.gen++
 		if msg.err != nil {
 			m.actionErr = msg.err
 		}
 		if msg.launch != (taskKey{}) {
-			m.launching = slices.DeleteFunc(slices.Clone(m.launching), func(k taskKey) bool { return k == msg.launch })
+			m.launching = without(m.launching, msg.launch)
+		}
+		if msg.merged != (taskKey{}) {
+			m.merging = without(m.merging, msg.merged)
+			m.prs = maps.Clone(m.prs)
+			delete(m.prs, msg.merged) // check it again
 		}
 		if msg.create {
 			m.form.busy = false
@@ -324,7 +417,7 @@ func (m *Model) enterSelected() tea.Cmd {
 		m.actionErr = fmt.Errorf("project %s is not in config.yml: add it to launch its tasks", t.Project)
 		return nil
 	}
-	m.launching = append(slices.Clone(m.launching), k)
+	m.launching = with(m.launching, k)
 	p, id := m.config[i], t.ID
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), launchTimeout)
@@ -339,6 +432,169 @@ func (m *Model) enterSelected() tea.Cmd {
 
 func launchable(s store.Status) bool {
 	return s == store.StatusTodo || s == store.StatusBacklog
+}
+
+// with returns keys plus k, without changing keys.
+func with(keys []taskKey, k taskKey) []taskKey {
+	return append(slices.Clone(keys), k)
+}
+
+// without returns keys less k, without changing keys.
+func without(keys []taskKey, k taskKey) []taskKey {
+	return slices.DeleteFunc(slices.Clone(keys), func(x taskKey) bool { return x == k })
+}
+
+// checkPRs starts a PR check for each launched task that is due: never
+// checked, checked prInterval ago or more, or whose agent turned ready
+// since its last check. A task whose check or merge is running is skipped.
+func (m *Model) checkPRs() tea.Cmd {
+	if m.launcher == nil {
+		return nil
+	}
+	now := m.now()
+	var due []prResult
+	for k := range m.launches {
+		if slices.Contains(m.prChecking, k) || slices.Contains(m.merging, k) {
+			continue
+		}
+		last, checked := m.prs[k]
+		a, ok := m.agents[k]
+		turnedReady := ok && a.State == store.AgentReady && !sameAgent(a, last.agent)
+		if !checked || now.Sub(last.at) >= m.prInterval || turnedReady {
+			due = append(due, prResult{key: k, state: prState{at: now, agent: a}})
+		}
+	}
+	if len(due) == 0 {
+		return nil
+	}
+	slices.SortFunc(due, func(a, b prResult) int {
+		return cmp.Or(strings.Compare(a.key.project, b.key.project), strings.Compare(a.key.id, b.key.id))
+	})
+	recs := make([]store.Launch, len(due))
+	for i, r := range due {
+		recs[i] = m.launches[r.key]
+		m.prChecking = with(m.prChecking, r.key)
+	}
+	launcher := m.launcher
+	return func() tea.Msg {
+		for i, rec := range recs {
+			ctx, cancel := context.WithTimeout(context.Background(), prTimeout)
+			s := &due[i].state
+			s.pr, s.found, s.err = launcher.PR(ctx, rec)
+			cancel()
+		}
+		return prsMsg(due)
+	}
+}
+
+// sameAgent reports whether a and b are the same agent state record.
+// Times parsed from separate reads differ under ==, so Since uses Equal.
+func sameAgent(a, b store.Agent) bool {
+	return a.State == b.State && a.Event == b.Event && a.SessionID == b.SessionID && a.Since.Equal(b.Since)
+}
+
+// autoOpenPR opens the PR pane of task k once per PR: when its agent is
+// ready, its PR is open, and neither the record nor this session opened a
+// pane for that PR.
+func (m *Model) autoOpenPR(k taskKey) tea.Cmd {
+	st, checked := m.prs[k]
+	rec, launched := m.launches[k]
+	if !checked || !launched || !st.found || st.pr.State != gh.StateOpen || m.agents[k].State != store.AgentReady {
+		return nil
+	}
+	if rec.PR.Number == st.pr.Number || m.prOpened[k] == st.pr.Number {
+		return nil
+	}
+	m.prOpened = maps.Clone(m.prOpened)
+	if m.prOpened == nil {
+		m.prOpened = map[taskKey]int{}
+	}
+	m.prOpened[k] = st.pr.Number
+	return m.openPR(rec, st.pr)
+}
+
+func (m Model) openPR(rec store.Launch, pr gh.PR) tea.Cmd {
+	launcher := m.launcher
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), focusTimeout)
+		defer cancel()
+		if err := launcher.OpenPR(ctx, rec, pr); err != nil {
+			return wroteMsg{err: fmt.Errorf("PR pane %s: %w", rec.ID, err)}
+		}
+		return wroteMsg{}
+	}
+}
+
+// selectedPR returns the selected task's launch record and PR, or sets
+// the action error and returns false.
+func (m *Model) selectedPR() (store.Launch, gh.PR, bool) {
+	t, ok := m.selectedTask()
+	if !ok {
+		return store.Launch{}, gh.PR{}, false
+	}
+	k := keyOf(t)
+	rec, launched := m.launches[k]
+	st, checked := m.prs[k]
+	switch {
+	case !launched:
+		m.actionErr = fmt.Errorf("%s is not launched", t.ID)
+	case !checked:
+		m.actionErr = fmt.Errorf("%s: its PR is not checked yet", t.ID)
+	case !st.found:
+		m.actionErr = fmt.Errorf("%s has no PR", t.ID)
+	default:
+		return rec, st.pr, true
+	}
+	return store.Launch{}, gh.PR{}, false
+}
+
+// openPRSelected opens, or focuses, the PR pane of the selected task.
+func (m *Model) openPRSelected() tea.Cmd {
+	if m.launcher == nil {
+		return nil
+	}
+	rec, pr, ok := m.selectedPR()
+	if !ok {
+		return nil
+	}
+	return m.openPR(rec, pr)
+}
+
+// askMerge opens the merge question for the selected task's open PR.
+func (m *Model) askMerge() {
+	if m.launcher == nil {
+		return
+	}
+	rec, pr, ok := m.selectedPR()
+	if !ok {
+		return
+	}
+	k := taskKey{rec.Project, rec.ID}
+	switch {
+	case slices.Contains(m.merging, k):
+		m.actionErr = fmt.Errorf("%s: PR #%d is merging", rec.ID, pr.Number)
+	case pr.State != gh.StateOpen:
+		m.actionErr = fmt.Errorf("%s: PR #%d is %s", rec.ID, pr.Number, prLook(pr).word)
+	case pr.IsDraft:
+		m.actionErr = fmt.Errorf("%s: PR #%d is a draft", rec.ID, pr.Number)
+	default:
+		m.confirm = mergeConfirm{open: true, key: k, rec: rec, pr: pr}
+	}
+}
+
+// merge merges the PR of an answered merge question.
+func (m *Model) merge(c mergeConfirm) tea.Cmd {
+	m.merging = with(m.merging, c.key)
+	launcher := m.launcher
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), mergeTimeout)
+		defer cancel()
+		err := launcher.Merge(ctx, c.rec, c.pr)
+		if err != nil {
+			err = fmt.Errorf("merge %s: %w", c.rec.ID, err)
+		}
+		return wroteMsg{err: err, merged: c.key}
+	}
 }
 
 // editSelected opens the selected task's file in the editor. The TUI
@@ -559,7 +815,7 @@ func (m Model) size() (width, height int) {
 // Fixed rows around the list: tabs, filter, hints, rule and detail lines.
 const (
 	headerRows  = 3
-	detailRows  = 3
+	detailRows  = 4
 	chromeRows  = headerRows + 1 + detailRows
 	minListRows = 1
 )

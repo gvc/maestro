@@ -10,6 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"maestro/internal/gh"
 	"maestro/internal/store"
 )
 
@@ -96,6 +97,9 @@ func (m Model) render() (string, *tea.Cursor) {
 			cursor.Blink = false
 		}
 		lines = append(lines, form...)
+		for range detailRows - len(form) {
+			lines = append(lines, "")
+		}
 	} else {
 		lines = append(lines, m.detailLines()...)
 	}
@@ -132,14 +136,20 @@ func choice(s string, active bool) string {
 	return styleMuted.Render(s)
 }
 
-// hintsLine lists the keys of the current mode: the form, or the task list
-// with the keys that apply to the selected task.
+// hintsLine lists the keys of the current mode: the merge question, the
+// form, or the task list with the keys that apply to the selected task.
+// The view keys show in the tabs row.
 func (m Model) hintsLine() string {
+	if m.confirm.open {
+		method := strings.TrimPrefix(gh.MergeMethod, "--")
+		return styleText.Render(fmt.Sprintf("merge PR #%d with %s?", m.confirm.pr.Number, method)) +
+			styleMuted.Render(" · "+strings.Join([]string{"y merge", "n cancel"}, hintGap))
+	}
 	if m.form.open {
 		return styleMuted.Render("new " + lookOf(m.form.status).word + " task · " +
 			strings.Join([]string{"tab field", "←/→ project", "enter create", "esc cancel"}, hintGap))
 	}
-	keys := []string{"←→ project", "↑↓ select", "1/2 view", "n new"}
+	keys := []string{"←→ project", "↑↓ select", "n new"}
 	if t, ok := m.selectedTask(); ok {
 		k := keyOf(t)
 		_, launched := m.launches[k]
@@ -149,6 +159,12 @@ func (m Model) hintsLine() string {
 			keys = append(keys, "enter focus")
 		case launchable(t.Status):
 			keys = append(keys, "enter launch")
+		}
+		if st, ok := m.prs[k]; ok && launched && st.found {
+			keys = append(keys, "p pr")
+			if st.pr.State == gh.StateOpen && !st.pr.IsDraft && !slices.Contains(m.merging, k) {
+				keys = append(keys, "m merge")
+			}
 		}
 		if v := views[m.view]; t.Status == v.moveFrom {
 			keys = append(keys, v.moveKey+" "+lookOf(v.moveTo).word)
@@ -220,7 +236,8 @@ func row(t store.Task, a store.Agent, cols columns, selected bool) string {
 	return b.String()
 }
 
-// detailLines renders the selected task: title, metadata, last comment.
+// detailLines renders the selected task: title, metadata, work line, last
+// comment.
 func (m Model) detailLines() []string {
 	t, ok := m.selectedTask()
 	if !ok {
@@ -241,7 +258,32 @@ func (m Model) detailLines() []string {
 		c := t.Comments[n-1]
 		last = styleMuted.Render(formatTime(c.Time, dateLong)) + "  " + styleText.Render(clean(firstLine(c.Text)))
 	}
-	return []string{styleTitle.Render(clean(t.Title)), meta, last}
+	return []string{styleTitle.Render(clean(t.Title)), meta, m.workLine(t), last}
+}
+
+// workLine shows where the task's work is: not launched, its branch, or
+// its pull request with number, state and URL.
+func (m Model) workLine(t store.Task) string {
+	k := keyOf(t)
+	rec, launched := m.launches[k]
+	if !launched {
+		return styleMuted.Render("Not launched")
+	}
+	sep := styleMuted.Render(" · ")
+	branch := styleMuted.Render(clean(rec.Branch))
+	st, checked := m.prs[k]
+	switch {
+	case !checked:
+		return branch
+	case st.err != nil:
+		return branch + sep + styleDanger.Render(clean("PR check failed: "+st.err.Error()))
+	case !st.found:
+		return branch + sep + styleMuted.Render("no PR")
+	}
+	look := prLook(st.pr)
+	return styleText.Render(fmt.Sprintf("PR #%d", st.pr.Number)) + sep +
+		look.style.Render(look.glyph) + styleText.Render(" "+look.word) + sep +
+		styleMuted.Render(clean(st.pr.URL))
 }
 
 // Form layout: marker, label column, then the value.

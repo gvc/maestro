@@ -90,6 +90,43 @@ func TestLaunchRecordRefusesBadKeys(t *testing.T) {
 	}
 }
 
+func TestUpdateLaunch(t *testing.T) {
+	s := newTestStore(t)
+	edit := func(l *Launch) error {
+		if l.Project != "maestro" || l.ID != "MAE-1" || l.Branch != "b" {
+			t.Errorf("edit got %+v", l)
+		}
+		l.PR = PRPane{Number: 12, Pane: "block:pr"}
+		return nil
+	}
+	if err := s.UpdateLaunch("maestro", "MAE-1", edit); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("update of a missing record = %v, want fs.ErrNotExist", err)
+	}
+	if err := s.CreateLaunch(Launch{Project: "maestro", ID: "MAE-1", Branch: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateLaunch("maestro", "MAE-1", edit); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(readFile(t, s.LaunchPath("maestro", "MAE-1")), &got); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"number": 12.0, "pane": "block:pr"}; !reflect.DeepEqual(got["pr"], want) {
+		t.Errorf("pr = %v, want %v", got["pr"], want)
+	}
+	if _, ok := got["rex"]; ok {
+		t.Error("zero rex pane written")
+	}
+	boom := errors.New("boom")
+	if err := s.UpdateLaunch("maestro", "MAE-1", func(l *Launch) error { l.Branch = "x"; return boom }); err != boom {
+		t.Fatalf("failed edit = %v", err)
+	}
+	if l, err := s.GetLaunch("maestro", "MAE-1"); err != nil || l.Branch != "b" {
+		t.Errorf("record after a failed edit = %+v, %v", l, err)
+	}
+}
+
 func TestRemoveLaunch(t *testing.T) {
 	s := newTestStore(t)
 	if err := s.RemoveLaunch("maestro", "MAE-1"); err != nil {

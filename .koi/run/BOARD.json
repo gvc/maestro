@@ -40,8 +40,8 @@
     {
       "id": "P6",
       "title": "PR split pane and merge",
-      "status": "todo",
-      "description": "depends_on: P5. Goal: review and merge without leaving maestro. Find the task's PR by branch with `gh pr view <branch> --json` (record fields in NOTES); show PR number, state and URL in the detail area. When agent state is ready and a PR exists, open a split pane beside the agent's tab showing the PR (record the pane command in NOTES), once per PR. A key opens the pane on demand. A merge key runs `gh pr merge` for that PR after a confirm step (record the merge method in NOTES). Obey `.koi/run/DESIGN.md`. Acceptance: tests with fake `gh` and fake `rex` cover no PR, open PR and merged PR; the split pane opens once; merge needs confirmation and sends the expected argv; verification bar green."
+      "status": "done",
+      "description": "PR found by branch with gh and shown in a 4-row detail area; agent ready + open PR opens a keep-open split pane running gh pr view once per PR (p reopens); m then y merges with --squash --match-head-commit. Gate green."
     },
     {
       "id": "P7",

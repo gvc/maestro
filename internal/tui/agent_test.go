@@ -55,7 +55,7 @@ func TestAgentStateInRows(t *testing.T) {
 func TestAgentStateInDetail(t *testing.T) {
 	s, cfg := fixture(t)
 	m := open(t, s, cfg, 80, 24) // MAE-2 selected
-	meta := func() string { l := screen(m); return l[len(l)-2] }
+	meta := func() string { return detail(m)[1] }
 	if got := meta(); got != "MAE-2 · ◐ in progress · maestro" {
 		t.Fatalf("no agent: meta = %q", got)
 	}
@@ -82,7 +82,7 @@ func TestAgentStateInDetail(t *testing.T) {
 		}
 		if tt.state == store.AgentWorking {
 			raw := strings.Split(m.View().Content, "\n")
-			if detail := raw[len(raw)-2]; !strings.Contains(detail, styleWorking.Render("●")) {
+			if detail := raw[len(raw)-detailRows+1]; !strings.Contains(detail, styleWorking.Render("●")) {
 				t.Errorf("working glyph not yellow in detail: %q", detail)
 			}
 		}

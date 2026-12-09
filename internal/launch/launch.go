@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"maestro/internal/claude"
+	"maestro/internal/gh"
 	"maestro/internal/rex"
 	"maestro/internal/store"
 )
@@ -20,6 +22,8 @@ import (
 type Launcher struct {
 	Store *store.Store
 	Rex   *rex.Client
+	// GH reads and merges pull requests. Nil refuses PR actions.
+	GH *gh.Client
 	// Maestro is the absolute path of the maestro binary. The agent's hooks
 	// and the launch prompt run it.
 	Maestro string
@@ -141,6 +145,78 @@ func (l *Launcher) Focus(ctx context.Context, rec store.Launch) error {
 		return fmt.Errorf("%s: the launch record has no Rex tab: %s", rec.ID, l.Store.LaunchPath(rec.Project, rec.ID))
 	}
 	return l.Rex.Focus(ctx, rex.Pane{Session: rec.Rex.Session, Tab: rec.Rex.Tab, ID: rec.Rex.Pane})
+}
+
+// PR returns the pull request of the launched task's branch, and false
+// when the branch has none. gh runs in the task's worktree.
+func (l *Launcher) PR(ctx context.Context, rec store.Launch) (gh.PR, bool, error) {
+	if l.GH == nil {
+		return gh.PR{}, false, errors.New("gh is not set up")
+	}
+	return l.GH.PRForBranch(ctx, rec.Worktree, rec.Branch)
+}
+
+// OpenPR shows pull request pr beside the agent of the launched task. When
+// the record's pane for pr is still in the agent's tab, it focuses the tab.
+// Otherwise it splits the agent's pane and runs gh pr view in the new pane,
+// on the right, without taking focus; the pane stays open after gh exits.
+// The record keeps the PR number and the pane.
+func (l *Launcher) OpenPR(ctx context.Context, rec store.Launch, pr gh.PR) error {
+	if l.GH == nil {
+		return errors.New("gh is not set up")
+	}
+	if rec.Rex.Pane == "" {
+		return fmt.Errorf("%s: the launch record has no Rex pane: %s", rec.ID, l.Store.LaunchPath(rec.Project, rec.ID))
+	}
+	if rec.PR.Number == pr.Number && rec.PR.Pane != "" {
+		alive, err := l.paneAlive(ctx, rec.Rex, rec.PR.Pane)
+		if err != nil {
+			return err
+		}
+		if alive {
+			return l.Focus(ctx, rec)
+		}
+	}
+	bin, err := l.GH.Bin()
+	if err != nil {
+		return err
+	}
+	agent := rex.Pane{Session: rec.Rex.Session, Tab: rec.Rex.Tab, ID: rec.Rex.Pane}
+	pane, err := l.Rex.Split(ctx, agent, fmt.Sprintf("PR #%d", pr.Number), rex.Command{
+		Args:     []string{bin, "pr", "view", pr.URL, "--comments"},
+		Dir:      rec.Worktree,
+		KeepOpen: true,
+	})
+	if err != nil {
+		return err
+	}
+	return l.Store.UpdateLaunch(rec.Project, rec.ID, func(r *store.Launch) error {
+		r.PR = store.PRPane{Number: pr.Number, Pane: pane.ID}
+		return nil
+	})
+}
+
+// paneAlive reports whether pane is in the tab of agent.
+func (l *Launcher) paneAlive(ctx context.Context, agent store.RexPane, pane string) (bool, error) {
+	tabs, err := l.Rex.Tabs(ctx, agent.Session)
+	if err != nil {
+		return false, err
+	}
+	for _, tab := range tabs {
+		if tab.ID == agent.Tab {
+			return slices.Contains(tab.Panes, pane), nil
+		}
+	}
+	return false, nil
+}
+
+// Merge merges pull request pr with gh.MergeMethod, only while its head is
+// still the commit last read.
+func (l *Launcher) Merge(ctx context.Context, rec store.Launch, pr gh.PR) error {
+	if l.GH == nil {
+		return errors.New("gh is not set up")
+	}
+	return l.GH.Merge(ctx, rec.Worktree, pr.URL, pr.HeadRefOid)
 }
 
 // newSessionID returns a random UUID (version 4), the form claude

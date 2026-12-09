@@ -19,15 +19,41 @@ import (
 // by one read and no new refresh tick.
 func settle(t *testing.T, m Model, cmd tea.Cmd) Model {
 	t.Helper()
-	for range 10 {
-		if cmd == nil {
+	return run(t, m, cmd, false)
+}
+
+// run runs cmd, the commands of a batch, and the commands that follow
+// each message, until none is left. With timer false, a refresh-timer read
+// fails the test; with timer true, a timer that fires is dropped.
+func run(t *testing.T, m Model, cmd tea.Cmd, timer bool) Model {
+	t.Helper()
+	queue := []tea.Cmd{cmd}
+	for range 100 {
+		if len(queue) == 0 {
 			return m
 		}
-		msg := cmd()
-		if loaded, ok := msg.(loadedMsg); ok && loaded.tick {
-			t.Fatal("a write started a second refresh timer")
+		c := queue[0]
+		queue = queue[1:]
+		if c == nil {
+			continue
 		}
-		m, cmd = update(t, m, msg)
+		msg := c()
+		switch msg := msg.(type) {
+		case tea.BatchMsg:
+			queue = append(queue, msg...)
+			continue
+		case tickMsg:
+			if timer {
+				continue
+			}
+		case loadedMsg:
+			if msg.tick && !timer {
+				t.Fatal("a write started a second refresh timer")
+			}
+		}
+		var next tea.Cmd
+		m, next = update(t, m, msg)
+		queue = append(queue, next)
 	}
 	t.Fatal("commands did not settle")
 	return m
@@ -65,7 +91,7 @@ func detail(m Model) []string {
 func TestHintsListTheKeysOfTheSelectedTask(t *testing.T) {
 	s, cfg := fixture(t)
 	m := open(t, s, cfg, 80, 24)
-	nav := "←→ project  ↑↓ select  1/2 view  n new  "
+	nav := "←→ project  ↑↓ select  n new  "
 	want := nav + "e edit  q quit" // MAE-2, in progress, not launched
 	if got := screen(m)[2]; got != want {
 		t.Errorf("in progress hints =\n%q\nwant\n%q", got, want)
@@ -155,7 +181,7 @@ func TestFormPreselectsProject(t *testing.T) {
 		t.Errorf("filter quiet: preselected %q", got)
 	}
 	raw := strings.Split(m.View().Content, "\n")
-	if line := raw[len(raw)-2]; !strings.Contains(line, styleAccent.Render("quiet")) {
+	if line := raw[len(raw)-detailRows+1]; !strings.Contains(line, styleAccent.Render("quiet")) {
 		t.Errorf("chosen project is not the accent color: %q", line)
 	}
 
@@ -278,16 +304,16 @@ func TestFormCursor(t *testing.T) {
 	if c == nil {
 		t.Fatal("no cursor in the title field")
 	}
-	if c.X != formValueCol+3 || c.Y != 21 || c.Blink {
-		t.Errorf("cursor at %d,%d blink %v; want %d,21 steady", c.X, c.Y, c.Blink, formValueCol+3)
+	if c.X != formValueCol+3 || c.Y != 20 || c.Blink {
+		t.Errorf("cursor at %d,%d blink %v; want %d,20 steady", c.X, c.Y, c.Blink, formValueCol+3)
 	}
 	m = press(t, m, "tab")
 	if m.View().Cursor != nil {
 		t.Error("cursor shown on the project field")
 	}
 	m = press(t, m, "tab")
-	if c := m.View().Cursor; c == nil || c.X != formValueCol || c.Y != 23 {
-		t.Errorf("description cursor = %+v, want %d,23", c, formValueCol)
+	if c := m.View().Cursor; c == nil || c.X != formValueCol || c.Y != 22 {
+		t.Errorf("description cursor = %+v, want %d,22", c, formValueCol)
 	}
 }
 

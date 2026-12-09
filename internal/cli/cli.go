@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"maestro/internal/claude"
+	"maestro/internal/gh"
 	"maestro/internal/launch"
 	"maestro/internal/rex"
 	"maestro/internal/store"
@@ -160,7 +161,7 @@ func runTUI(stdin io.Reader, stdout io.Writer, getenv func(string) string) error
 	if err != nil {
 		return fmt.Errorf("find the maestro binary: %w", err)
 	}
-	launcher := &launch.Launcher{Store: s, Rex: &rex.Client{}, Maestro: exe, User: userName(getenv)}
+	launcher := &launch.Launcher{Store: s, Rex: &rex.Client{}, GH: &gh.Client{}, Maestro: exe, User: userName(getenv)}
 	return tui.Run(tui.New(s, cfg, getenv("EDITOR"), launcher), stdin, stdout)
 }
 

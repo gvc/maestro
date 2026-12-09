@@ -1,5 +1,5 @@
-// Package testkit gives tests a fake rex, a fake claude and real temporary
-// git repositories. Tests never run the real rex or claude.
+// Package testkit gives tests a fake rex, a fake claude, a fake gh and real
+// temporary git repositories. Tests never run the real rex, claude or gh.
 package testkit
 
 import (
@@ -62,6 +62,34 @@ mkdir "$log/run-$k"
 printf '%s\0' "$@" >"$log/run-$k/argv"
 pwd -P >"$log/run-$k/cwd"
 env >"$log/run-$k/env"
+`
+
+// fakeGH logs each call next to itself: argv to calls (argc, then each
+// argument, NUL-terminated) and the physical working directory to cwds,
+// one line per call. The answer of call n comes from n.out, n.err and
+// n.code; else from <sub>.out, .err and .code, where sub is the first two
+// arguments joined with "-" (as in pr-view); else gh pr view says the
+// branch has no pull request and every other call succeeds silently.
+const fakeGH = `#!/bin/sh
+set -eu
+dir=$(dirname "$0")
+n=$(($(cat "$dir/count" 2>/dev/null || echo 0) + 1))
+printf '%s\n' "$n" >"$dir/count"
+printf '%s\0' "$#" "$@" >>"$dir/calls"
+pwd -P >>"$dir/cwds"
+sub="${1-}-${2-}"
+for f in "$dir/$n" "$dir/$sub"; do
+	if [ -f "$f.out" ] || [ -f "$f.err" ] || [ -f "$f.code" ]; then
+		if [ -f "$f.out" ]; then cat "$f.out"; fi
+		if [ -f "$f.err" ]; then cat "$f.err" >&2; fi
+		if [ -f "$f.code" ]; then exit "$(cat "$f.code")"; fi
+		exit 0
+	fi
+done
+if [ "$sub" = pr-view ]; then
+	printf 'no pull requests found for branch "%s"\n' "${3-}" >&2
+	exit 1
+fi
 `
 
 func writeScript(t testing.TB, path, script string) {
@@ -182,6 +210,88 @@ func (c *Claude) Runs() []ClaudeRun {
 		}
 		runs = append(runs, run)
 	}
+}
+
+// GH is a fake gh.
+type GH struct {
+	t testing.TB
+	// Path is the absolute path of the fake.
+	Path string
+}
+
+// GHCall is one call of the fake gh.
+type GHCall struct {
+	Args []string // without the program name
+	Dir  string   // physical working directory
+}
+
+// NewGH writes a fake gh into a temporary directory.
+func NewGH(t testing.TB) *GH {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "gh")
+	writeScript(t, path, fakeGH)
+	return &GH{t: t, Path: path}
+}
+
+func (f *GH) file(name string) string { return filepath.Join(filepath.Dir(f.Path), name) }
+
+func (f *GH) write(name, data string) {
+	f.t.Helper()
+	if err := os.WriteFile(f.file(name), []byte(data), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// Clear removes the answer set for key: a call number ("3") or a
+// subcommand ("pr-view").
+func (f *GH) Clear(key string) {
+	f.t.Helper()
+	for _, ext := range []string{".out", ".err", ".code"} {
+		if err := os.Remove(f.file(key + ext)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+// Reply makes the calls of key print stdout and succeed.
+func (f *GH) Reply(key, stdout string) {
+	f.Clear(key)
+	f.write(key+".out", stdout)
+}
+
+// Fail makes the calls of key print stderr and exit with code.
+func (f *GH) Fail(key string, code int, stderr string) {
+	f.Clear(key)
+	f.write(key+".err", stderr)
+	f.write(key+".code", strconv.Itoa(code))
+}
+
+// Calls returns every call so far.
+func (f *GH) Calls() []GHCall {
+	f.t.Helper()
+	data, err := os.ReadFile(f.file("calls"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	cwds, err := os.ReadFile(f.file("cwds"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	dirs := strings.Split(strings.TrimSuffix(string(cwds), "\n"), "\n")
+	fields := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
+	var calls []GHCall
+	for len(fields) > 0 {
+		n, err := strconv.Atoi(fields[0])
+		if err != nil || n > len(fields)-1 || len(calls) >= len(dirs) {
+			f.t.Fatalf("bad calls log %q", data)
+		}
+		calls = append(calls, GHCall{Args: append([]string{}, fields[1:1+n]...), Dir: dirs[len(calls)]})
+		fields = fields[1+n:]
+	}
+	return calls
 }
 
 // GitEnv keeps the user's and the system's git configuration, such as hooks
