@@ -28,8 +28,8 @@
     {
       "id": "P4",
       "title": "Agent state hooks",
-      "status": "todo",
-      "description": "depends_on: P1. Goal: Claude Code reports agent state to maestro. A `maestro hook` command reads the hook payload on stdin and writes `working`, `waiting` or `ready` for a task under `~/.maestro/` (record the file layout and how the hook knows its task ID in NOTES). A generator returns the settings JSON passed with `claude --settings`; it maps Claude Code hook events to states (record the map in NOTES) and calls the maestro binary by absolute path. The TUI shows agent state per row and in the detail area, glyph + word per `.koi/run/DESIGN.md` (working yellow `●`, ready green `✓`). Read: Claude Code hooks documentation (events, stdin payload); CONTEXT › Locked decisions (Agent state). Acceptance: test pipes a sample payload into `maestro hook` and finds the state file; generated settings JSON parses and names the expected events; TUI test renders each state with glyph and word; no user settings file is written; verification bar green."
+      "status": "done",
+      "description": "maestro hook <ID> maps Claude Code hook payloads (11 events, one rule table in internal/claude) to working/waiting/ready in ~/.maestro/agents/<project>/<ID>.json; claude.Settings builds the --settings JSON (MAESTRO_HOME + absolute maestro path, never exit 2, no stdout). TUI shows glyph + word per row and in the detail line. Gate green; e2e runs the generated commands with bash."
     },
     {
       "id": "P5",

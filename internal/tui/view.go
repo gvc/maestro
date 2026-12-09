@@ -17,6 +17,7 @@ const (
 	markerWidth  = 2
 	idWidth      = 8
 	projectWidth = 12
+	agentWidth   = 9 // "● working", "◆ waiting"
 	dateWidth    = 6
 	colGap       = 2
 	minTitle     = 10
@@ -32,26 +33,27 @@ const (
 // columns is the layout of a task row at one terminal width. A zero width
 // drops the column.
 type columns struct {
-	title, project, date int
+	title, project, agent, date int
 }
 
+// layout fits the columns to width. When the title would get fewer than
+// minTitle columns, it drops the project, then the date, then the agent
+// state.
 func layout(width int) columns {
-	c := columns{project: projectWidth, date: dateWidth}
+	c := columns{project: projectWidth, agent: agentWidth, date: dateWidth}
 	fixed := func() int {
 		n := markerWidth + idWidth + 1
-		if c.project > 0 {
-			n += colGap + c.project
-		}
-		if c.date > 0 {
-			n += colGap + c.date
+		for _, w := range []int{c.project, c.agent, c.date} {
+			if w > 0 {
+				n += colGap + w
+			}
 		}
 		return n
 	}
-	if width-fixed() < minTitle {
-		c.project = 0
-	}
-	if width-fixed() < minTitle {
-		c.date = 0
+	for _, drop := range []*int{&c.project, &c.date, &c.agent} {
+		if width-fixed() < minTitle {
+			*drop = 0
+		}
 	}
 	c.title = max(width-fixed(), 1)
 	return c
@@ -167,42 +169,45 @@ func (m Model) listLines(width int) []string {
 			" " + styleMuted.Render(fmt.Sprint(len(g.tasks)))
 		lines = append(lines, heading)
 		for _, t := range g.tasks {
-			lines = append(lines, row(t, cols, keyOf(t) == m.selected))
+			lines = append(lines, row(t, m.agents[keyOf(t)], cols, keyOf(t) == m.selected))
 		}
 	}
 	return lines
 }
 
-// row renders one task in fixed columns. The selected row has the surface
-// background on every cell and a bold title.
-func row(t store.Task, cols columns, selected bool) string {
-	cell := func(s string, width, gap int, style lipgloss.Style) string {
+// row renders one task and its agent state (zero when none) in fixed
+// columns. The selected row has the surface background on every cell and
+// a bold title.
+func row(t store.Task, a store.Agent, cols columns, selected bool) string {
+	cell := func(s string, width int, style lipgloss.Style) string {
 		if selected {
 			style = style.Background(surface)
 		}
-		return style.Render(fit(clean(s), width) + strings.Repeat(" ", gap))
+		return style.Render(fit(clean(s), width))
 	}
+	gap := cell("", colGap, styleText)
 	mark, titleStyle := " ", styleText
 	if selected {
 		mark, titleStyle = marker, styleTitle
 	}
 	var b strings.Builder
-	b.WriteString(cell(mark, markerWidth, 0, styleText))
-	b.WriteString(cell(t.ID, idWidth, 1, styleMuted))
-	gap := 0
-	if cols.project > 0 || cols.date > 0 {
-		gap = colGap
-	}
-	b.WriteString(cell(t.Title, cols.title, gap, titleStyle))
+	b.WriteString(cell(mark, markerWidth, styleText))
+	b.WriteString(cell(t.ID, idWidth, styleMuted) + cell("", 1, styleMuted))
+	b.WriteString(cell(t.Title, cols.title, titleStyle))
 	if cols.project > 0 {
-		gap = 0
-		if cols.date > 0 {
-			gap = colGap
+		b.WriteString(gap + cell(t.Project, cols.project, styleMuted))
+	}
+	if cols.agent > 0 {
+		b.WriteString(gap)
+		if a.State == "" {
+			b.WriteString(cell("", cols.agent, styleText))
+		} else {
+			look := agentLook(a.State)
+			b.WriteString(cell(look.glyph, 1, look.style) + cell(" "+look.word, cols.agent-1, styleText))
 		}
-		b.WriteString(cell(t.Project, cols.project, gap, styleMuted))
 	}
 	if cols.date > 0 {
-		b.WriteString(cell(formatTime(t.Created, dateShort), cols.date, 0, styleMuted))
+		b.WriteString(gap + cell(formatTime(t.Created, dateShort), cols.date, styleMuted))
 	}
 	return b.String()
 }
@@ -218,6 +223,10 @@ func (m Model) detailLines() []string {
 	meta := styleMuted.Render(clean(t.ID)) + sep +
 		look.style.Render(look.glyph) + styleText.Render(" "+look.word) + sep +
 		styleMuted.Render(clean(t.Project))
+	if a, ok := m.agents[keyOf(t)]; ok {
+		look := agentLook(a.State)
+		meta += sep + look.style.Render(look.glyph) + styleText.Render(" "+clean(look.word))
+	}
 
 	last := styleMuted.Render("No comments")
 	if n := len(t.Comments); n > 0 {

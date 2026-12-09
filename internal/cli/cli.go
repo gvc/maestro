@@ -3,12 +3,14 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"strings"
 
+	"maestro/internal/claude"
 	"maestro/internal/store"
 	"maestro/internal/tui"
 )
@@ -17,6 +19,7 @@ const usage = `usage:
   maestro                          open the task list
   maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
   maestro done <ID>                mark the task done
+  maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
 `
 
 // Exit codes.
@@ -85,9 +88,42 @@ func run(args []string, stdin io.Reader, stdout io.Writer, getenv func(string) s
 			return err
 		}
 		return s.SetStatus(rest[0], store.StatusDone)
+	case "hook":
+		return runHook(rest, stdin, getenv)
 	default:
 		return usageError{fmt.Sprintf("unknown command %q", cmd)}
 	}
+}
+
+// runHook records the agent state that a Claude Code hook payload reports
+// for the task. Claude Code runs it for every hook event in
+// claude.Settings, so it must not disturb the agent: it writes nothing on
+// stdout (Claude Code adds the stdout of some events to the agent's
+// context), and every error, usage mistakes included, exits 1, never 2
+// (exit 2 blocks a prompt or a tool call, or keeps the agent from
+// stopping).
+func runHook(args []string, stdin io.Reader, getenv func(string) string) error {
+	if len(args) != 1 {
+		return errors.New("hook needs exactly one task ID")
+	}
+	if !store.ValidID(args[0]) {
+		return fmt.Errorf("%w %q", store.ErrInvalidID, args[0])
+	}
+	var p claude.Payload
+	err := json.NewDecoder(stdin).Decode(&p)
+	_, _ = io.Copy(io.Discard, stdin) // let Claude Code finish its write
+	if err != nil {
+		return fmt.Errorf("hook payload: %w", err)
+	}
+	state, ok := claude.StateFor(p)
+	if !ok {
+		return nil
+	}
+	s, err := openStore(getenv)
+	if err != nil {
+		return err
+	}
+	return s.SetAgent(args[0], state, p.Event, p.SessionID)
 }
 
 // runTUI opens the TUI on stdin and stdout. A missing config.yml is

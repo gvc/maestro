@@ -237,3 +237,106 @@ func TestNoArgsBadConfig(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q; want exit 1 naming config.yml", code, errOut)
 	}
 }
+
+// A Stop payload with the fields the Claude Code hooks reference lists.
+const stopPayload = `{"session_id":"abc123","transcript_path":"/u/.claude/projects/x/abc123.jsonl",
+"cwd":"/r/maestro","permission_mode":"default","hook_event_name":"Stop","stop_hook_active":false,
+"last_assistant_message":"Done."}`
+
+func TestHookWritesAgentState(t *testing.T) {
+	e := newEnv(t)
+	task := e.create(t, "maestro", "MAE", "Task")
+	code, out, errOut := e.run(stopPayload, "hook", task.ID)
+	if code != 0 || out != "" || errOut != "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	path := filepath.Join(e.home, "agents", "maestro", task.ID+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("no state file: %v", err)
+	}
+	agents, err := e.store.Agents()
+	if err != nil || len(agents) != 1 {
+		t.Fatalf("Agents = %v, %v (file %s)", agents, err, data)
+	}
+	if a := agents[0]; a.ID != task.ID || a.State != store.AgentReady || a.Event != "Stop" || a.SessionID != "abc123" {
+		t.Fatalf("agent = %+v", a)
+	}
+
+	prompt := `{"session_id":"abc123","hook_event_name":"UserPromptSubmit","prompt":"go on"}`
+	if code, out, errOut := e.run(prompt, "hook", task.ID); code != 0 || out != "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if agents, _ := e.store.Agents(); len(agents) != 1 || agents[0].State != store.AgentWorking {
+		t.Fatalf("after prompt: %+v", agents)
+	}
+}
+
+func TestHookIgnoresUnmappedEvents(t *testing.T) {
+	e := newEnv(t)
+	task := e.create(t, "maestro", "MAE", "Task")
+	for _, payload := range []string{
+		`{"session_id":"s","hook_event_name":"SessionEnd","reason":"other"}`,
+		`{"session_id":"s","hook_event_name":"Notification","notification_type":"auth_success"}`,
+		`{"session_id":"s","hook_event_name":"SessionStart","source":"compact"}`,
+	} {
+		if code, out, errOut := e.run(payload, "hook", task.ID); code != 0 || out != "" || errOut != "" {
+			t.Fatalf("%s: exit %d, stdout %q, stderr %q", payload, code, out, errOut)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(e.home, "agents")); !os.IsNotExist(err) {
+		t.Fatalf("unmapped events wrote state: %v", err)
+	}
+}
+
+// Exit 2 from a hook blocks Claude Code (a prompt, a tool call, or the
+// agent's stop), so every hook failure exits 1 and writes no stdout.
+func TestHookFailuresExitOne(t *testing.T) {
+	e := newEnv(t)
+	task := e.create(t, "maestro", "MAE", "Task")
+	for _, tt := range []struct {
+		name, stdin string
+		args        []string
+	}{
+		{"no ID", stopPayload, []string{"hook"}},
+		{"two IDs", stopPayload, []string{"hook", task.ID, "MAE-2"}},
+		{"bad ID", stopPayload, []string{"hook", "../x"}},
+		{"unknown task", stopPayload, []string{"hook", "MAE-99"}},
+		{"empty payload", "", []string{"hook", task.ID}},
+		{"not JSON", "Stop", []string{"hook", task.ID}},
+	} {
+		code, out, errOut := e.run(tt.stdin, tt.args...)
+		if code != 1 || out != "" || !strings.HasPrefix(errOut, "maestro: ") || strings.Contains(errOut, "usage:") {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", tt.name, code, out, errOut)
+		}
+	}
+}
+
+// Parallel tool calls run hooks at the same time for one task.
+func TestParallelHooksOnOneTask(t *testing.T) {
+	e := newEnv(t)
+	task := e.create(t, "maestro", "MAE", "Task")
+	payloads := []string{
+		`{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Read"}`,
+		`{"session_id":"s","hook_event_name":"PermissionRequest","tool_name":"Bash"}`,
+	}
+	var wg sync.WaitGroup
+	codes := make(chan string, 20)
+	for i := range 20 {
+		wg.Go(func() {
+			code, _, errOut := e.run(payloads[i%2], "hook", task.ID)
+			if code != 0 {
+				codes <- errOut
+			}
+		})
+	}
+	wg.Wait()
+	close(codes)
+	for errOut := range codes {
+		t.Errorf("a hook failed: %s", errOut)
+	}
+	agents, err := e.store.Agents()
+	if err != nil || len(agents) != 1 || !agents[0].State.Valid() {
+		t.Fatalf("Agents = %+v, %v", agents, err)
+	}
+}

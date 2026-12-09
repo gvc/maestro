@@ -50,7 +50,7 @@ projects:
 - Store reads run inside a `tea.Cmd`: `Init` loads, a timer `loadedMsg` schedules `tickMsg` after `RefreshInterval` (1s), `tickMsg` loads again. Writes follow the P2 rule below.
 - Selection is a `(project, ID)` key, re-found after every load and key. If the task left the view, the row at the same index is selected.
 - Screen rows: tabs, project filter, dim hints, optional red `error:` line (joined `List` errors), scrolling list, dim rule, 3 detail lines (bold title; `ID · glyph status · project`; last comment `Jan 02 15:04  first line`). Constant `chromeRows`.
-- Row columns: marker 2, ID 8 + 1 gap, title (flex), project 12, created date `Jan 02` 6, gaps 2. `layout()` drops project, then date, when the title would be under 10 columns. P4 adds the agent-state column there.
+- Row columns: marker 2, ID 8 + 1 gap, title (flex), project 12, agent state 9 (P4), created date `Jan 02` 6, gaps 2. `layout()` drops project, then date, then agent state, when the title would be under 10 columns.
 - Task status glyphs: backlog `◌`, todo `○`, in progress `◐`, done `✓` (green). No yellow: yellow `●` is reserved for agent `working` (P4).
 - Every line is cut to the width with `ansi.Truncate(…, "…")`. Text from task files goes through `clean()` (control characters → spaces).
 - Tests: drive `Update` with `tea.KeyPressMsg`; `refresh()` runs tick → load; assert `ansi.Strip(View().Content)`. The CLI end-to-end test feeds an `io.Pipe` and types `q` only after the first frame: a `q` read before the first frame quits with nothing drawn.
@@ -88,3 +88,32 @@ projects:
 - The session label is the caller's choice (P5 decides; the plain project name joins any session the user already has with that label).
 - Fake: `internal/rex/testdata/fake-rex`, driven by `FAKE_REX_DIR` (passed via `Client.Env`, never `os.Setenv`). Calls log to `calls` as NUL-terminated fields: argc, then each argument. Call n replies with `n.out`, `n.err`, `n.code`. Test helpers `newFake`, `reply`, `replyFixture`, `fail`, `calls`, `wantCalls` live in `rex_test.go`; other packages need their own copy or a shared test helper.
 - Fixtures: `ls.json`, `window-ls.json` (two one-pane tabs), `window-ls-split.json` (one tab, horizontal split). Captured from the real Rex; work names in labels replaced, structure unchanged.
+
+### Agent state (P4)
+
+- Store (`internal/store/agent.go`): `AgentState` = `working` | `waiting` | `ready` (`AgentStates`, `Valid()`). One file per task: `~/.maestro/agents/<project>/<ID>.json` = `{"state", "event", "session_id", "since"}`. `since` is when the agent entered the state. An unknown state is kept as written.
+- `Store.SetAgent(id, state, event, sessionID)`: `Find` gives the project; flock on `agents/<project>/.lock`; no write when state and session are unchanged; a missing or broken file is (re)written; temp file + rename, mode 0644. `Store.Agents()` lists every file (skips names that are not `<ID>.json` and dirs; parse errors joined as `agent state <ID>: …`). `Store.AgentPath(project, id)`.
+- How the hook knows its task: the generated command carries the ID and the home: `MAESTRO_HOME='<home>' '<abs maestro path>' hook <ID>`. Hooks inherit Claude's environment, not the TUI's, so the home is set in the command. Shell form (Claude Code runs a command hook with bash), single-quote escaping.
+- `claude.Settings(maestro, home, id) ([]byte, error)` (`internal/claude`): JSON with only the `hooks` key; one matcher group per event, one handler, `"timeout": 10`. Refuses a relative maestro path, a relative home, an invalid ID. Writes no file. P5: pass the bytes as the `--settings` value (the flag takes a file path or inline JSON) and `os.Executable()` as maestro.
+- Event map (`rules` in `internal/claude/claude.go`; first match wins; `Settings` registers exactly these events, with a matcher only where every rule of the event names a value):
+
+  | Event | Condition | State |
+  |---|---|---|
+  | `SessionStart` | source `startup`, `resume`, `clear` (matcher `startup\|resume\|clear`) | ready |
+  | `UserPromptSubmit` | — | working |
+  | `PreToolUse` | tool `AskUserQuestion` | waiting |
+  | `PreToolUse` | any other tool | working |
+  | `PermissionRequest` | — | waiting |
+  | `PostToolUse`, `PostToolUseFailure` | — | working |
+  | `Elicitation` | — | waiting |
+  | `ElicitationResult` | — | working |
+  | `Notification` | type `idle_prompt` (matcher) | ready |
+  | `Stop` | — | ready |
+  | `StopFailure` | — (API error) | waiting |
+
+  Unmapped (no write): `SessionStart` `compact`/`fork`, other notification types, `SessionEnd`, `SubagentStop`, every other event.
+- `maestro hook <ID>`: decodes the payload (`claude.Payload`: `session_id`, `hook_event_name`, `source`, `tool_name`, `notification_type`), drains stdin, maps, writes. Unmapped event: exit 0, no write. Never writes stdout (Claude Code adds the stdout of `UserPromptSubmit` and `SessionStart` hooks to the agent's context). Every error exits 1, usage mistakes included; never 2 (exit 2 blocks `UserPromptSubmit` / `PreToolUse` and keeps `Stop` from stopping).
+- Claude Code facts (hooks reference read 2026-12-08; installed `claude` 2.1.339): hook entries merge across settings levels; the same handler in several files runs once; matching hooks of one event run in parallel; hooks wait for workspace trust in interactive sessions (P5/P9: check trust of the worktree); `disableAllHooks` in a project's settings turns maestro's hooks off; `Stop` does not fire on a user interrupt (hence `idle_prompt`).
+- Known gaps: parallel tool calls can let a `PostToolUse` (working) land after another call's `PermissionRequest` (waiting); P9 observes. A background subagent's tool calls after `Stop` set working. `SessionEnd` is unmapped: the last state stays after `claude` exits; P8 shows `stopped` from Rex. Agent files are never deleted: P7 cleanup removes `agents/<project>/<ID>.json`.
+- TUI: `loadTasks` reads `List` and `Agents` in one command (`loadedMsg.agents`; errors joined); `Model.agents map[taskKey]store.Agent`. Agent column between project and date: glyph (1, colored) + space + word. Detail metadata: `MAE-2 · ◐ in progress · maestro · ● working` (agent part only when a file exists). `agentLook`: working yellow `●`, waiting `◆` in the text color (DESIGN.md has no color role for it), ready green `✓`, unknown `?` + word.
+- Tests: `cmd/maestro/main_test.go` turns the test binary into maestro (`MAESTRO_TEST_AS_MAESTRO=1` in `TestMain`), symlinks it under a path with a space and a quote, runs each generated command with `bash -c` (payload on stdin, env = `HOME`, `PATH` only) and requires empty stdout and stderr and an empty `HOME`.

@@ -15,6 +15,8 @@ var (
 	styleTitle  = lipgloss.NewStyle().Bold(true)
 	styleDanger = lipgloss.NewStyle().Foreground(lipgloss.Red)
 	styleDone   = lipgloss.NewStyle().Foreground(lipgloss.Green)
+	// styleWorking is reserved for the working agent state.
+	styleWorking = lipgloss.NewStyle().Foreground(lipgloss.Yellow)
 
 	// surface is the background of the selected row.
 	surface = lipgloss.BrightBlack
@@ -41,5 +43,20 @@ func lookOf(s store.Status) statusLook {
 		return statusLook{"✓", "done", "Done", styleDone}
 	default:
 		return statusLook{"?", string(s), string(s), styleText}
+	}
+}
+
+// agentLook is how an agent state shows on screen, glyph and word. waiting
+// has no color role in DESIGN.md, so it keeps the text color.
+func agentLook(a store.AgentState) statusLook {
+	switch a {
+	case store.AgentWorking:
+		return statusLook{glyph: "●", word: "working", style: styleWorking}
+	case store.AgentWaiting:
+		return statusLook{glyph: "◆", word: "waiting", style: styleText}
+	case store.AgentReady:
+		return statusLook{glyph: "✓", word: "ready", style: styleDone}
+	default:
+		return statusLook{glyph: "?", word: string(a), style: styleText}
 	}
 }

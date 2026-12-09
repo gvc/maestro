@@ -322,7 +322,8 @@ func TestTruncationAt80Columns(t *testing.T) {
 	if ansi.StringWidth(row) != 80 {
 		t.Errorf("row is %d columns, want 80: %q", ansi.StringWidth(row), row)
 	}
-	re := regexp.MustCompile(`^  MAE-1    Refactor the session handling code Refactor th… {2}maestro {7}Dec 08$`)
+	// The blank agent column (9) sits between the project and the date.
+	re := regexp.MustCompile(`^  MAE-1    Refactor the session handling code … {2}maestro {18}Dec 08$`)
 	if !re.MatchString(row) {
 		t.Errorf("row columns = %q", row)
 	}

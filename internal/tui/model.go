@@ -57,13 +57,15 @@ func keyOf(t store.Task) taskKey { return taskKey{t.Project, t.ID} }
 
 type tickMsg struct{}
 
-// loadedMsg is the result of one store read. gen is the write generation
-// when the read was requested; tick marks the reads of the refresh timer.
+// loadedMsg is the result of one store read: tasks and agent states. gen
+// is the write generation when the read was requested; tick marks the
+// reads of the refresh timer.
 type loadedMsg struct {
-	tasks []store.Task
-	err   error
-	gen   int
-	tick  bool
+	tasks  []store.Task
+	agents []store.Agent
+	err    error
+	gen    int
+	tick   bool
 }
 
 // wroteMsg reports a finished write: a create, a move or an editor run.
@@ -86,6 +88,7 @@ type Model struct {
 	execProcess execFunc
 
 	tasks   []store.Task
+	agents  map[taskKey]store.Agent
 	loadErr error
 	loaded  bool
 	// gen counts finished writes. A read requested before the last write
@@ -146,7 +149,8 @@ func (m Model) Init() tea.Cmd { return loadTasks(m.store, m.gen, true) }
 func loadTasks(s *store.Store, gen int, tick bool) tea.Cmd {
 	return func() tea.Msg {
 		tasks, err := s.List()
-		return loadedMsg{tasks, err, gen, tick}
+		agents, agentErr := s.Agents()
+		return loadedMsg{tasks, agents, errors.Join(err, agentErr), gen, tick}
 	}
 }
 
@@ -204,6 +208,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			break // read before the last write finished
 		}
 		m.tasks, m.loadErr, m.loaded = msg.tasks, msg.err, true
+		m.agents = make(map[taskKey]store.Agent, len(msg.agents))
+		for _, a := range msg.agents {
+			m.agents[taskKey{a.Project, a.ID}] = a
+		}
 		if !slices.Contains(m.projects(), m.filter) {
 			m.filter = ""
 		}
