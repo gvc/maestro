@@ -262,4 +262,4 @@ The first start also runs PR checks (merged → done → cleanup) and any pendin
 - There is no daemon, and launch records are durable. The TUI can die at any time and rebuild its
   view from disk, Rex, git and `gh`. Hooks run inside the agent, so state stays current while the
   TUI is closed. Cleanup therefore waits until the TUI opens again.
-- The maestro repository commits locally only; it has no remote yet.
+- The maestro repository is on GitHub as the private repo gvc/maestro.
