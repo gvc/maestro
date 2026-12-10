@@ -36,7 +36,8 @@ func Prompt(t store.Task, branch, maestro string) string {
 	cli := shellWord(maestro)
 	fmt.Fprintf(&b, `
 Work rules:
-- Work in this worktree, on the branch %[1]s. Open one pull request for this task, no more.
+- Work in this worktree, on the branch %[1]s.
+- Open a pull request only when you are asked for new work, such as a code or docs change. For a question, a review or an investigation, answer without a pull request. Open at most one pull request for this task.
 - End every commit title and the pull request title with the task ID, like this: "Fix the login redirect (%[2]s)".
 - When you finish a checklist item, tick it: %[3]s check %[2]s <item number>
 - When the pull request is open, comment a short summary with its link: %[3]s comment %[2]s "<summary and link>"

@@ -166,8 +166,8 @@ enters the agent's context.
 If Rex fails to open the tab, the record is removed and the worktree kept for the next try.
 
 The prompt carries the title, description, numbered checklist and comments, plus work rules: work
-on this branch, open one PR, end commit and PR titles with `(<ID>)`, tick items with
-`maestro check`, and comment the PR link with `maestro comment`.
+on this branch, open a PR only when asked for new work and at most one, end commit and PR titles
+with `(<ID>)`, tick items with `maestro check`, and comment the PR link with `maestro comment`.
 
 ### Agent state
 
@@ -255,6 +255,8 @@ The first start also runs PR checks (merged → done → cleanup) and any pendin
 - Claude Code hooks, passed with `--settings` at launch, report the agent state. Reading the
   terminal screen would break easily. User settings files are not edited.
 - A task becomes done in two ways: merge detection covers PR work, and `d` covers repos without PRs.
+- The prompt asks for a PR only when the task or a later message asks for new work, such as a code
+  or docs change. Questions, reviews and investigations end without a PR, and `d` marks them done.
 - Merges are squash merges. PR titles end with the task ID, so each task lands on `main` as one
   commit titled with its ID.
 - Cleanup keeps uncommitted work. A worktree with changes stays, and a branch is deleted only when
