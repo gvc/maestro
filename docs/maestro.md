@@ -26,7 +26,9 @@ from disk, Rex, git and `gh` when it opens again.
 
 The v0 loop was run end to end on 2026-12-09 against a private scratch repository, with real Rex,
 Claude Code and `gh`. Create, launch, live agent state, a TUI kill and restart, the PR pane, the
-merge and the cleanup all worked.
+merge and the cleanup all worked. A check on 2026-12-10 showed that focus works too: maestro's
+`rex window focus` and `rex do session.select` switched the Rex app to the target tab, with Remote
+Control on. `rex window focus` alone does not move the app.
 
 ## Usage
 
