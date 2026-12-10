@@ -108,7 +108,7 @@ are kept.
 | `1` / `2` | anywhere | Tasks view (in progress, todo, and done tasks until cleaned up) / Backlog view |
 | `←` `→` | anywhere | project filter |
 | `↑` `↓` | anywhere | select a task |
-| `n` | anywhere | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `enter` create, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
+| `n` | anywhere | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `ctrl+a` `ctrl+e` jump to the start and the end, `alt+backspace` `alt+delete` delete the word before and after the cursor, `enter` create, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
 | `N` | anywhere | new project in `config.yml` (form: name, repo, prefix, Claude config dir, permission mode; keys as in the task form) |
 | `enter` | todo or backlog task | launch |
 | `enter` | launched task | focus its agent tab, or resume a stopped agent |

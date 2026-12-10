@@ -62,6 +62,58 @@ func TestInputMovesByWord(t *testing.T) {
 	}
 }
 
+func TestInputDeletesByWord(t *testing.T) {
+	const s = "fix the login-redirect (MAE-1)"
+	in := input{value: s, pos: len(s)}
+	var got []string
+	for range 7 {
+		in.deleteWordBack()
+		if in.pos != len(in.value) {
+			t.Errorf("deleteWordBack left the cursor at %d in %q", in.pos, in.value)
+		}
+		got = append(got, in.value)
+	}
+	// The punctuation after a word goes with it.
+	want := []string{"fix the login-redirect (MAE-", "fix the login-redirect (", "fix the login-", "fix the ", "fix ", "", ""}
+	if !slices.Equal(got, want) {
+		t.Errorf("deleteWordBack leaves %q,\nwant %q", got, want)
+	}
+
+	in, got = input{value: s}, nil
+	for range 7 {
+		in.deleteWordForward()
+		if in.pos != 0 {
+			t.Errorf("deleteWordForward moved the cursor to %d in %q", in.pos, in.value)
+		}
+		got = append(got, in.value)
+	}
+	// With no word left, the rest goes.
+	want = []string{" the login-redirect (MAE-1)", " login-redirect (MAE-1)", "-redirect (MAE-1)", " (MAE-1)", "-1)", ")", ""}
+	if !slices.Equal(got, want) {
+		t.Errorf("deleteWordForward leaves %q,\nwant %q", got, want)
+	}
+
+	// Inside a word, each delete takes its part on one side of the cursor.
+	in = input{value: "naïve café", pos: 2}
+	if in.deleteWordBack(); in.value != "ïve café" || in.pos != 0 {
+		t.Errorf("deleteWordBack inside a word: %q at %d", in.value, in.pos)
+	}
+	in = input{value: "naïve café", pos: 2}
+	if in.deleteWordForward(); in.value != "na café" || in.pos != 2 {
+		t.Errorf("deleteWordForward inside a word: %q at %d", in.value, in.pos)
+	}
+}
+
+func TestInputHomeAndEnd(t *testing.T) {
+	in := input{value: "naïve café", pos: 2}
+	if in.end(); in.pos != len(in.value) {
+		t.Errorf("end: %d", in.pos)
+	}
+	if in.home(); in.pos != 0 {
+		t.Errorf("home: %d", in.pos)
+	}
+}
+
 func TestInputLayout(t *testing.T) {
 	tests := []struct {
 		name     string

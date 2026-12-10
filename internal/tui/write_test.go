@@ -359,6 +359,46 @@ func TestFormCursorMoves(t *testing.T) {
 	}
 }
 
+func TestFormJumpsAndDeletesWords(t *testing.T) {
+	s, cfg := fixture(t)
+	cfg.Projects = manyProjects
+	m := typeText(t, press(t, open(t, s, cfg, 80, 24), "n"), "fix the login")
+	steps := []struct {
+		keys, typed string
+		want        string
+		cursor      int
+	}{
+		{"ctrl+a", "a ", "a fix the login", 2},
+		{"ctrl+e", "", "a fix the login", 15},
+		{"alt+backspace", "", "a fix the ", 10},
+		{"ctrl+w", "", "a fix ", 6}, // ^W, as some terminals send Option+Delete
+		{"ctrl+a alt+delete", "", " fix ", 0},
+		{"alt+d", "", " ", 0}, // Esc d, as some terminals send Option+Fn+Delete
+	}
+	for _, st := range steps {
+		m = typeText(t, press(t, m, strings.Fields(st.keys)...), st.typed)
+		if got := m.form.inputs[taskTitle].value; got != st.want {
+			t.Errorf("after %s: %q, want %q", st.keys, got, st.want)
+		}
+		if c := m.View().Cursor; c == nil || c.X != formValueCol+st.cursor || c.Y != 20 {
+			t.Errorf("after %s: cursor = %+v, want %d,20", st.keys, c, formValueCol+st.cursor)
+		}
+	}
+
+	m = typeText(t, press(t, m, "tab"), "test")
+	if got := m.config[m.form.project].Name; got != "maestro-test" {
+		t.Fatalf("test chose %q", got)
+	}
+	m = press(t, m, "ctrl+a") // on the project field: the cursor moves, not the project
+	if c := m.View().Cursor; c == nil || c.X != formValueCol || m.form.project != 4 {
+		t.Errorf("after ctrl+a: cursor %+v, project %d", c, m.form.project)
+	}
+	m = press(t, m, "alt+delete") // the filter empties, so the first choice comes back
+	if v := m.form.inputs[taskProject].value; v != "" || m.form.project != m.form.unfiltered {
+		t.Errorf("after alt+delete: filter %q, project %d, want %d", v, m.form.project, m.form.unfiltered)
+	}
+}
+
 func TestFormLongFieldFollowsTheCursor(t *testing.T) {
 	s, cfg := fixture(t)
 	const width = 40 // 24 columns of text

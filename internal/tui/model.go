@@ -1040,10 +1040,10 @@ func (m *Model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 			delta = -1
 		}
 		m.cycleProject(delta)
-	case "alt+left", "alt+right", "alt+b", "alt+f":
+	case "alt+left", "alt+right", "alt+b", "alt+f", "ctrl+a", "ctrl+e":
 		f.moveCursor(key)
-	case "backspace":
-		f.deleteBack()
+	case "backspace", "alt+backspace", "ctrl+w", "alt+delete", "alt+d":
+		f.erase(key)
 		m.refilter()
 	default:
 		if msg.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModMeta|tea.ModSuper|tea.ModHyper) == 0 {
