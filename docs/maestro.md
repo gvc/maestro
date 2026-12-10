@@ -1,0 +1,263 @@
+# maestro
+
+## What this is
+
+maestro is a terminal command center for coding agents, written in Go. It follows the main loop of
+[alto](https://www.usealto.dev/), but keeps tasks in Markdown files under `~/.maestro/` instead of
+Linear. You manage tasks. maestro manages the worktrees, branches, terminal tabs and agents.
+
+The loop:
+
+```
+ create task ──> enter ──> worktree + branch + Rex tab + Claude Code
+                                      │
+          agent works, ticks the checklist, pushes, opens a PR
+                                      │
+ review the PR in a split pane ──> m merge ──> done ──> cleanup
+```
+
+The binary has two entry points. The TUI (`maestro` with no arguments) is where you create, launch
+and watch tasks. The CLI (`maestro comment`, `check`, `done`, `hook`) is how agents and Claude Code
+hooks write back to a task. Both use the same files.
+
+Each agent is a Claude Code process in a Rex tab, and `gh` finds and merges the pull requests. No
+maestro process runs while the TUI is closed. Agents keep running in Rex, and the TUI rebuilds its view
+from disk, Rex, git and `gh` when it opens again.
+
+The v0 loop was run end to end on 2026-12-09 against a private scratch repository, with real Rex,
+Claude Code and `gh`. Create, launch, live agent state, a TUI kill and restart, the PR pane, the
+merge and the cleanup all worked.
+
+## Usage
+
+### Setup
+
+1. Install the binary: `go install ./cmd/maestro`. Claude Code hooks and the launch prompt call
+   maestro by its absolute path, so use an installed binary. A `go run` binary is deleted when it
+   exits.
+2. Have `rex`, `claude`, `gh` and `git` on the PATH of the shell that starts the TUI. `gh` must be
+   logged in.
+3. In each project repository, ignore the worktree folder: add `.claude/worktrees/` to
+   `.gitignore` or `.git/info/exclude`. maestro does not edit either file.
+4. Write `~/.maestro/config.yml` (below).
+5. Optional: turn on Rex's Remote Control setting. Without it, `enter` and `p` make the tab active
+   in its Rex session but cannot switch the Rex app to it.
+
+The first launch in a repository opens Claude Code's workspace-trust dialog in the agent's tab.
+Answer it there. Saying yes trusts the whole repository, so later launches do not ask. Until it is
+answered, no hook runs and the task shows no agent state.
+
+### `config.yml`
+
+```yaml
+projects:
+  maestro:                             # project name: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+    repo: ~/code/maestro               # required; ~/ is expanded
+    prefix: MAE                        # optional; default: first 3 letters of the name, upper-cased
+    claude_config_dir: ~/.claude-personal  # optional; empty: CLAUDE_CONFIG_DIR is not set
+    permission_mode: acceptEdits       # optional; passed to claude as --permission-mode
+```
+
+- Unknown keys are an error. Prefixes must be unique.
+- `claude_config_dir` empty and `claude_config_dir: ~/.claude` differ. With the second, Claude
+  reads `.claude.json` inside that folder instead of `~/.claude.json`.
+- Without `permission_mode`, the agent follows your own Claude Code settings.
+- `MAESTRO_HOME` moves the whole home away from `~/.maestro`.
+
+### Task files
+
+One file per task: `~/.maestro/projects/<project>/<ID>.md`. The file name is the ID (`MAE-12`).
+
+```markdown
+---
+title: Add a greeting script
+status: todo            # backlog | todo | in-progress | done
+project: maestro
+created: 2026-12-09T08:14:16-03:00
+---
+
+Description, up to the first `## ` heading.
+
+## Checklist
+
+- [ ] Add hello.sh
+- [ ] Open the PR
+
+## Comments
+
+### 2026-12-09T08:17:18-03:00
+
+Comment text.
+```
+
+You can edit a task file by hand (or with `e`). maestro edits only the `status:` line and the
+checklist boxes, and appends comments at the end, so hand edits survive. Unknown front matter keys
+are kept.
+
+### Keys
+
+| Key | Where | Action |
+|---|---|---|
+| `1` / `2` | anywhere | Tasks view (in progress, todo, and done tasks until cleaned up) / Backlog view |
+| `←` `→` | anywhere | project filter |
+| `↑` `↓` | anywhere | select a task |
+| `n` | anywhere | new task in the view's status (form: `tab` / `shift+tab` move, `←` `→` pick the project, `enter` create, `esc` cancel) |
+| `enter` | todo or backlog task | launch |
+| `enter` | launched task | focus its agent tab, or resume a stopped agent |
+| `p` | launched task with a PR | open or focus the PR pane |
+| `m`, then `y` | open, non-draft PR | squash-merge the PR |
+| `d`, then `y` | in-progress task | mark done and close its tab |
+| `d` | done task with a launch record | run its cleanup again |
+| `b` | todo task, Tasks view | move to backlog |
+| `t` | backlog task, Backlog view | move to todo |
+| `e` | any task | open the file in `$EDITOR` (`vi` when unset) |
+| `q`, `ctrl+c` | anywhere | quit |
+
+The hints row lists only the keys that apply to the selected task.
+
+### CLI
+
+```
+maestro                          open the task list
+maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
+maestro check <ID> <N>           tick checklist item N of the task
+maestro done <ID>                mark the task done; the TUI then closes its tab and removes its worktree
+maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
+```
+
+Exit codes: 0 success, 1 error (`maestro: <error>` on stderr), 2 usage error. `hook` never exits 2
+and never writes stdout: exit 2 would block Claude's prompt or tool call, and stdout of some hooks
+enters the agent's context.
+
+## How it works
+
+### Store
+
+```
+~/.maestro/
+  config.yml
+  projects/<project>/<ID>.md      task files
+  launches/<project>/<ID>.json    one launch record per launched task
+  agents/<project>/<ID>.json      agent state, written by the hook
+```
+
+- Every write takes `flock` on the folder's `.lock`, re-reads the file, edits bytes, writes a temp
+  file in the same folder and renames it. Parallel agents writing to one task lose nothing.
+- New IDs: the project prefix plus the highest number in use plus one.
+- The TUI reads the store every second. A read that started before a write is dropped, so it
+  cannot undo the write.
+
+### Launch
+
+`enter` on a todo or backlog task:
+
+1. Creates the worktree `<repo>/.claude/worktrees/<ID>` on a new branch
+   `<user>/<id>-<title slug>` from the repo's current `HEAD`. An existing worktree or branch of
+   that name is reused.
+2. Writes the launch record (Claude session ID, worktree, branch) before the agent starts.
+3. Opens a Rex tab `<ID> <title>` in the Rex session named after the project (created when
+   missing), in the worktree, running
+   `claude --session-id <uuid> --settings <hooks JSON> [--permission-mode <mode>] <prompt>` with
+   `MAESTRO_HOME` and, when configured, `CLAUDE_CONFIG_DIR`.
+4. Saves the Rex session, tab and pane in the record, then sets the task in progress.
+
+If Rex fails to open the tab, the record is removed and the worktree kept for the next try.
+
+The prompt carries the title, description, numbered checklist and comments, plus work rules: work
+on this branch, open one PR, end commit and PR titles with `(<ID>)`, tick items with
+`maestro check`, and comment the PR link with `maestro comment`.
+
+### Agent state
+
+The `--settings` JSON registers maestro's hook command for 11 Claude Code events, so maestro edits
+no settings file. The hook maps each event to a state:
+
+| State | Look | Events |
+|---|---|---|
+| working | yellow `●` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `ElicitationResult` |
+| waiting | `◆` | `PreToolUse` of `AskUserQuestion`, `PermissionRequest`, `Elicitation`, `StopFailure` |
+| ready | green `✓` | `SessionStart` (startup, resume, clear), `Stop`, `Notification` `idle_prompt` |
+| stopped | `■` | not a hook: the TUI found the agent's Rex pane gone |
+
+`idle_prompt` covers the case where the user interrupts the agent, because `Stop` does not fire
+then.
+
+### Pull requests
+
+- The TUI looks up each launched task's PR with `gh pr view <branch>` in its worktree: at first
+  sight, every 30 seconds, and as soon as the agent turns ready.
+- When the agent is ready and the PR is open, maestro splits the agent's pane to the right and runs
+  `gh pr view <url> --comments` there. It does this once per PR. `p` brings the pane back.
+- `m` `y` merges with `gh pr merge <url> --squash --match-head-commit <head>`. A push after the last
+  check makes GitHub refuse the merge, and the next check shows the new head.
+
+### Done and cleanup
+
+A task becomes done when a PR check returns merged, on `d` `y`, or on `maestro done`. The TUI then
+cleans it up, saving progress in the launch record after each step:
+
+1. Close the Rex tab (this ends the agent) and remove the agent state file.
+2. Remove the worktree, but only when `git status --porcelain` is empty. Otherwise the worktree
+   stays, the reason (`uncommitted changes in N files`) shows on the task, and cleanup stops there.
+   Commit or discard, then press `d` to finish.
+3. Delete the local branch, but only when `gh` says its PR is merged and the branch tip is part of
+   the PR head. Otherwise the branch stays.
+4. Remove the launch record. The task leaves the Tasks view.
+
+A cleanup cut short resumes at the next TUI start without repeating finished steps.
+
+### Recovery
+
+The TUI stores nothing of its own. On start, and every 5 seconds after, it checks each launch
+record:
+
+- Agent pane still in its Rex tab: the agent runs. `enter` focuses it. maestro never launches a
+  second agent for that task.
+- Pane gone: the task shows `■ stopped` with its count of uncommitted files. A Rex pane closes when
+  its command exits, which is how a dead agent shows up. `enter` resumes it: a new tab runs
+  `claude --resume <session ID>` in the same worktree with the same hooks.
+- Worktree missing: shown in red; no resume.
+
+The first start also runs PR checks (merged → done → cleanup) and any pending cleanups.
+
+### Known gaps
+
+- A new branch starts from the repo's local `HEAD` with no fetch, and a merge from the TUI does not
+  update local `main`. Pull `main` before launching the next task in that repo.
+- Cleanup does not delete the remote branch. Turn on GitHub's "Automatically delete head branches"
+  for the repository.
+- Cleanup leaves the project's Rex session open with no tabs. The next launch reuses it.
+- An empty `.claude/worktrees/` folder stays in the repo (ignored).
+- `/clear` inside an agent starts a new Claude session; resume reopens the session in the record.
+- Resume does not close an old tab that still holds the PR pane.
+- The `waiting` state and the Rex `session.select` error were not seen in the live run.
+
+## Decisions
+
+- maestro has its own repository (`~/code/maestro`) instead of a folder in `workbench`, which holds
+  personal data.
+- Go with Bubble Tea v2 and Lip Gloss v2. A TUI with asynchronous refresh needs less hand-written
+  terminal code in Go than in Ruby without gems.
+- Each task is one Markdown file under `~/.maestro/`. Tasks stay editable by hand, and parallel
+  agents write to separate files. One shared file would mean write conflicts.
+- Agents write through the CLI (`comment`, `check`, `done`) and never edit task files.
+- v0 covers create, launch, live agent state, PR pane, merge and cleanup, with two views: Tasks and
+  Backlog. Sessions, Today, Log, Stats, Settings and Linear are left out, because reporting needs
+  data that this loop produces first.
+- Claude Code is the only agent. `CLAUDE_CONFIG_DIR` is set per project to keep separate Claude
+  accounts apart.
+- Rex is the terminal. Rex cannot set a pane's environment, so maestro prefixes the command with
+  `env K=V`.
+- maestro passes no permission flag by default and does not widen what an agent may do. A project
+  opts in with `permission_mode`.
+- Claude Code hooks, passed with `--settings` at launch, report the agent state. Reading the
+  terminal screen would break easily. User settings files are not edited.
+- A task becomes done in two ways: merge detection covers PR work, and `d` covers repos without PRs.
+- Merges are squash merges. PR titles end with the task ID, so each task lands on `main` as one
+  commit titled with its ID.
+- Cleanup keeps uncommitted work. A worktree with changes stays, and a branch is deleted only when
+  its merged PR contains it.
+- There is no daemon, and launch records are durable. The TUI can die at any time and rebuild its
+  view from disk, Rex, git and `gh`. Hooks run inside the agent, so state stays current while the
+  TUI is closed. Cleanup therefore waits until the TUI opens again.
+- The maestro repository commits locally only; it has no remote yet.
