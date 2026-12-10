@@ -130,6 +130,12 @@ text, then one that contains it, then one that holds its letters in order with t
 form chooses the best match as you type. With the field empty, it chooses the filter's project, else
 the selected task's project. Long rows of projects scroll so that the chosen one stays on screen.
 
+Text fields in both forms wrap at 80 columns, or at the screen edge when the screen is narrower. A
+line breaks after the last word that fits, and a word longer than the line breaks at the edge. A
+field grows to at most six lines, and the task list gives up rows to make room. A longer field
+scrolls with the cursor and shows `…` where lines are hidden. Wrapping affects only the screen: the
+saved title and description stay on one line.
+
 ### CLI
 
 ```
