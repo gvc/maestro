@@ -68,15 +68,17 @@ func (m Model) View() tea.View {
 	v := tea.NewView(content)
 	v.AltScreen = true
 	v.WindowTitle = "maestro"
+	v.ReportFocus = true // focus asks for the background color again
 	v.Cursor = cursor
 	return v
 }
 
 func (m Model) render() (string, *tea.Cursor) {
+	th := m.theme
 	width, _ := m.size()
 	lines := []string{m.tabsLine(), m.filterLine(), m.hintsLine()}
 	if msg := m.errText(); msg != "" {
-		lines = append(lines, styleDanger.Render(clean("error: "+msg)))
+		lines = append(lines, th.danger.Render(clean("error: "+msg)))
 	}
 
 	list := m.listLines(width)
@@ -88,12 +90,12 @@ func (m Model) render() (string, *tea.Cursor) {
 		lines = append(lines, "")
 	}
 
-	lines = append(lines, styleMuted.Render(strings.Repeat("─", width)))
+	lines = append(lines, th.rule.Render(strings.Repeat("─", width)))
 	var cursor *tea.Cursor
 	if m.form.open() {
-		form, x := m.formLines(width)
+		form, x, y := m.formLines(width)
 		if x >= 0 {
-			cursor = tea.NewCursor(min(x, width-1), len(lines)+m.form.focus)
+			cursor = tea.NewCursor(min(x, width-1), len(lines)+y)
 			cursor.Blink = false
 		}
 		lines = append(lines, form...)
@@ -113,7 +115,7 @@ func (m Model) render() (string, *tea.Cursor) {
 func (m Model) tabsLine() string {
 	tabs := make([]string, len(views))
 	for i, v := range views {
-		tabs[i] = choice(v.key+" "+v.name, i == m.view)
+		tabs[i] = m.theme.choice(v.key+" "+v.name, i == m.view)
 	}
 	return strings.Join(tabs, "  ")
 }
@@ -121,6 +123,7 @@ func (m Model) tabsLine() string {
 // filterLine shows the project filter and, at the right end, the key that
 // adds a project, the way the tabs row shows the view keys.
 func (m Model) filterLine() string {
+	th := m.theme
 	width, _ := m.size()
 	entries := append([]string{"All"}, m.projects()...)
 	active := 0
@@ -129,11 +132,11 @@ func (m Model) filterLine() string {
 	}
 	room := width - ansi.StringWidth(addProjectHint) - len(choiceGap)
 	if room < minFilterWidth {
-		return choices(entries, active, width)
+		return th.choices(entries, active, width)
 	}
-	line := ansi.Truncate(choices(entries, active, room), room, ellipsis)
+	line := ansi.Truncate(th.choices(entries, active, room), room, ellipsis)
 	pad := strings.Repeat(" ", width-ansi.StringWidth(line)-ansi.StringWidth(addProjectHint))
-	return line + pad + styleMuted.Render(addProjectHint)
+	return line + pad + th.muted.Render(addProjectHint)
 }
 
 const (
@@ -148,7 +151,7 @@ const choiceGap = "  "
 // choices renders entries side by side, the active one in the accent
 // color. When they do not fit in width, it drops entries from the start,
 // shown as "…", until the active one fits. The caller cuts the line's end.
-func choices(entries []string, active, width int) string {
+func (th theme) choices(entries []string, active, width int) string {
 	// fits reports whether entries from..active fit, after "…" when cut.
 	fits := func(from int) bool {
 		w := 0
@@ -169,26 +172,27 @@ func choices(entries []string, active, width int) string {
 	}
 	var parts []string
 	if start > 0 {
-		parts = append(parts, styleMuted.Render(ellipsis))
+		parts = append(parts, th.muted.Render(ellipsis))
 	}
 	for i := start; i < len(entries); i++ {
-		parts = append(parts, choice(clean(entries[i]), i == active))
+		parts = append(parts, th.choice(clean(entries[i]), i == active))
 	}
 	return strings.Join(parts, choiceGap)
 }
 
-// choice renders a tab or filter entry: blue when active, dim otherwise.
-func choice(s string, active bool) string {
+// choice renders a tab or filter entry: accent when active, muted otherwise.
+func (th theme) choice(s string, active bool) string {
 	if active {
-		return styleAccent.Render(s)
+		return th.accent.Render(s)
 	}
-	return styleMuted.Render(s)
+	return th.muted.Render(s)
 }
 
 // hintsLine lists the keys of the current mode: a question, the form, or
 // the task list with the keys that apply to the selected task. The view
 // keys show in the tabs row, and N in the filter row.
 func (m Model) hintsLine() string {
+	th := m.theme
 	if q := m.confirm; q.open() {
 		var text, yes string
 		switch q.kind {
@@ -202,7 +206,7 @@ func (m Model) hintsLine() string {
 			}
 			yes = "y done"
 		}
-		return styleText.Render(clean(text)) + styleMuted.Render(" · "+strings.Join([]string{yes, "n cancel"}, hintGap))
+		return th.text.Render(clean(text)) + th.muted.Render(" · "+strings.Join([]string{yes, "n cancel"}, hintGap))
 	}
 	if f := m.form; f.open() {
 		name := "new " + lookOf(f.status).word + " task"
@@ -214,7 +218,7 @@ func (m Model) hintsLine() string {
 			keys = []string{"tab field", "type filter", "←/→ project"}
 		}
 		keys = append(keys, "enter create", "esc cancel")
-		return styleMuted.Render(name + " · " + strings.Join(keys, hintGap))
+		return th.muted.Render(name + " · " + strings.Join(keys, hintGap))
 	}
 	keys := []string{"←→ project", "↑↓ select", "n new"}
 	if t, ok := m.selectedTask(); ok {
@@ -253,66 +257,67 @@ func (m Model) hintsLine() string {
 		keys = append(keys, "e edit")
 	}
 	keys = append(keys, "q quit")
-	return styleMuted.Render(strings.Join(keys, hintGap))
+	return th.muted.Render(strings.Join(keys, hintGap))
 }
 
 const hintGap = "  "
 
 func (m Model) listLines(width int) []string {
+	th := m.theme
 	if !m.loaded {
-		return []string{styleMuted.Render("Loading…")}
+		return []string{th.muted.Render("Loading…")}
 	}
 	groups := m.groups()
 	if len(groups) == 0 {
-		return []string{styleMuted.Render("No tasks")}
+		return []string{th.muted.Render("No tasks")}
 	}
 	cols := layout(width)
 	var lines []string
 	for _, g := range groups {
 		look := lookOf(g.status)
-		heading := look.style.Render(look.glyph) + styleText.Render(" "+look.heading) +
-			" " + styleMuted.Render(fmt.Sprint(len(g.tasks)))
+		heading := th.style(look.role).Render(look.glyph) + th.text.Render(" "+look.heading) +
+			" " + th.muted.Render(fmt.Sprint(len(g.tasks)))
 		lines = append(lines, heading)
 		for _, t := range g.tasks {
-			lines = append(lines, row(t, m.agentState(keyOf(t)), cols, keyOf(t) == m.selected))
+			lines = append(lines, th.row(t, m.agentState(keyOf(t)), cols, keyOf(t) == m.selected))
 		}
 	}
 	return lines
 }
 
 // row renders one task and its agent state (empty when none) in fixed
-// columns. The selected row has the surface background on every cell and
-// a bold title.
-func row(t store.Task, a store.AgentState, cols columns, selected bool) string {
+// columns. The selected row has the theme's surface background on every
+// cell and a bold title.
+func (th theme) row(t store.Task, a store.AgentState, cols columns, selected bool) string {
 	cell := func(s string, width int, style lipgloss.Style) string {
 		if selected {
-			style = style.Background(surface)
+			style = style.Background(th.surface)
 		}
 		return style.Render(fit(clean(s), width))
 	}
-	gap := cell("", colGap, styleText)
-	mark, titleStyle := " ", styleText
+	gap := cell("", colGap, th.text)
+	mark, titleStyle := " ", th.text
 	if selected {
-		mark, titleStyle = marker, styleTitle
+		mark, titleStyle = marker, th.title
 	}
 	var b strings.Builder
-	b.WriteString(cell(mark, markerWidth, styleText))
-	b.WriteString(cell(t.ID, idWidth, styleMuted) + cell("", 1, styleMuted))
+	b.WriteString(cell(mark, markerWidth, th.text))
+	b.WriteString(cell(t.ID, idWidth, th.muted) + cell("", 1, th.muted))
 	b.WriteString(cell(t.Title, cols.title, titleStyle))
 	if cols.project > 0 {
-		b.WriteString(gap + cell(t.Project, cols.project, styleMuted))
+		b.WriteString(gap + cell(t.Project, cols.project, th.muted))
 	}
 	if cols.agent > 0 {
 		b.WriteString(gap)
 		if a == "" {
-			b.WriteString(cell("", cols.agent, styleText))
+			b.WriteString(cell("", cols.agent, th.text))
 		} else {
 			look := agentLook(a)
-			b.WriteString(cell(look.glyph, 1, look.style) + cell(" "+look.word, cols.agent-1, styleText))
+			b.WriteString(cell(look.glyph, 1, th.style(look.role)) + cell(" "+look.word, cols.agent-1, th.text))
 		}
 	}
 	if cols.date > 0 {
-		b.WriteString(gap + cell(formatTime(t.Created, dateShort), cols.date, styleMuted))
+		b.WriteString(gap + cell(formatTime(t.Created, dateShort), cols.date, th.muted))
 	}
 	return b.String()
 }
@@ -320,65 +325,67 @@ func row(t store.Task, a store.AgentState, cols columns, selected bool) string {
 // detailLines renders the selected task: title, metadata, work line, last
 // comment.
 func (m Model) detailLines() []string {
+	th := m.theme
 	t, ok := m.selectedTask()
 	if !ok {
 		return make([]string, detailRows)
 	}
 	look := lookOf(t.Status)
-	sep := styleMuted.Render(" · ")
-	meta := styleMuted.Render(clean(t.ID)) + sep +
-		look.style.Render(look.glyph) + styleText.Render(" "+look.word) + sep +
-		styleMuted.Render(clean(t.Project))
+	sep := th.muted.Render(" · ")
+	meta := th.muted.Render(clean(t.ID)) + sep +
+		th.style(look.role).Render(look.glyph) + th.text.Render(" "+look.word) + sep +
+		th.muted.Render(clean(t.Project))
 	if a := m.agentState(keyOf(t)); a != "" {
 		look := agentLook(a)
-		meta += sep + look.style.Render(look.glyph) + styleText.Render(" "+clean(look.word))
+		meta += sep + th.style(look.role).Render(look.glyph) + th.text.Render(" "+clean(look.word))
 	}
 
-	last := styleMuted.Render("No comments")
+	last := th.muted.Render("No comments")
 	if n := len(t.Comments); n > 0 {
 		c := t.Comments[n-1]
-		last = styleMuted.Render(formatTime(c.Time, dateLong)) + "  " + styleText.Render(clean(firstLine(c.Text)))
+		last = th.muted.Render(formatTime(c.Time, dateLong)) + "  " + th.text.Render(clean(firstLine(c.Text)))
 	}
-	return []string{styleTitle.Render(clean(t.Title)), meta, m.workLine(t), last}
+	return []string{th.title.Render(clean(t.Title)), meta, m.workLine(t), last}
 }
 
 // workLine shows where the task's work is: not launched, its branch, its
 // pull request with number, state and URL, what is left of a stopped
 // agent's worktree, or, for a done task, how its cleanup goes.
 func (m Model) workLine(t store.Task) string {
+	th := m.theme
 	k := keyOf(t)
 	rec, launched := m.launches[k]
 	if !launched {
-		return styleMuted.Render("Not launched")
+		return th.muted.Render("Not launched")
 	}
-	sep := styleMuted.Render(" · ")
-	branch := styleMuted.Render(clean(rec.Branch))
+	sep := th.muted.Render(" · ")
+	branch := th.muted.Render(clean(rec.Branch))
 	if t.Status == store.StatusDone {
 		err := m.cleanups[k]
 		switch {
 		case slices.Contains(m.cleaning, k):
-			return branch + sep + styleMuted.Render("cleaning up")
+			return branch + sep + th.muted.Render("cleaning up")
 		case err != nil:
-			return branch + sep + styleDanger.Render(clean("cleanup failed: "+err.Error()))
+			return branch + sep + th.danger.Render(clean("cleanup failed: "+err.Error()))
 		case rec.Cleanup.Kept != "":
-			return styleText.Render(clean("worktree kept: "+rec.Cleanup.Kept)) + sep + styleMuted.Render(clean(rec.Worktree))
+			return th.text.Render(clean("worktree kept: "+rec.Cleanup.Kept)) + sep + th.muted.Render(clean(rec.Worktree))
 		default:
-			return branch + sep + styleMuted.Render("cleanup pending")
+			return branch + sep + th.muted.Render("cleanup pending")
 		}
 	}
 	st, checked := m.prs[k]
 	if ac, ok := m.checks[k]; ok && ac.err != nil && ac.pane == rec.Rex {
-		return branch + sep + styleDanger.Render(clean("agent check failed: "+ac.err.Error()))
+		return branch + sep + th.danger.Render(clean("agent check failed: "+ac.err.Error()))
 	}
 	if c, stopped := m.stopped(k); stopped {
 		if c.WorktreeMissing {
-			return styleDanger.Render(clean("worktree missing: " + rec.Worktree))
+			return th.danger.Render(clean("worktree missing: " + rec.Worktree))
 		}
-		line := branch + sep + changesText(c.Changes)
+		line := branch + sep + th.changesText(c.Changes)
 		if checked && st.err == nil && st.found {
 			look := prLook(st.pr)
-			line += sep + styleText.Render(fmt.Sprintf("PR #%d ", st.pr.Number)) +
-				look.style.Render(look.glyph) + styleText.Render(" "+look.word)
+			line += sep + th.text.Render(fmt.Sprintf("PR #%d ", st.pr.Number)) +
+				th.style(look.role).Render(look.glyph) + th.text.Render(" "+look.word)
 		}
 		return line
 	}
@@ -386,26 +393,26 @@ func (m Model) workLine(t store.Task) string {
 	case !checked:
 		return branch
 	case st.err != nil:
-		return branch + sep + styleDanger.Render(clean("PR check failed: "+st.err.Error()))
+		return branch + sep + th.danger.Render(clean("PR check failed: "+st.err.Error()))
 	case !st.found:
-		return branch + sep + styleMuted.Render("no PR")
+		return branch + sep + th.muted.Render("no PR")
 	}
 	look := prLook(st.pr)
-	return styleText.Render(fmt.Sprintf("PR #%d", st.pr.Number)) + sep +
-		look.style.Render(look.glyph) + styleText.Render(" "+look.word) + sep +
-		styleMuted.Render(clean(st.pr.URL))
+	return th.text.Render(fmt.Sprintf("PR #%d", st.pr.Number)) + sep +
+		th.style(look.role).Render(look.glyph) + th.text.Render(" "+look.word) + sep +
+		th.muted.Render(clean(st.pr.URL))
 }
 
 // changesText says how many files in a worktree have changes that are not
 // committed.
-func changesText(n int) string {
+func (th theme) changesText(n int) string {
 	switch n {
 	case 0:
-		return styleMuted.Render("no uncommitted changes")
+		return th.muted.Render("no uncommitted changes")
 	case 1:
-		return styleText.Render("1 uncommitted file")
+		return th.text.Render("1 uncommitted file")
 	default:
-		return styleText.Render(fmt.Sprintf("%d uncommitted files", n))
+		return th.text.Render(fmt.Sprintf("%d uncommitted files", n))
 	}
 }
 
@@ -413,51 +420,64 @@ func changesText(n int) string {
 const (
 	formLabelWidth = 13 // "Description" and a gap
 	formValueCol   = markerWidth + formLabelWidth
+	// wrapWidth is the widest line of a text field: longer text wraps.
+	wrapWidth = 80
 )
 
 // fieldWidth is the width of a field's text on a screen of the given
-// width, less one cell for the cursor after the text. The project picker
+// width, less one cell for the cursor after the text. A text field wraps
+// at wrapWidth columns, or sooner on a narrow screen. The project picker
 // gives its filter text half the room and its matches the rest.
 func fieldWidth(fd field, width int) int {
 	room := width - formValueCol
 	if fd.picker {
-		room /= 2
+		return max(room/2-1, 1)
 	}
-	return max(room-1, 1)
+	return min(max(room-1, 1), wrapWidth)
 }
 
-// formLines renders the open form below the rule, one line per field. x
-// is the cursor column in the focused field.
-func (m Model) formLines(width int) (lines []string, x int) {
+// formLines renders the open form below the rule. A text field takes one
+// line per wrapped line, as many as formRows gives it, and the project
+// picker one line. x and y are the cursor column and line in the focused
+// field.
+func (m Model) formLines(width int) (lines []string, x, y int) {
+	th := m.theme
 	f := m.form
-	x = -1
+	x, y = -1, -1
+	rows := m.formRows()
+	indent := strings.Repeat(" ", formValueCol)
 	for i, fd := range f.kind.fields() {
 		focused := i == f.focus
 		mark := " "
 		if focused {
 			mark = marker
 		}
-		line := styleText.Render(fit(mark, markerWidth)) + styleMuted.Render(fit(fd.label, formLabelWidth))
-		var cursor int
+		label := th.text.Render(fit(mark, markerWidth)) + th.muted.Render(fit(fd.label, formLabelWidth))
 		if fd.picker {
-			var value string
-			value, cursor = m.pickerValue(focused, width)
-			line += value
-		} else {
-			var shown string
-			shown, cursor, _ = f.inputs[i].layout(fieldWidth(fd, width))
-			if shown == "" {
-				line += styleMuted.Render(m.placeholder(i))
-			} else {
-				line += styleText.Render(shown)
+			value, cursor := m.pickerValue(focused, width)
+			if focused {
+				x, y = formValueCol+cursor, len(lines)
 			}
+			lines = append(lines, label+value)
+			continue
 		}
+		shown, cx, cy, _ := f.inputs[i].box(fieldWidth(fd, width), rows[i])
 		if focused {
-			x = formValueCol + cursor
+			x, y = formValueCol+cx, len(lines)+cy
 		}
-		lines = append(lines, line)
+		if f.inputs[i].value == "" {
+			lines = append(lines, label+th.muted.Render(m.placeholder(i)))
+			continue
+		}
+		for j, s := range shown {
+			lead := indent
+			if j == 0 {
+				lead = label
+			}
+			lines = append(lines, lead+th.text.Render(s))
+		}
 	}
-	return lines, x
+	return lines, x, y
 }
 
 // placeholder is the muted text of empty field i. The project form's
@@ -477,26 +497,27 @@ func (m Model) placeholder(i int) string {
 // projects with the choice in the accent color, and returns the cursor
 // column in the filter text. Otherwise it shows the choice alone.
 func (m Model) pickerValue(focused bool, width int) (value string, cursor int) {
+	th := m.theme
 	f := m.form
 	in := f.inputs[taskProject]
 	if !focused {
 		if f.project < 0 {
-			return styleText.Render(clean(in.value)) + styleDanger.Render(" · no match"), 0
+			return th.text.Render(clean(in.value)) + th.danger.Render(" · no match"), 0
 		}
-		return styleAccent.Render(clean(projectOption(m.config[f.project]))), 0
+		return th.accent.Render(clean(projectOption(m.config[f.project]))), 0
 	}
 	shown, cursor, _ := in.layout(fieldWidth(taskFields[taskProject], width))
-	value = styleText.Render(shown) + choiceGap
+	value = th.text.Render(shown) + choiceGap
 	room := width - formValueCol - ansi.StringWidth(shown) - len(choiceGap)
 	matches := matchProjects(in.value, m.config)
 	if len(matches) == 0 {
-		return value + styleMuted.Render("no match"), cursor
+		return value + th.muted.Render("no match"), cursor
 	}
 	options := make([]string, len(matches))
 	for i, j := range matches {
 		options[i] = projectOption(m.config[j])
 	}
-	return value + choices(options, slices.Index(matches, f.project), room), cursor
+	return value + th.choices(options, slices.Index(matches, f.project), room), cursor
 }
 
 // projectOption names a project in the task form: prefix, then name.

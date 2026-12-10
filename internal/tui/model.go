@@ -214,6 +214,9 @@ type Model struct {
 	editor      string
 	execProcess execFunc
 	launcher    Launcher
+	// theme is the Midori mode that matches the terminal background:
+	// dark until the terminal reports a light one.
+	theme theme
 
 	tasks    []store.Task
 	agents   map[taskKey]store.Agent
@@ -280,6 +283,7 @@ func New(s *store.Store, cfg store.Config, editor string, launcher Launcher) Mod
 		editor:        editor,
 		execProcess:   tea.ExecProcess,
 		launcher:      launcher,
+		theme:         newTheme(true),
 		prInterval:    PRInterval,
 		agentInterval: AgentInterval,
 		now:           time.Now,
@@ -304,8 +308,11 @@ func Run(m Model, in io.Reader, out io.Writer) error {
 	return err
 }
 
-// Init loads the tasks and starts the refresh timer.
-func (m Model) Init() tea.Cmd { return loadTasks(m.store, m.gen, true) }
+// Init loads the tasks, starts the refresh timer and asks the terminal for
+// its background color, which picks the theme mode.
+func (m Model) Init() tea.Cmd {
+	return tea.Batch(loadTasks(m.store, m.gen, true), tea.RequestBackgroundColor)
+}
 
 func loadTasks(s *store.Store, gen int, tick bool) tea.Cmd {
 	return func() tea.Msg {
@@ -320,12 +327,19 @@ func tick(d time.Duration) tea.Cmd {
 	return tea.Tick(d, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
-// Update handles keys, paste, window size, store reloads and finished writes.
+// Update handles keys, paste, window size, terminal colors and focus, store
+// reloads and finished writes.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+	case tea.BackgroundColorMsg:
+		m.theme = newTheme(msg.IsDark())
+	case tea.FocusMsg:
+		// The terminal may have switched between dark and light while
+		// another window had focus.
+		cmd = tea.RequestBackgroundColor
 	case tea.KeyPressMsg:
 		m.actionErr = nil
 		if m.form.open() {
@@ -1040,10 +1054,10 @@ func (m *Model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 			delta = -1
 		}
 		m.cycleProject(delta)
-	case "alt+left", "alt+right", "alt+b", "alt+f":
+	case "alt+left", "alt+right", "alt+b", "alt+f", "ctrl+a", "ctrl+e":
 		f.moveCursor(key)
-	case "backspace":
-		f.deleteBack()
+	case "backspace", "alt+backspace", "ctrl+w", "alt+delete", "alt+d":
+		f.erase(key)
 		m.refilter()
 	default:
 		if msg.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModMeta|tea.ModSuper|tea.ModHyper) == 0 {
@@ -1058,10 +1072,60 @@ func (m *Model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 // next screen scrolls from there.
 func (m *Model) scrollForm() {
 	width, _ := m.size()
+	rows := m.formRows()
 	for i, fd := range m.form.kind.fields() {
 		in := &m.form.inputs[i]
-		_, _, in.start = in.layout(fieldWidth(fd, width))
+		if fd.picker {
+			_, _, in.start = in.layout(fieldWidth(fd, width))
+			continue
+		}
+		_, _, _, in.top = in.box(fieldWidth(fd, width), rows[i])
 	}
+}
+
+// maxFieldRows is the most lines a text field of the form takes. A longer
+// field scrolls with its cursor.
+const maxFieldRows = 6
+
+// formRows returns the number of lines each field of the open form takes:
+// one per wrapped line of a text field, up to maxFieldRows, and one for
+// the project picker. When the form does not fit above the list's last
+// row, the other fields give up lines first, the longest first, then the
+// focused one, down to one line each.
+func (m Model) formRows() []int {
+	f := m.form
+	width, height := m.size()
+	fields := f.kind.fields()
+	rows := make([]int, len(fields))
+	total := 0
+	for i, fd := range fields {
+		rows[i] = 1
+		if !fd.picker {
+			w := fieldWidth(fd, width)
+			rows[i] = min(len(wrap(f.inputs[i].value, graphemes(f.inputs[i].value), w)), maxFieldRows)
+		}
+		total += rows[i]
+	}
+	room := height - headerRows - 1 - minListRows
+	if m.errText() != "" {
+		room--
+	}
+	for ; total > room; total-- {
+		j := -1
+		for i, r := range rows {
+			if i != f.focus && r > 1 && (j < 0 || r > rows[j]) {
+				j = i
+			}
+		}
+		if j < 0 {
+			if rows[f.focus] <= 1 {
+				break
+			}
+			j = f.focus
+		}
+		rows[j]--
+	}
+	return rows
 }
 
 // refilter chooses the task form's project again after its filter text
@@ -1277,7 +1341,8 @@ func (m Model) size() (width, height int) {
 }
 
 // Fixed rows around the list: tabs, filter, hints, rule and detail lines.
-// An open form takes the detail lines, and more when it has more fields.
+// An open form takes the detail lines, and more when its fields take more
+// lines.
 const (
 	headerRows  = 3
 	detailRows  = 4
@@ -1287,7 +1352,11 @@ const (
 // bottomRows is the number of lines below the rule: the detail lines or
 // the open form.
 func (m Model) bottomRows() int {
-	return max(detailRows, len(m.form.kind.fields()))
+	n := 0
+	for _, r := range m.formRows() {
+		n += r
+	}
+	return max(detailRows, n)
 }
 
 func (m Model) listHeight() int {

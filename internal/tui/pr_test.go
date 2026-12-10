@@ -106,8 +106,8 @@ func TestWorkLineShowsThePR(t *testing.T) {
 		}
 	}
 	if look := prLook(gh.PR{State: gh.StateMerged}); look.glyph != "✓" || look.word != "merged" ||
-		look.style.Render("✓") != styleDone.Render("✓") {
-		t.Errorf("merged look = %+v, want a green ✓ merged", look)
+		look.role != roleDone {
+		t.Errorf("merged look = %+v, want a done-colored ✓ merged", look)
 	}
 
 	f.prErr = errors.New("gh pr view: To get started with GitHub CLI, please run:  gh auth login")
@@ -116,7 +116,7 @@ func TestWorkLineShowsThePR(t *testing.T) {
 		t.Errorf("error work line = %q", got)
 	}
 	raw := strings.Split(p.View().Content, "\n")
-	if line := raw[len(raw)-2]; !strings.Contains(line, "\x1b[31m") {
+	if line := raw[len(raw)-2]; !strings.Contains(line, sgr(38, midoriDark.red)) {
 		t.Errorf("check error not red: %q", line)
 	}
 	if e := errLine(p.Model); e != "" {

@@ -108,7 +108,7 @@ are kept.
 | `1` / `2` | anywhere | Tasks view (in progress, todo, and done tasks until cleaned up) / Backlog view |
 | `←` `→` | anywhere | project filter |
 | `↑` `↓` | anywhere | select a task |
-| `n` | anywhere | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `enter` create, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
+| `n` | anywhere | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `ctrl+a` `ctrl+e` jump to the start and the end, `alt+backspace` `alt+delete` delete the word before and after the cursor, `enter` create, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
 | `N` | anywhere | new project in `config.yml` (form: name, repo, prefix, Claude config dir, permission mode; keys as in the task form) |
 | `enter` | todo or backlog task | launch |
 | `enter` | launched task | focus its agent tab, or resume a stopped agent |
@@ -129,6 +129,12 @@ ignoring case and spaces. A whole code or name ranks first, then a name or code 
 text, then one that contains it, then one that holds its letters in order with the fewest gaps. The
 form chooses the best match as you type. With the field empty, it chooses the filter's project, else
 the selected task's project. Long rows of projects scroll so that the chosen one stays on screen.
+
+Text fields in both forms wrap at 80 columns, or at the screen edge when the screen is narrower. A
+line breaks after the last word that fits, and a word longer than the line breaks at the edge. A
+field grows to at most six lines, and the task list gives up rows to make room. A longer field
+scrolls with the cursor and shows `…` where lines are hidden. Wrapping affects only the screen: the
+saved title and description stay on one line.
 
 ### CLI
 
@@ -198,8 +204,9 @@ checks and cleanup read the branch from the launch record.
 
 The prompt carries the title, description, numbered checklist and comments, plus work rules: work
 on this branch, open a PR only when asked for new work and at most one, answer anything else
-without a PR (as a page opened with `scena open` when scena is installed), end commit and PR titles
-with `(<ID>)`, tick items with `maestro check`, and comment the PR link with `maestro comment`.
+without a PR (as a page opened with `scena open` when scena is installed), keep the task ID and
+maestro out of commits and the PR, tick items with `maestro check`, and comment the PR link with
+`maestro comment`.
 
 ### Agent state
 
@@ -208,9 +215,9 @@ no settings file. The hook maps each event to a state:
 
 | State | Look | Events |
 |---|---|---|
-| working | yellow `●` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `ElicitationResult` |
+| working | gold `●` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `ElicitationResult` |
 | waiting | `◆` | `PreToolUse` of `AskUserQuestion`, `PermissionRequest`, `Elicitation`, `StopFailure` |
-| ready | green `✓` | `SessionStart` (startup, resume, clear), `Stop`, `Notification` `idle_prompt` |
+| ready | moss `✓` | `SessionStart` (startup, resume, clear), `Stop`, `Notification` `idle_prompt` |
 | stopped | `■` | not a hook: the TUI found the agent's Rex pane gone |
 
 `idle_prompt` covers the case where the user interrupts the agent, because `Stop` does not fire
@@ -253,6 +260,34 @@ record:
 - Worktree missing: shown in red; no resume.
 
 The first start also runs PR checks (merged → done → cleanup) and any pending cleanups.
+
+### Theme
+
+The TUI uses Midori, the theme in `~/code/dotfiles` (`midori/midori.toml`). maestro cannot read
+that file, so `internal/tui/style.go` holds copies of the colors it uses:
+
+| Role | Midori token | Dark | Light |
+|---|---|---|---|
+| Text, task titles | `ink` | `#cfe3d4` | `#33372a` |
+| IDs, dates, hints, inactive tabs | `muted` | `#7a9a86` | `#5b5f4c` |
+| Rule above the task details | `faint` | `#557461` | `#767961` |
+| Active tab, filter entry and project | `green` | `#3fd49a` | `#1c6941` |
+| Done, ready, merged | `moss` | `#a8d468` | `#416620` |
+| Working | `gold` | `#f2b84b` | `#77580a` |
+| Errors | `red` | `#ff4d5e` | `#ac2e39` |
+| Selected row background | `surface` | `#15221b` | `#ddd9c7` |
+
+- The terminal keeps its own background, and the mode follows it. maestro asks the terminal for
+  its background color at start and each time its window gets focus. A dark color selects the dark
+  mode (Phosphor), a light one the light mode (Meadow). With no answer, maestro stays dark.
+- After `theme midori light` or `theme midori dark`, focus maestro's window to switch it. This
+  needs a terminal that reports focus; in tmux, `set -g focus-events on`. Otherwise, restart
+  maestro.
+- Colors are 24-bit. On a terminal with 256 or 16 colors, Bubble Tea uses the closest ones.
+- Each text color passes WCAG AA (4.5:1) on Midori's page and surface. Contrast on other
+  backgrounds is not checked.
+- To change a color, change `midori.toml` first (see `midori/MIDORI.md`), then `style.go` and this
+  table.
 
 ### Known gaps
 
@@ -297,11 +332,12 @@ The first start also runs PR checks (merged → done → cleanup) and any pendin
 - When the `scena` command is available, the agent writes such an answer as an HTML page and opens
   it with `scena open <file>` for review. The page goes outside the worktree: an untracked file
   there would block cleanup. scena keeps its own copy of the page, so the review outlives the file.
-- Merges are squash merges. PR titles end with the task ID, so each task lands on `main` as one
-  commit titled with its ID.
-- Branch names leave out the task ID, because reviewers see the branch on the PR. The repo's git
-  config remembers which names tasks used. The launch record cannot do this: cleanup removes it,
-  and a name must stay taken after that.
+- Merges are squash merges, so each task lands on `main` as one commit.
+- Commits and PRs carry no task ID and do not mention maestro, so reviewers do not see that maestro
+  tracks the work. maestro finds a task's PR by its branch, not by its title.
+- Branch names leave out the task ID too, because reviewers see the branch on the PR. The repo's
+  git config remembers which names tasks used. The launch record cannot do this: cleanup removes
+  it, and a name must stay taken after that.
 - Cleanup keeps uncommitted work. A worktree with changes stays, and a branch is deleted only when
   its merged PR contains it.
 - There is no daemon, and launch records are durable. The TUI can die at any time and rebuild its
@@ -311,3 +347,6 @@ The first start also runs PR checks (merged → done → cleanup) and any pendin
   layout stay. maestro reads the result back and writes it only when it holds the old projects plus
   the new one.
 - The maestro repository is on GitHub as the private repo gvc/maestro.
+- The TUI sets Midori's hex colors instead of the 16 ANSI colors, so its colors do not depend on
+  the terminal's palette. Its background stays the terminal's, so maestro picks the Midori mode
+  that matches it.
