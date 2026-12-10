@@ -204,9 +204,10 @@ checks and cleanup read the branch from the launch record.
 
 The prompt carries the title, description, numbered checklist and comments, plus work rules: work
 on this branch, open a PR only when asked for new work and at most one, answer anything else
-without a PR (as a page opened with `scena open` when scena is installed), keep the task ID and
-maestro out of commits and the PR, tick items with `maestro check`, and comment the PR link with
-`maestro comment`.
+without a PR as an HTML page, show pages for review with scena (a Claude artifact without scena),
+open web pages with terminal-browser (the default browser without it), keep the task ID and maestro
+out of commits and the PR, tick items with `maestro check`, and comment the PR link with `maestro
+comment`.
 
 ### Agent state
 
@@ -329,9 +330,17 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
 - A task becomes done in two ways: merge detection covers PR work, and `d` covers repos without PRs.
 - The prompt asks for a PR only when the task or a later message asks for new work, such as a code
   or docs change. Questions, reviews and investigations end without a PR, and `d` marks them done.
-- When the `scena` command is available, the agent writes such an answer as an HTML page and opens
-  it with `scena open <file>` for review. The page goes outside the worktree: an untracked file
-  there would block cleanup. scena keeps its own copy of the page, so the review outlives the file.
+- The agent writes such an answer as an HTML page outside the worktree: an untracked file there
+  would block cleanup.
+- Pages, documents and other artifacts for review go to scena with `scena open <file>` when the
+  `scena` command is available. scena keeps its own copy of the page, so the review outlives the
+  file. Without scena, the agent publishes a Claude artifact. Markdown files meant for the repo
+  are committed, not reviewed this way.
+- The agent opens web pages with `terminal-browser new-tab <url>` when the `terminal-browser`
+  command is available, so the page shows in a pane next to the agent. Without it, the agent uses
+  the default browser. With both commands, `scena open --no-browser --json <file>` prints the
+  review's `launcher_url`, and the agent opens that link with terminal-browser. `scena open` alone
+  would start the desktop browser.
 - Merges are squash merges, so each task lands on `main` as one commit.
 - Commits and PRs carry no task ID and do not mention maestro, so reviewers do not see that maestro
   tracks the work. maestro finds a task's PR by its branch, not by its title.
