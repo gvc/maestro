@@ -39,7 +39,7 @@ Work rules:
 - Work in this worktree, on the branch %[1]s.
 - Open a pull request only when you are asked for new work, such as a code or docs change. Open at most one pull request for this task.
 - For a question, a review or an investigation, answer without a pull request. If the scena command is available, write the answer as an HTML page outside this worktree and open it with: scena open <file>
-- End every commit title and the pull request title with the task ID, like this: "Fix the login redirect (%[2]s)".
+- Commits and the pull request must not show that maestro tracks this work. Keep the task ID and the maestro commands out of their titles, messages, description and comments: write "Fix the login redirect", not "Fix the login redirect (%[2]s)".
 - When you finish a checklist item, tick it: %[3]s check %[2]s <item number>
 - When the pull request is open, comment a short summary with its link: %[3]s comment %[2]s "<summary and link>"
   (or pipe the text into %[3]s comment %[2]s)
