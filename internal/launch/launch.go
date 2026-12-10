@@ -34,7 +34,7 @@ type Launcher struct {
 	// at launch. Rex gets an absolute path: a pane's PATH is the login
 	// profile's, which may lack claude.
 	Claude string
-	// User starts branch names, as in <user>/mae-12-title.
+	// User starts branch names, as in <user>/launch-a-task.
 	User string
 	// GitEnv holds KEY=VALUE pairs added to the environment of git.
 	GitEnv []string
@@ -55,7 +55,8 @@ func (l *Launcher) now() time.Time {
 
 // Launch gives the task id of project p its agent, in this order:
 //
-//  1. the git worktree and branch, from the project repository;
+//  1. the git worktree and branch, from the project repository, with the
+//     branch recorded in the repository's git config (see ensureWorktree);
 //  2. the launch record (worktree, branch, Claude session ID);
 //  3. a Rex tab, in the session labelled with the project name, running
 //     claude with the hook settings and the launch prompt;
@@ -93,7 +94,7 @@ func (l *Launcher) Launch(ctx context.Context, p store.Project, id string) (stor
 	}
 
 	path := WorktreePath(p.Repo, id)
-	branch, err := l.ensureWorktree(ctx, p.Repo, path, BranchName(l.User, id, t.Title))
+	branch, err := l.ensureWorktree(ctx, p.Repo, path, id, BranchName(l.User, t.Title))
 	if err != nil {
 		return store.Launch{}, err
 	}

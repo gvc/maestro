@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"maestro/internal/claude"
+	"maestro/internal/gh"
 	"maestro/internal/store"
 	"maestro/internal/testkit"
 )
@@ -80,9 +81,12 @@ func TestLaunchCreatesWorktreeRecordAndAgent(t *testing.T) {
 	}
 
 	wt := filepath.Join(e.project.Repo, ".claude", "worktrees", "MAE-1")
-	branch := "dev/mae-1-fix-the-login-redirect"
+	branch := "dev/fix-the-login-redirect"
 	if got := testkit.Git(t, wt, "rev-parse", "--abbrev-ref", "HEAD"); got != branch {
 		t.Errorf("worktree branch = %q, want %q", got, branch)
+	}
+	if got := recordedBranches(t, e.project.Repo, "MAE-1"); got != branch {
+		t.Errorf("git config records %q, want %q", got, branch)
 	}
 	if got, want := testkit.Git(t, wt, "rev-parse", "HEAD"), testkit.Git(t, e.project.Repo, "rev-parse", "main"); got != want {
 		t.Errorf("branch starts at %s, want main's %s", got, want)
@@ -261,25 +265,136 @@ func TestRexFailureRemovesRecordAndRetryReusesWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Worktree != wt || rec.Branch != "dev/mae-1-task" {
+	if rec.Worktree != wt || rec.Branch != "dev/task" {
 		t.Errorf("record = %+v", rec)
+	}
+	if got := recordedBranches(t, e.project.Repo, "MAE-1"); got != "dev/task" {
+		t.Errorf("git config records %q, want dev/task once", got)
 	}
 	if n := len(e.claude.Runs()); n != 1 {
 		t.Errorf("claude ran %d times, want 1", n)
 	}
 }
 
-func TestLaunchChecksOutExistingBranch(t *testing.T) {
+func TestLaunchChecksOutTheRecordedBranch(t *testing.T) {
 	e := newEnv(t)
-	task := e.task(t, "Task", "", store.StatusTodo)
-	testkit.Git(t, e.project.Repo, "branch", "dev/mae-1-task")
+	// The title changed since the branch was made: the record wins.
+	task := e.task(t, "Task renamed", "", store.StatusTodo)
+	repo := e.project.Repo
+	testkit.Git(t, repo, "branch", "dev/task")
+	testkit.Git(t, repo, "config", "--add", "maestro.MAE-1.branch", "dev/task")
 	rec, err := e.launcher.Launch(ctx, e.project, task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := testkit.Git(t, rec.Worktree, "rev-parse", "--abbrev-ref", "HEAD"); got != "dev/mae-1-task" {
+	if got := testkit.Git(t, rec.Worktree, "rev-parse", "--abbrev-ref", "HEAD"); got != "dev/task" || rec.Branch != "dev/task" {
+		t.Errorf("worktree branch = %q, record %q, want dev/task", got, rec.Branch)
+	}
+	if got := recordedBranches(t, repo, "MAE-1"); got != "dev/task" {
+		t.Errorf("git config records %q, want dev/task once", got)
+	}
+}
+
+func TestLaunchSkipsTakenBranchNames(t *testing.T) {
+	e := newEnv(t)
+	f := testkit.NewGH(t)
+	e.launcher.GH = &gh.Client{Path: f.Path}
+	task := e.task(t, "Task", "", store.StatusTodo)
+	repo := e.project.Repo
+	head := testkit.Git(t, repo, "rev-parse", "HEAD")
+
+	// dev/task: recorded for another task, whose branch is gone.
+	testkit.Git(t, repo, "config", "--add", "maestro.MAE-9.branch", "dev/task")
+	// dev/task-2: a local branch that no task recorded.
+	testkit.Git(t, repo, "branch", "dev/task-2")
+	// dev/task-3: a branch on the remote only.
+	testkit.Git(t, repo, "update-ref", "refs/remotes/origin/dev/task-3", head)
+	// dev/task-4: a folder of local branches.
+	testkit.Git(t, repo, "branch", "dev/task-4/old")
+	// dev/task-5: gh finds a merged pull request for it (call 1).
+	f.Reply("1", `{"number":3,"state":"MERGED","url":"https://github.com/o/r/pull/3","headRefName":"dev/task-5"}`)
+
+	rec, err := e.launcher.Launch(ctx, e.project, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Branch != "dev/task-6" {
+		t.Fatalf("branch = %q, want dev/task-6", rec.Branch)
+	}
+	if got := testkit.Git(t, rec.Worktree, "rev-parse", "--abbrev-ref", "HEAD"); got != "dev/task-6" {
 		t.Errorf("worktree branch = %q", got)
 	}
+	if got := recordedBranches(t, repo, "MAE-1"); got != "dev/task-6" {
+		t.Errorf("git config records %q for MAE-1", got)
+	}
+	if got := recordedBranches(t, repo, "MAE-9"); got != "dev/task" {
+		t.Errorf("git config records %q for MAE-9, want dev/task", got)
+	}
+	if got := testkit.Git(t, repo, "rev-parse", "dev/task-2"); got != head {
+		t.Errorf("dev/task-2 moved to %s", got)
+	}
+	// gh ran only for the names that git left free, in the repository.
+	calls := f.Calls()
+	if len(calls) != 2 || calls[0].Args[2] != "dev/task-5" || calls[1].Args[2] != "dev/task-6" {
+		t.Fatalf("gh calls = %+v, want pr view of dev/task-5 then dev/task-6", calls)
+	}
+	if want := testkit.Git(t, repo, "rev-parse", "--show-toplevel"); !samePath(calls[0].Dir, want) {
+		t.Errorf("gh ran in %s, want %s", calls[0].Dir, want)
+	}
+}
+
+func TestLaunchTakesTheNameWhenGHFails(t *testing.T) {
+	e := newEnv(t)
+	f := testkit.NewGH(t)
+	f.Fail("pr-view", 1, "To get started with GitHub CLI, please run:  gh auth login\n")
+	e.launcher.GH = &gh.Client{Path: f.Path}
+	task := e.task(t, "Task", "", store.StatusTodo)
+	rec, err := e.launcher.Launch(ctx, e.project, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Branch != "dev/task" {
+		t.Errorf("branch = %q, want dev/task", rec.Branch)
+	}
+}
+
+func TestRelaunchGetsANewBranchWhenTheRecordedOneIsGone(t *testing.T) {
+	e := newEnv(t)
+	task := e.task(t, "Task", "", store.StatusTodo)
+	first, err := e.launcher.Launch(ctx, e.project, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As after a cleanup of the merged task: worktree, branch and record
+	// gone. The task goes back to todo for more work.
+	repo := e.project.Repo
+	testkit.Git(t, repo, "worktree", "remove", first.Worktree)
+	testkit.Git(t, repo, "branch", "-D", first.Branch)
+	if err := e.store.RemoveLaunch("maestro", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetStatus(task.ID, store.StatusTodo); err != nil {
+		t.Fatal(err)
+	}
+
+	rec, err := e.launcher.Launch(ctx, e.project, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// dev/task may still have a merged pull request: never reuse it.
+	if first.Branch != "dev/task" || rec.Branch != "dev/task-2" {
+		t.Errorf("branches = %q then %q, want dev/task then dev/task-2", first.Branch, rec.Branch)
+	}
+	if got := recordedBranches(t, repo, "MAE-1"); got != "dev/task dev/task-2" {
+		t.Errorf("git config records %q", got)
+	}
+}
+
+// recordedBranches returns the branches that the git config of repo
+// records for task id, oldest first, joined with spaces.
+func recordedBranches(t *testing.T, repo, id string) string {
+	t.Helper()
+	return strings.Join(strings.Fields(testkit.Git(t, repo, "config", "--get-all", branchKey(id))), " ")
 }
 
 func TestLaunchKeepsBranchOfExistingWorktree(t *testing.T) {
@@ -293,6 +408,9 @@ func TestLaunchKeepsBranchOfExistingWorktree(t *testing.T) {
 	}
 	if rec.Branch != "dev/old-name" {
 		t.Errorf("branch = %q, want the worktree's dev/old-name", rec.Branch)
+	}
+	if got := recordedBranches(t, e.project.Repo, "MAE-1"); got != "dev/old-name" {
+		t.Errorf("git config records %q, want dev/old-name", got)
 	}
 }
 
@@ -331,18 +449,19 @@ func TestFocus(t *testing.T) {
 }
 
 func TestBranchName(t *testing.T) {
-	tests := []struct{ user, id, title, want string }{
-		{"dev", "MAE-12", "Launch a task", "dev/mae-12-launch-a-task"},
-		{"Guila", "MAE-3", "Corrigir a navegação do menu", "guila/mae-3-corrigir-a-navegacao-do-menu"},
-		{"dev", "MAE-4", "Fix: `go vet` fails on CI!!", "dev/mae-4-fix-go-vet-fails-on-ci"},
-		{"", "MAE-5", "No user", "mae-5-no-user"},
-		{"dev", "MAE-6", "日本語", "dev/mae-6"},
-		{"dev", "MAE-7", "One two three four five six seven eight nine ten eleven", "dev/mae-7-one-two-three-four-five-six-seven-eight"},
-		{"dev", "MAE-8", strings.Repeat("x", 50), "dev/mae-8-" + strings.Repeat("x", 40)},
+	tests := []struct{ user, title, want string }{
+		{"dev", "Launch a task", "dev/launch-a-task"},
+		{"Guila", "Corrigir a navegação do menu", "guila/corrigir-a-navegacao-do-menu"},
+		{"dev", "Fix: `go vet` fails on CI!!", "dev/fix-go-vet-fails-on-ci"},
+		{"", "No user", "no-user"},
+		{"dev", "日本語", "dev/task"},
+		{"", "", "task"},
+		{"dev", "One two three four five six seven eight nine ten eleven", "dev/one-two-three-four-five-six-seven-eight"},
+		{"dev", strings.Repeat("x", 50), "dev/" + strings.Repeat("x", 40)},
 	}
 	for _, tt := range tests {
-		if got := BranchName(tt.user, tt.id, tt.title); got != tt.want {
-			t.Errorf("BranchName(%q, %q, %q) = %q, want %q", tt.user, tt.id, tt.title, got, tt.want)
+		if got := BranchName(tt.user, tt.title); got != tt.want {
+			t.Errorf("BranchName(%q, %q) = %q, want %q", tt.user, tt.title, got, tt.want)
 		}
 	}
 }

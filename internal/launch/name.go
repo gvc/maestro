@@ -21,13 +21,19 @@ const (
 	maxUserSlug  = 20
 )
 
-// BranchName returns the branch of task id: <user>/<id>-<title slug>, all
-// lower case, as in dev/mae-12-launch-a-task. An empty user slug drops the
-// "<user>/" part; an empty title slug drops "-<title slug>".
-func BranchName(user, id, title string) string {
-	name := strings.ToLower(id)
-	if s := slug(title, maxTitleSlug); s != "" {
-		name += "-" + s
+// emptyTitleSlug stands for a title with no ASCII letter or digit in a
+// branch name.
+const emptyTitleSlug = "task"
+
+// BranchName returns the name a task's branch starts from: <user>/<title
+// slug>, all lower case, as in dev/launch-a-task. The task ID stays out,
+// because reviewers see the branch on the pull request. An empty user slug
+// drops the "<user>/" part; an empty title slug becomes "task". The name
+// is not unique: Launch adds -2, -3 and so on when it is taken.
+func BranchName(user, title string) string {
+	name := slug(title, maxTitleSlug)
+	if name == "" {
+		name = emptyTitleSlug
 	}
 	if u := slug(user, maxUserSlug); u != "" {
 		name = u + "/" + name
