@@ -64,11 +64,14 @@ func open(t *testing.T, s *store.Store, cfg store.Config, width, height int) Mod
 	return start(t, New(s, cfg, "", nil), width, height)
 }
 
-// start sizes m and runs its first load.
+// start sizes m and runs its first load. The background color request of
+// Init gets no answer, as from a terminal that does not report it.
 func start(t *testing.T, m Model, width, height int) Model {
 	t.Helper()
 	m, _ = update(t, m, tea.WindowSizeMsg{Width: width, Height: height})
-	m, _ = update(t, m, m.Init()())
+	for _, cmd := range m.Init()().(tea.BatchMsg) {
+		m, _ = update(t, m, cmd())
+	}
 	return m
 }
 
@@ -202,7 +205,7 @@ func TestBacklogView(t *testing.T) {
 		t.Errorf("selected line = %q, want MAE-3", sel)
 	}
 	notOnScreen(t, m, "MAE-1 ")
-	if raw := strings.Split(m.View().Content, "\n")[0]; !strings.Contains(raw, styleAccent.Render("2 Backlog")) {
+	if raw := strings.Split(m.View().Content, "\n")[0]; !strings.Contains(raw, m.theme.accent.Render("2 Backlog")) {
 		t.Errorf("Backlog tab is not the accent color: %q", raw)
 	}
 
@@ -221,7 +224,7 @@ func TestProjectFilterCycles(t *testing.T) {
 	filterRaw := func(m Model) string { return strings.Split(m.View().Content, "\n")[1] }
 
 	m = press(t, m, "right")
-	if !strings.Contains(filterRaw(m), styleAccent.Render("maestro")) {
+	if !strings.Contains(filterRaw(m), m.theme.accent.Render("maestro")) {
 		t.Errorf("maestro is not the active filter: %q", filterRaw(m))
 	}
 	notOnScreen(t, m, "WOR-1")
@@ -242,11 +245,11 @@ func TestProjectFilterCycles(t *testing.T) {
 	}
 
 	m = press(t, m, "right") // wraps to All
-	if !strings.Contains(filterRaw(m), styleAccent.Render("All")) {
+	if !strings.Contains(filterRaw(m), m.theme.accent.Render("All")) {
 		t.Errorf("filter did not wrap to All: %q", filterRaw(m))
 	}
 	m = press(t, m, "left") // wraps back to the last project
-	if !strings.Contains(filterRaw(m), styleAccent.Render("workbench")) {
+	if !strings.Contains(filterRaw(m), m.theme.accent.Render("workbench")) {
 		t.Errorf("left from All did not wrap to workbench: %q", filterRaw(m))
 	}
 }
@@ -300,7 +303,7 @@ func TestDetailArea(t *testing.T) {
 		}
 	}
 	raw := strings.Split(m.View().Content, "\n")
-	if !strings.Contains(raw[len(raw)-detailRows], styleTitle.Render("Fix the login redirect")) {
+	if !strings.Contains(raw[len(raw)-detailRows], m.theme.title.Render("Fix the login redirect")) {
 		t.Errorf("detail title is not bold: %q", raw[len(raw)-detailRows])
 	}
 
@@ -362,20 +365,15 @@ func TestNarrowTerminalDropsColumns(t *testing.T) {
 	}
 }
 
-func TestOnlyBasicANSIColors(t *testing.T) {
+func TestOnlyMidoriColors(t *testing.T) {
 	s, cfg := fixture(t)
 	m := open(t, s, cfg, 80, 24)
 	if err := s.SetStatus("MAE-3", store.StatusDone); err != nil {
 		t.Fatal(err)
 	}
-	raw := m.View().Content
-	for _, seq := range []string{"38;5;", "48;5;", "38;2;", "48;2;"} {
-		if strings.Contains(raw, seq) {
-			t.Errorf("output uses a 256-color or true-color sequence %q", seq)
-		}
-	}
-	if !strings.Contains(raw, "100m") && !strings.Contains(raw, ";100") {
-		t.Errorf("selected row has no bright black background: %q", raw)
+	checkColors(t, m.View().Content, midoriDark)
+	if row := rawLine(t, m, "MAE-2"); !strings.Contains(row, sgr(48, midoriDark.surface)) {
+		t.Errorf("selected row has no surface background: %q", row)
 	}
 }
 
@@ -454,7 +452,7 @@ func TestBrokenTaskFileShowsError(t *testing.T) {
 	if !strings.HasPrefix(lines[3], "error: task MAE-9") {
 		t.Errorf("error line = %q", lines[3])
 	}
-	if raw := strings.Split(m.View().Content, "\n")[3]; !strings.Contains(raw, "\x1b[31m") && !strings.Contains(raw, ";31m") {
+	if raw := strings.Split(m.View().Content, "\n")[3]; !strings.Contains(raw, sgr(38, midoriDark.red)) {
 		t.Errorf("error line is not red: %q", raw)
 	}
 	indexOf(t, lines, "MAE-2")
