@@ -195,7 +195,7 @@ func TestFormPreselectsProject(t *testing.T) {
 		t.Errorf("filter quiet: preselected %q", got)
 	}
 	raw := strings.Split(m.View().Content, "\n")
-	if line := raw[len(raw)-detailRows+1]; !strings.Contains(line, styleAccent.Render("QUI quiet")) {
+	if line := raw[len(raw)-detailRows+1]; !strings.Contains(line, m.theme.accent.Render("QUI quiet")) {
 		t.Errorf("chosen project is not the accent color: %q", line)
 	}
 
@@ -479,11 +479,7 @@ func TestFormLongTitleShowsItsEnd(t *testing.T) {
 		if c := m.View().Cursor; c == nil || c.X > width-1 {
 			t.Errorf("width %d: cursor = %+v", width, c)
 		}
-		for _, seq := range []string{"38;5;", "48;5;", "38;2;", "48;2;"} {
-			if strings.Contains(m.View().Content, seq) {
-				t.Errorf("form uses a 256-color or true-color sequence %q", seq)
-			}
-		}
+		checkColors(t, m.View().Content, midoriDark)
 	}
 }
 

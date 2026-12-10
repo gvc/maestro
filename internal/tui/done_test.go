@@ -166,7 +166,7 @@ func TestCleanupFailureShowsInTheWorkLine(t *testing.T) {
 		t.Errorf("work line = %q", got)
 	}
 	raw := strings.Split(p.View().Content, "\n")
-	if line := raw[len(raw)-2]; !strings.Contains(line, "\x1b[31m") {
+	if line := raw[len(raw)-2]; !strings.Contains(line, sgr(38, midoriDark.red)) {
 		t.Errorf("cleanup error not red: %q", line)
 	}
 	if e := errLine(p.Model); e != "" {

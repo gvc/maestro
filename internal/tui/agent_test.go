@@ -29,9 +29,9 @@ func TestAgentStateInRows(t *testing.T) {
 	for _, tt := range []struct {
 		id, glyph, word, colored string
 	}{
-		{"MAE-2", "●", "working", styleWorking.Render("●")},
-		{"MAE-1", "◆", "waiting", styleText.Render("◆")},
-		{"WOR-1", "✓", "ready", styleDone.Render("✓")},
+		{"MAE-2", "●", "working", m.theme.working.Render("●")},
+		{"MAE-1", "◆", "waiting", m.theme.text.Render("◆")},
+		{"WOR-1", "✓", "ready", m.theme.done.Render("✓")},
 	} {
 		i := indexOf(t, lines, tt.id)
 		// Agent column: after the project, before the date.
@@ -82,8 +82,8 @@ func TestAgentStateInDetail(t *testing.T) {
 		}
 		if tt.state == store.AgentWorking {
 			raw := strings.Split(m.View().Content, "\n")
-			if detail := raw[len(raw)-detailRows+1]; !strings.Contains(detail, styleWorking.Render("●")) {
-				t.Errorf("working glyph not yellow in detail: %q", detail)
+			if detail := raw[len(raw)-detailRows+1]; !strings.Contains(detail, m.theme.working.Render("●")) {
+				t.Errorf("working glyph not gold in detail: %q", detail)
 			}
 		}
 	}

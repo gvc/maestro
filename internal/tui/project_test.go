@@ -49,7 +49,7 @@ func TestFormFiltersProjectsByCodeOrName(t *testing.T) {
 
 	m = press(t, m, "right") // dotfiles, the second match
 	raw := strings.Split(m.View().Content, "\n")
-	if line := raw[len(raw)-detailRows+1]; !strings.Contains(line, styleAccent.Render("DOT dotfiles")) {
+	if line := raw[len(raw)-detailRows+1]; !strings.Contains(line, m.theme.accent.Render("DOT dotfiles")) {
 		t.Errorf("dotfiles is not the accent color: %q", line)
 	}
 	m = press(t, m, "right") // wraps to faststore-cloud

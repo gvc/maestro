@@ -214,6 +214,9 @@ type Model struct {
 	editor      string
 	execProcess execFunc
 	launcher    Launcher
+	// theme is the Midori mode that matches the terminal background:
+	// dark until the terminal reports a light one.
+	theme theme
 
 	tasks    []store.Task
 	agents   map[taskKey]store.Agent
@@ -280,6 +283,7 @@ func New(s *store.Store, cfg store.Config, editor string, launcher Launcher) Mod
 		editor:        editor,
 		execProcess:   tea.ExecProcess,
 		launcher:      launcher,
+		theme:         newTheme(true),
 		prInterval:    PRInterval,
 		agentInterval: AgentInterval,
 		now:           time.Now,
@@ -304,8 +308,11 @@ func Run(m Model, in io.Reader, out io.Writer) error {
 	return err
 }
 
-// Init loads the tasks and starts the refresh timer.
-func (m Model) Init() tea.Cmd { return loadTasks(m.store, m.gen, true) }
+// Init loads the tasks, starts the refresh timer and asks the terminal for
+// its background color, which picks the theme mode.
+func (m Model) Init() tea.Cmd {
+	return tea.Batch(loadTasks(m.store, m.gen, true), tea.RequestBackgroundColor)
+}
 
 func loadTasks(s *store.Store, gen int, tick bool) tea.Cmd {
 	return func() tea.Msg {
@@ -320,12 +327,19 @@ func tick(d time.Duration) tea.Cmd {
 	return tea.Tick(d, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
-// Update handles keys, paste, window size, store reloads and finished writes.
+// Update handles keys, paste, window size, terminal colors and focus, store
+// reloads and finished writes.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+	case tea.BackgroundColorMsg:
+		m.theme = newTheme(msg.IsDark())
+	case tea.FocusMsg:
+		// The terminal may have switched between dark and light while
+		// another window had focus.
+		cmd = tea.RequestBackgroundColor
 	case tea.KeyPressMsg:
 		m.actionErr = nil
 		if m.form.open() {

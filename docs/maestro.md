@@ -190,9 +190,9 @@ no settings file. The hook maps each event to a state:
 
 | State | Look | Events |
 |---|---|---|
-| working | yellow `●` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `ElicitationResult` |
+| working | gold `●` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `ElicitationResult` |
 | waiting | `◆` | `PreToolUse` of `AskUserQuestion`, `PermissionRequest`, `Elicitation`, `StopFailure` |
-| ready | green `✓` | `SessionStart` (startup, resume, clear), `Stop`, `Notification` `idle_prompt` |
+| ready | moss `✓` | `SessionStart` (startup, resume, clear), `Stop`, `Notification` `idle_prompt` |
 | stopped | `■` | not a hook: the TUI found the agent's Rex pane gone |
 
 `idle_prompt` covers the case where the user interrupts the agent, because `Stop` does not fire
@@ -235,6 +235,34 @@ record:
 - Worktree missing: shown in red; no resume.
 
 The first start also runs PR checks (merged → done → cleanup) and any pending cleanups.
+
+### Theme
+
+The TUI uses Midori, the theme in `~/code/dotfiles` (`midori/midori.toml`). maestro cannot read
+that file, so `internal/tui/style.go` holds copies of the colors it uses:
+
+| Role | Midori token | Dark | Light |
+|---|---|---|---|
+| Text, task titles | `ink` | `#cfe3d4` | `#33372a` |
+| IDs, dates, hints, inactive tabs | `muted` | `#7a9a86` | `#5b5f4c` |
+| Rule above the task details | `faint` | `#557461` | `#767961` |
+| Active tab, filter entry and project | `green` | `#3fd49a` | `#1c6941` |
+| Done, ready, merged | `moss` | `#a8d468` | `#416620` |
+| Working | `gold` | `#f2b84b` | `#77580a` |
+| Errors | `red` | `#ff4d5e` | `#ac2e39` |
+| Selected row background | `surface` | `#15221b` | `#ddd9c7` |
+
+- The terminal keeps its own background, and the mode follows it. maestro asks the terminal for
+  its background color at start and each time its window gets focus. A dark color selects the dark
+  mode (Phosphor), a light one the light mode (Meadow). With no answer, maestro stays dark.
+- After `theme midori light` or `theme midori dark`, focus maestro's window to switch it. This
+  needs a terminal that reports focus; in tmux, `set -g focus-events on`. Otherwise, restart
+  maestro.
+- Colors are 24-bit. On a terminal with 256 or 16 colors, Bubble Tea uses the closest ones.
+- Each text color passes WCAG AA (4.5:1) on Midori's page and surface. Contrast on other
+  backgrounds is not checked.
+- To change a color, change `midori.toml` first (see `midori/MIDORI.md`), then `style.go` and this
+  table.
 
 ### Known gaps
 
@@ -285,3 +313,6 @@ The first start also runs PR checks (merged → done → cleanup) and any pendin
   layout stay. maestro reads the result back and writes it only when it holds the old projects plus
   the new one.
 - The maestro repository is on GitHub as the private repo gvc/maestro.
+- The TUI sets Midori's hex colors instead of the 16 ANSI colors, so its colors do not depend on
+  the terminal's palette. Its background stays the terminal's, so maestro picks the Midori mode
+  that matches it.
