@@ -383,7 +383,9 @@ Comments:
 Look at auth/redirect.go.
 
 Work rules:
-- Work in this worktree, on the branch dev/mae-12-fix-the-login-redirect. Open one pull request for this task, no more.
+- Work in this worktree, on the branch dev/mae-12-fix-the-login-redirect.
+- Open a pull request only when you are asked for new work, such as a code or docs change. Open at most one pull request for this task.
+- For a question, a review or an investigation, answer without a pull request. If the scena command is available, write the answer as an HTML page outside this worktree and open it with: scena open <file>
 - End every commit title and the pull request title with the task ID, like this: "Fix the login redirect (MAE-12)".
 - When you finish a checklist item, tick it: '/opt/maestro tools/maestro' check MAE-12 <item number>
 - When the pull request is open, comment a short summary with its link: '/opt/maestro tools/maestro' comment MAE-12 "<summary and link>"
