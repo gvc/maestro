@@ -93,9 +93,9 @@ func (m Model) render() (string, *tea.Cursor) {
 	lines = append(lines, th.rule.Render(strings.Repeat("─", width)))
 	var cursor *tea.Cursor
 	if m.form.open() {
-		form, x := m.formLines(width)
+		form, x, y := m.formLines(width)
 		if x >= 0 {
-			cursor = tea.NewCursor(min(x, width-1), len(lines)+m.form.focus)
+			cursor = tea.NewCursor(min(x, width-1), len(lines)+y)
 			cursor.Blink = false
 		}
 		lines = append(lines, form...)
@@ -420,52 +420,64 @@ func (th theme) changesText(n int) string {
 const (
 	formLabelWidth = 13 // "Description" and a gap
 	formValueCol   = markerWidth + formLabelWidth
+	// wrapWidth is the widest line of a text field: longer text wraps.
+	wrapWidth = 80
 )
 
 // fieldWidth is the width of a field's text on a screen of the given
-// width, less one cell for the cursor after the text. The project picker
+// width, less one cell for the cursor after the text. A text field wraps
+// at wrapWidth columns, or sooner on a narrow screen. The project picker
 // gives its filter text half the room and its matches the rest.
 func fieldWidth(fd field, width int) int {
 	room := width - formValueCol
 	if fd.picker {
-		room /= 2
+		return max(room/2-1, 1)
 	}
-	return max(room-1, 1)
+	return min(max(room-1, 1), wrapWidth)
 }
 
-// formLines renders the open form below the rule, one line per field. x
-// is the cursor column in the focused field.
-func (m Model) formLines(width int) (lines []string, x int) {
+// formLines renders the open form below the rule. A text field takes one
+// line per wrapped line, as many as formRows gives it, and the project
+// picker one line. x and y are the cursor column and line in the focused
+// field.
+func (m Model) formLines(width int) (lines []string, x, y int) {
 	th := m.theme
 	f := m.form
-	x = -1
+	x, y = -1, -1
+	rows := m.formRows()
+	indent := strings.Repeat(" ", formValueCol)
 	for i, fd := range f.kind.fields() {
 		focused := i == f.focus
 		mark := " "
 		if focused {
 			mark = marker
 		}
-		line := th.text.Render(fit(mark, markerWidth)) + th.muted.Render(fit(fd.label, formLabelWidth))
-		var cursor int
+		label := th.text.Render(fit(mark, markerWidth)) + th.muted.Render(fit(fd.label, formLabelWidth))
 		if fd.picker {
-			var value string
-			value, cursor = m.pickerValue(focused, width)
-			line += value
-		} else {
-			var shown string
-			shown, cursor, _ = f.inputs[i].layout(fieldWidth(fd, width))
-			if shown == "" {
-				line += th.muted.Render(m.placeholder(i))
-			} else {
-				line += th.text.Render(shown)
+			value, cursor := m.pickerValue(focused, width)
+			if focused {
+				x, y = formValueCol+cursor, len(lines)
 			}
+			lines = append(lines, label+value)
+			continue
 		}
+		shown, cx, cy, _ := f.inputs[i].box(fieldWidth(fd, width), rows[i])
 		if focused {
-			x = formValueCol + cursor
+			x, y = formValueCol+cx, len(lines)+cy
 		}
-		lines = append(lines, line)
+		if f.inputs[i].value == "" {
+			lines = append(lines, label+th.muted.Render(m.placeholder(i)))
+			continue
+		}
+		for j, s := range shown {
+			lead := indent
+			if j == 0 {
+				lead = label
+			}
+			lines = append(lines, lead+th.text.Render(s))
+		}
 	}
-	return lines, x
+	return lines, x, y
 }
 
 // placeholder is the muted text of empty field i. The project form's

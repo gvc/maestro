@@ -8,16 +8,21 @@ import (
 	"github.com/rivo/uniseg"
 )
 
-// input is a one-line text field with a cursor.
+// input is a text field with a cursor. Its value is one line of text; box
+// wraps it on screen.
 type input struct {
 	value string
 	// pos is the cursor: a byte offset into value, at the start of a
 	// grapheme or at the end.
 	pos int
-	// start is the first grapheme on screen when value is wider than its
-	// field. It moves only as far as the cursor needs, so the text holds
-	// still while the cursor moves inside the field.
+	// start is the first grapheme on screen when layout shows value on one
+	// line and it is wider than its field. It moves only as far as the
+	// cursor needs, so the text holds still while the cursor moves inside
+	// the field.
 	start int
+	// top is the first line on screen when box wraps value into more lines
+	// than its field shows. It moves the same way as start.
+	top int
 }
 
 // insert puts s at the cursor and moves the cursor after it.
@@ -192,4 +197,95 @@ func (in input) layout(width int) (shown string, x, start int) {
 		shown += ellipsis
 	}
 	return shown, x, s
+}
+
+// span is one wrapped line of a field: the graphemes from start to end.
+type span struct{ start, end int }
+
+// wrap splits the graphemes gs of s into lines of at most width columns. A
+// line breaks after the last space that fits. Spaces that reach past the
+// end stay on the line, so the next line starts with a word. A word wider
+// than the line breaks where it reaches the end. Every line holds at least
+// one grapheme, but the last line is empty when spaces at the end of the
+// text broke the line: the cursor then waits at the start of the next line.
+func wrap(s string, gs []grapheme, width int) []span {
+	space := func(i int) bool { return s[gs[i].start:gs[i].end] == " " }
+	var lines []span
+	from, col, brk := 0, 0, -1 // brk: just after the last space on the line
+	for i := 0; i < len(gs); {
+		if col+gs[i].width <= width || i == from {
+			col += gs[i].width
+			if space(i) {
+				brk = i + 1
+			}
+			i++
+			continue
+		}
+		e := i
+		switch {
+		case space(i):
+			for e < len(gs) && space(e) {
+				e++
+			}
+		case brk > from:
+			e = brk
+		}
+		lines = append(lines, span{from, e})
+		from, col, brk, i = e, 0, -1, e
+	}
+	return append(lines, span{from, len(gs)})
+}
+
+// box wraps the field into lines of at most width columns, with one more
+// column after them for the cursor, and shows at most rows of them. It
+// returns the lines on screen, with "…" before the first one when lines
+// are hidden above and after the last one when lines are hidden below; the
+// cursor column and row among them; and the first line on screen: in.top,
+// moved back while the lines to the end still fit and moved just enough
+// to keep the cursor on screen.
+func (in input) box(width, rows int) (shown []string, x, y, top int) {
+	rows = max(rows, 1)
+	gs := graphemes(in.value)
+	lines := wrap(in.value, gs, width)
+	byteAt := func(i int) int {
+		if i == len(gs) {
+			return len(in.value)
+		}
+		return gs[i].start
+	}
+	c := len(gs) // the grapheme under the cursor
+	for i, g := range gs {
+		if g.start >= in.pos {
+			c = i
+			break
+		}
+	}
+	k := 0 // the cursor line: the last one that starts at or before c
+	for i, l := range lines {
+		if l.start <= c {
+			k = i
+		}
+	}
+
+	top = min(in.top, max(len(lines)-rows, 0))
+	top = max(min(top, k), k-rows+1)
+	end := min(top+rows, len(lines))
+	for i := top; i < end; i++ {
+		l := strings.TrimRight(in.value[byteAt(lines[i].start):byteAt(lines[i].end)], " ")
+		if i == top && top > 0 {
+			l = ellipsis + l
+		}
+		if i == end-1 && end < len(lines) {
+			l += ellipsis
+		}
+		shown = append(shown, ansi.Truncate(l, width+1, ellipsis))
+	}
+
+	for _, g := range gs[lines[k].start:c] {
+		x += g.width
+	}
+	if k == top && top > 0 {
+		x++
+	}
+	return shown, min(x, width), k - top, top
 }

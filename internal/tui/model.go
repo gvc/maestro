@@ -1072,10 +1072,60 @@ func (m *Model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 // next screen scrolls from there.
 func (m *Model) scrollForm() {
 	width, _ := m.size()
+	rows := m.formRows()
 	for i, fd := range m.form.kind.fields() {
 		in := &m.form.inputs[i]
-		_, _, in.start = in.layout(fieldWidth(fd, width))
+		if fd.picker {
+			_, _, in.start = in.layout(fieldWidth(fd, width))
+			continue
+		}
+		_, _, _, in.top = in.box(fieldWidth(fd, width), rows[i])
 	}
+}
+
+// maxFieldRows is the most lines a text field of the form takes. A longer
+// field scrolls with its cursor.
+const maxFieldRows = 6
+
+// formRows returns the number of lines each field of the open form takes:
+// one per wrapped line of a text field, up to maxFieldRows, and one for
+// the project picker. When the form does not fit above the list's last
+// row, the other fields give up lines first, the longest first, then the
+// focused one, down to one line each.
+func (m Model) formRows() []int {
+	f := m.form
+	width, height := m.size()
+	fields := f.kind.fields()
+	rows := make([]int, len(fields))
+	total := 0
+	for i, fd := range fields {
+		rows[i] = 1
+		if !fd.picker {
+			w := fieldWidth(fd, width)
+			rows[i] = min(len(wrap(f.inputs[i].value, graphemes(f.inputs[i].value), w)), maxFieldRows)
+		}
+		total += rows[i]
+	}
+	room := height - headerRows - 1 - minListRows
+	if m.errText() != "" {
+		room--
+	}
+	for ; total > room; total-- {
+		j := -1
+		for i, r := range rows {
+			if i != f.focus && r > 1 && (j < 0 || r > rows[j]) {
+				j = i
+			}
+		}
+		if j < 0 {
+			if rows[f.focus] <= 1 {
+				break
+			}
+			j = f.focus
+		}
+		rows[j]--
+	}
+	return rows
 }
 
 // refilter chooses the task form's project again after its filter text
@@ -1291,7 +1341,8 @@ func (m Model) size() (width, height int) {
 }
 
 // Fixed rows around the list: tabs, filter, hints, rule and detail lines.
-// An open form takes the detail lines, and more when it has more fields.
+// An open form takes the detail lines, and more when its fields take more
+// lines.
 const (
 	headerRows  = 3
 	detailRows  = 4
@@ -1301,7 +1352,11 @@ const (
 // bottomRows is the number of lines below the rule: the detail lines or
 // the open form.
 func (m Model) bottomRows() int {
-	return max(detailRows, len(m.form.kind.fields()))
+	n := 0
+	for _, r := range m.formRows() {
+		n += r
+	}
+	return max(detailRows, n)
 }
 
 func (m Model) listHeight() int {

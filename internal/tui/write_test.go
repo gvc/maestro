@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"maestro/internal/store"
 )
@@ -399,47 +400,97 @@ func TestFormJumpsAndDeletesWords(t *testing.T) {
 	}
 }
 
-func TestFormLongFieldFollowsTheCursor(t *testing.T) {
+func TestFormWrapsLongFields(t *testing.T) {
 	s, cfg := fixture(t)
 	const width = 40 // 24 columns of text
 	m := press(t, open(t, s, cfg, width, 12), "n")
 	m = typeText(t, m, "alpha bravo charlie delta echo foxtrot golf")
-	cursor := func(m Model) int {
+	cursorAt := func(m Model, x, y int) {
 		t.Helper()
-		c := m.View().Cursor
-		if c == nil {
-			t.Fatal("no cursor")
+		if c := m.View().Cursor; c == nil || c.X != formValueCol+x || c.Y != y {
+			t.Errorf("cursor = %+v, want %d,%d", c, formValueCol+x, y)
 		}
-		return c.X - formValueCol
 	}
-	if got, want := detail(m)[0], "› Title        …delta echo foxtrot golf"; got != want {
-		t.Errorf("at the end:\n%q\nwant\n%q", got, want)
+	lines := screen(m)
+	top := indexOf(t, lines, "Title")
+	want := []string{
+		"› Title        alpha bravo charlie",
+		"               delta echo foxtrot golf",
+		"  Project      MAE maestro",
+		"  Description  optional",
 	}
-	if got := cursor(m); got != 24 {
-		t.Errorf("cursor at %d, want 24", got)
+	if got := lines[top : top+len(want)]; !slices.Equal(got, want) {
+		t.Errorf("form =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	m = press(t, m, "alt+left", "alt+left", "alt+left") // to "echo", still on screen
-	if got, want := detail(m)[0], "› Title        …delta echo foxtrot golf"; got != want {
-		t.Errorf("the text moved under the cursor:\n%q\nwant\n%q", got, want)
+	cursorAt(m, 23, top+1)
+	m = press(t, m, "alt+left", "alt+left", "alt+left", "alt+left") // to "delta"
+	cursorAt(m, 0, top+1)
+	m = press(t, m, "alt+left") // to "charlie", on the line above
+	cursorAt(m, 12, top)
+	m = press(t, m, "tab", "tab")
+	m = typeText(t, m, "one two three four five six")
+	lines = screen(m)
+	if got := indexOf(t, lines, "Title"); got != top-1 {
+		t.Errorf("form starts at line %d, want %d: the list gives up a line", got, top-1)
 	}
-	if got := cursor(m); got != 7 {
-		t.Errorf("cursor at %d, want 7", got)
+	if got := lines[top+3]; got != "               six" {
+		t.Errorf("description second line = %q", got)
 	}
-	m = press(t, m, "alt+left", "alt+left", "alt+left", "alt+left") // to the start
-	if got, want := detail(m)[0], "› Title        alpha bravo charlie del…"; got != want {
-		t.Errorf("at the start:\n%q\nwant\n%q", got, want)
-	}
-	if got := cursor(m); got != 0 {
-		t.Errorf("cursor at %d, want 0", got)
-	}
-	m = press(t, m, "alt+right", "alt+right", "alt+right", "alt+right") // past "delta"
-	if got, want := detail(m)[0], "› Title        …a bravo charlie delta …"; got != want {
-		t.Errorf("after delta:\n%q\nwant\n%q", got, want)
-	}
-	if got := cursor(m); got != 22 {
-		t.Errorf("cursor at %d, want 22", got)
-	}
+	cursorAt(m, 3, top+3)
 	checkWidths(t, m, width, 12)
+}
+
+func TestFormWrapsAt80Columns(t *testing.T) {
+	s, cfg := fixture(t)
+	const width = 160
+	m := press(t, open(t, s, cfg, width, 24), "n", "tab", "tab")
+	m = typeText(t, m, strings.Repeat("word ", 40)) // 200 columns
+	lines := screen(m)
+	first := indexOf(t, lines, "Description")
+	for i, want := range []int{79, 79, 39} { // 16, 16 and 8 words
+		if got := ansi.StringWidth(strings.TrimRight(lines[first+i], " ")) - formValueCol; got != want {
+			t.Errorf("description line %d is %d columns, want %d: %q", i, got, want, lines[first+i])
+		}
+	}
+	if c := m.View().Cursor; c == nil || c.Y != first+2 || c.X != formValueCol+40 {
+		t.Errorf("cursor = %+v, want %d,%d", c, formValueCol+40, first+2)
+	}
+	checkWidths(t, m, width, 24)
+}
+
+func TestFormLongFieldScrolls(t *testing.T) {
+	s, cfg := fixture(t)
+	const width, height = 40, 24 // 24 columns of text
+	m := press(t, open(t, s, cfg, width, height), "n", "tab", "tab")
+	for i := range 10 {
+		m = typeText(t, m, fmt.Sprintf("line %02d of this text ", i)) // 21 columns: one line each
+	}
+	lines := screen(m)
+	first := indexOf(t, lines, "Description")
+	last := first + maxFieldRows - 1
+	if got, want := lines[first], "› Description  …line 04 of this text"; got != want {
+		t.Errorf("first shown line = %q, want %q", got, want)
+	}
+	if got, want := lines[last], "               line 09 of this text"; got != want {
+		t.Errorf("last shown line = %q, want %q", got, want)
+	}
+	if c := m.View().Cursor; c == nil || c.Y != last || c.X != formValueCol+21 {
+		t.Errorf("cursor = %+v, want %d,%d", c, formValueCol+21, last)
+	}
+	for range 7 * 5 { // to the start of line 03, five words a line
+		m = press(t, m, "alt+left")
+	}
+	lines = screen(m)
+	if got, want := lines[first], "› Description  …line 03 of this text"; got != want {
+		t.Errorf("after moving up, first shown line = %q, want %q", got, want)
+	}
+	if got, want := lines[last], "               line 08 of this text…"; got != want {
+		t.Errorf("after moving up, last shown line = %q, want %q", got, want)
+	}
+	if c := m.View().Cursor; c == nil || c.Y != first || c.X != formValueCol+1 {
+		t.Errorf("after moving up, cursor = %+v, want %d,%d", c, formValueCol+1, first)
+	}
+	checkWidths(t, m, width, height)
 }
 
 func TestFormCursor(t *testing.T) {
@@ -472,12 +523,16 @@ func TestFormLongTitleShowsItsEnd(t *testing.T) {
 		m := press(t, open(t, s, cfg, width, 12), "n")
 		m = typeText(t, m, strings.Repeat("abcdefghij", 10)+"END")
 		checkWidths(t, m, width, 12)
-		title := detail(m)[0]
-		if !strings.HasSuffix(title, "END") || !strings.Contains(title, "…") {
-			t.Errorf("width %d: title line = %q", width, title)
+		c := m.View().Cursor
+		if c == nil || c.X > width-1 {
+			t.Fatalf("width %d: cursor = %+v", width, c)
 		}
-		if c := m.View().Cursor; c == nil || c.X > width-1 {
-			t.Errorf("width %d: cursor = %+v", width, c)
+		lines := screen(m)
+		if !strings.HasSuffix(lines[c.Y], "END") {
+			t.Errorf("width %d: cursor line = %q", width, lines[c.Y])
+		}
+		if hidden := strings.Contains(strings.Join(lines, "\n"), "…"); hidden != (width == 24) {
+			t.Errorf("width %d: lines hidden = %v:\n%s", width, hidden, strings.Join(lines, "\n"))
 		}
 		checkColors(t, m.View().Content, midoriDark)
 	}
