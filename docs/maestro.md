@@ -166,9 +166,13 @@ enters the agent's context.
 
 `enter` on a todo or backlog task:
 
-1. Creates the worktree `<repo>/.claude/worktrees/<ID>` on a new branch
-   `<user>/<id>-<title slug>` from the repo's current `HEAD`. An existing worktree or branch of
-   that name is reused.
+1. Gets the worktree `<repo>/.claude/worktrees/<ID>` and its branch, the first that applies:
+   - An existing worktree at that path is kept with its branch.
+   - The task's recorded branch (below), when it still exists, is checked out.
+   - A new branch `<user>/<title slug>` starts from the repo's current `HEAD`. When that name is
+     taken, maestro tries `-2`, `-3` and so on.
+
+   maestro then adds the branch to `maestro.<ID>.branch` in the repo's local git config.
 2. Writes the launch record (Claude session ID, worktree, branch) before the agent starts.
 3. Opens a Rex tab `<ID> <title>` in the Rex session named after the project (created when
    missing), in the worktree, running
@@ -177,6 +181,20 @@ enters the agent's context.
 4. Saves the Rex session, tab and pane in the record, then sets the task in progress.
 
 If Rex fails to open the tab, the record is removed and the worktree kept for the next try.
+
+Branch names carry no task ID, so the git config key `maestro.<ID>.branch` tells a task's own
+branch from another task's. It holds every branch the task got, the current one last, and it stays
+after cleanup deletes a branch. A new name is taken when:
+
+- any task's `maestro.<ID>.branch` holds it;
+- a local branch has that name or starts with `<name>/`;
+- a remote-tracking branch ends in `/<name>` or holds `/<name>/`;
+- `gh pr view <name>` finds a PR in any state. `gh` finds merged PRs by branch name, so a new task
+  on an old name would look merged at once. When `gh` fails, as in a repo that is not on GitHub,
+  maestro skips this check.
+
+So a task relaunched after its branch was deleted gets a new name, such as `<user>/<slug>-2`. PR
+checks and cleanup read the branch from the launch record.
 
 The prompt carries the title, description, numbered checklist and comments, plus work rules: work
 on this branch, open a PR only when asked for new work and at most one, answer anything else
@@ -240,6 +258,11 @@ The first start also runs PR checks (merged → done → cleanup) and any pendin
 
 - A new branch starts from the repo's local `HEAD` with no fetch, and a merge from the TUI does not
   update local `main`. Pull `main` before launching the next task in that repo.
+- Branch names are unique in one clone of a repo. Another clone can pick the same name, and sees
+  the clash only after it fetches the pushed branch or `gh` finds its PR.
+- A task launched before branch names dropped the ID has no `maestro.<ID>.branch` until its next
+  launch. If its worktree is gone by then, that launch starts a new branch and leaves the old
+  `<user>/<id>-<title slug>` branch alone.
 - Cleanup does not delete the remote branch. Turn on GitHub's "Automatically delete head branches"
   for the repository.
 - Cleanup leaves the project's Rex session open with no tabs. The next launch reuses it.
@@ -276,6 +299,9 @@ The first start also runs PR checks (merged → done → cleanup) and any pendin
   there would block cleanup. scena keeps its own copy of the page, so the review outlives the file.
 - Merges are squash merges. PR titles end with the task ID, so each task lands on `main` as one
   commit titled with its ID.
+- Branch names leave out the task ID, because reviewers see the branch on the PR. The repo's git
+  config remembers which names tasks used. The launch record cannot do this: cleanup removes it,
+  and a name must stay taken after that.
 - Cleanup keeps uncommitted work. A worktree with changes stays, and a branch is deleted only when
   its merged PR contains it.
 - There is no daemon, and launch records are durable. The TUI can die at any time and rebuild its

@@ -276,7 +276,7 @@ func TestDoneFlowWithGitAndRex(t *testing.T) {
 	m := startPR(t, New(s, store.Config{Projects: []store.Project{p}}, "", l))
 	m = m.press(t, "enter")
 	wt := launch.WorktreePath(p.Repo, "MAE-1")
-	branch := "dev/mae-1-fix-the-login-redirect"
+	branch := "dev/fix-the-login-redirect"
 	if e := errLine(m.Model); e != "" {
 		t.Fatalf("launch: %s", e)
 	}

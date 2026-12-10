@@ -281,7 +281,7 @@ func TestEnterRunsTheRealLauncher(t *testing.T) {
 		t.Fatalf("launch: %s", e)
 	}
 	wt := filepath.Join(p.Repo, ".claude", "worktrees", "MAE-1")
-	if got := testkit.Git(t, wt, "branch", "--show-current"); got != "dev/mae-1-fix-the-login-redirect" {
+	if got := testkit.Git(t, wt, "branch", "--show-current"); got != "dev/fix-the-login-redirect" {
 		t.Errorf("worktree branch = %q", got)
 	}
 	if _, err := os.Stat(s.LaunchPath("maestro", "MAE-1")); err != nil {

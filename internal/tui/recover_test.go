@@ -411,7 +411,7 @@ func TestRecoveryWithGitAndRex(t *testing.T) {
 	if got := rowOf(t, m.Model, "MAE-1"); !strings.Contains(got, "■ stopped") {
 		t.Fatalf("row = %q", got)
 	}
-	if got := workLine(m.Model); got != "dev/mae-1-fix-the-login-redirect · 1 uncommitted file" {
+	if got := workLine(m.Model); got != "dev/fix-the-login-redirect · 1 uncommitted file" {
 		t.Errorf("work line = %q", got)
 	}
 

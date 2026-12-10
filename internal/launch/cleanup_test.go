@@ -16,16 +16,17 @@ import (
 
 // doneTask launches MAE-1 for real (rex calls 1 and 2), commits one change
 // on its branch, gives it an agent state and marks it done. It returns the
-// record, the fake gh and the branch's last commit.
+// record, the fake gh and the branch's last commit. The launcher gets the
+// fake gh after the launch, so the fake logs only the cleanup's calls.
 func doneTask(t *testing.T, e *env) (store.Launch, *testkit.GH, string) {
 	t.Helper()
-	f := testkit.NewGH(t)
-	e.launcher.GH = &gh.Client{Path: f.Path}
 	task := e.task(t, "Fix the login redirect", "", store.StatusTodo)
 	rec, err := e.launcher.Launch(ctx, e.project, task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	f := testkit.NewGH(t)
+	e.launcher.GH = &gh.Client{Path: f.Path}
 	commit(t, rec.Worktree, "fix.txt", "fixed\n")
 	if err := e.store.SetAgent(task.ID, store.AgentReady, "Stop", rec.SessionID); err != nil {
 		t.Fatal(err)
