@@ -180,8 +180,9 @@ If Rex fails to open the tab, the record is removed and the worktree kept for th
 
 The prompt carries the title, description, numbered checklist and comments, plus work rules: work
 on this branch, open a PR only when asked for new work and at most one, answer anything else
-without a PR (as a page opened with `scena open` when scena is installed), end commit and PR titles
-with `(<ID>)`, tick items with `maestro check`, and comment the PR link with `maestro comment`.
+without a PR (as a page opened with `scena open` when scena is installed), keep the task ID and
+maestro out of commits and the PR, tick items with `maestro check`, and comment the PR link with
+`maestro comment`.
 
 ### Agent state
 
@@ -274,8 +275,9 @@ The first start also runs PR checks (merged → done → cleanup) and any pendin
 - When the `scena` command is available, the agent writes such an answer as an HTML page and opens
   it with `scena open <file>` for review. The page goes outside the worktree: an untracked file
   there would block cleanup. scena keeps its own copy of the page, so the review outlives the file.
-- Merges are squash merges. PR titles end with the task ID, so each task lands on `main` as one
-  commit titled with its ID.
+- Merges are squash merges, so each task lands on `main` as one commit.
+- Commits and PRs carry no task ID and do not mention maestro, so reviewers do not see that maestro
+  tracks the work. maestro finds a task's PR by its branch, not by its title.
 - Cleanup keeps uncommitted work. A worktree with changes stays, and a branch is deleted only when
   its merged PR contains it.
 - There is no daemon, and launch records are durable. The TUI can die at any time and rebuild its
