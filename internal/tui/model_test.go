@@ -293,6 +293,38 @@ func TestSelectionMovesAndClamps(t *testing.T) {
 	}
 }
 
+func TestVimKeysMoveSelection(t *testing.T) {
+	s, cfg := fixture(t)
+	m := open(t, s, cfg, 80, 24)
+	steps := []struct {
+		key, want string
+	}{
+		{"", "MAE-2"},
+		{"j", "MAE-1"},
+		{"j", "WOR-1"},
+		{"j", "WOR-1"},
+		{"k", "MAE-1"},
+		{"k", "MAE-2"},
+		{"k", "MAE-2"},
+	}
+	for _, st := range steps {
+		if st.key != "" {
+			m = press(t, m, st.key)
+		}
+		if sel := selectedLine(t, m); !strings.Contains(sel, st.want) {
+			t.Fatalf("after %q: selected = %q, want %s", st.key, sel, st.want)
+		}
+	}
+}
+
+func TestVimKeysTypeInForm(t *testing.T) {
+	s, cfg := fixture(t)
+	m := press(t, open(t, s, cfg, 80, 24), "n", "j", "k")
+	if got := m.form.value(0); got != "jk" {
+		t.Errorf("title = %q, want %q", got, "jk")
+	}
+}
+
 func TestDetailArea(t *testing.T) {
 	s, cfg := fixture(t)
 	m := open(t, s, cfg, 80, 24)

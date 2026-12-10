@@ -365,9 +365,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cycleFilter(-1)
 		case "right":
 			m.cycleFilter(1)
-		case "up":
+		case "up", "k":
 			m.move(-1)
-		case "down":
+		case "down", "j":
 			m.move(1)
 		case "n":
 			m.openForm()
