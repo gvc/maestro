@@ -6,67 +6,124 @@ import (
 	"maestro/internal/store"
 )
 
-// field is one input of the new-task form, in focus order.
-type field int
+// formKind says which form is open, if any.
+type formKind int
 
 const (
-	fieldTitle field = iota
-	fieldProject
-	fieldDescription
-	fieldCount
+	noForm      formKind = iota
+	taskForm             // new task: title, project, description
+	projectForm          // new project: one config.yml entry
 )
 
-// form is the new-task form. It replaces the detail area while open.
-type form struct {
-	open bool
-	// busy is set while the create command runs.
-	busy   bool
-	status store.Status
-	focus  field
-	// project is an index into Model.config.
-	project            int
-	title, description input
+// field is one line of a form.
+type field struct {
+	label, placeholder string
+	// picker marks the project field of the task form. Its text filters
+	// the configured projects, and ←/→ choose among the matches.
+	picker bool
 }
 
-// text returns the focused text field, or nil when the focus is on the
-// project field.
-func (f *form) text() *input {
-	switch f.focus {
-	case fieldTitle:
-		return &f.title
-	case fieldDescription:
-		return &f.description
+// Fields of the task form, in focus order.
+const (
+	taskTitle = iota
+	taskProject
+	taskDescription
+)
+
+// Fields of the project form, in focus order.
+const (
+	projectName = iota
+	projectRepo
+	projectPrefix
+	projectClaudeDir
+	projectPermissions
+)
+
+var (
+	taskFields = []field{
+		taskTitle:       {label: "Title", placeholder: "required"},
+		taskProject:     {label: "Project", picker: true},
+		taskDescription: {label: "Description", placeholder: "optional"},
+	}
+	// The prefix placeholder shows the default prefix once a name is typed.
+	projectFields = []field{
+		projectName:        {label: "Name", placeholder: "required"},
+		projectRepo:        {label: "Repo", placeholder: "required, e.g. ~/code/app"},
+		projectPrefix:      {label: "Prefix", placeholder: "optional"},
+		projectClaudeDir:   {label: "Claude dir", placeholder: "optional, e.g. ~/.claude-work"},
+		projectPermissions: {label: "Permissions", placeholder: "optional, e.g. acceptEdits"},
+	}
+)
+
+// maxFields is the most fields a form has.
+const maxFields = 5
+
+func (k formKind) fields() []field {
+	switch k {
+	case taskForm:
+		return taskFields
+	case projectForm:
+		return projectFields
 	}
 	return nil
+}
+
+// form is the open form, if any. It replaces the detail area while open.
+// Its inputs are an array, so a copy of the model never shares them.
+type form struct {
+	kind formKind
+	// busy is set while the create command runs.
+	busy   bool
+	focus  int
+	inputs [maxFields]input
+
+	// Task form only. project is the chosen project, an index into
+	// Model.config, or -1 when no project matches the filter; unfiltered
+	// is the choice while the filter is empty.
+	status     store.Status
+	project    int
+	unfiltered int
+}
+
+func newTaskForm(status store.Status, project int) form {
+	return form{kind: taskForm, status: status, project: project, unfiltered: project}
+}
+
+func (f form) open() bool { return f.kind != noForm }
+
+// field returns the focused field.
+func (f form) field() field { return f.kind.fields()[f.focus] }
+
+// value returns the text of field i, trimmed.
+func (f form) value(i int) string { return strings.TrimSpace(f.inputs[i].value) }
+
+// moveFocus moves the focus by delta, wrapping around.
+func (f *form) moveFocus(delta int) {
+	n := len(f.kind.fields())
+	f.focus = (f.focus + delta + n) % n
 }
 
 // newlines turns pasted line breaks into spaces: every field is one line.
 var newlines = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
 
-// insert puts typed or pasted text at the cursor of the focused text
-// field. Control characters become spaces.
+// insert puts typed or pasted text at the cursor of the focused field.
+// Control characters become spaces.
 func (f *form) insert(s string) {
-	if in := f.text(); in != nil {
-		in.insert(clean(newlines.Replace(s)))
-	}
+	f.inputs[f.focus].insert(clean(newlines.Replace(s)))
 }
 
-// deleteBack removes the grapheme before the cursor of the focused text
-// field.
+// deleteBack removes the grapheme before the cursor of the focused field.
 func (f *form) deleteBack() {
-	if in := f.text(); in != nil {
-		in.deleteBack()
-	}
+	f.inputs[f.focus].deleteBack()
 }
 
-// moveCursor moves the cursor of the focused text field: left and right
-// by one grapheme, alt+left and alt+right by one word. alt+b and alt+f are
-// the word moves of terminals that send Option+arrow as Esc b and Esc f.
+// moveCursor moves the cursor of the focused field: left and right by one
+// grapheme, alt+left and alt+right by one word. alt+b and alt+f are the
+// word moves of terminals that send Option+arrow as Esc b and Esc f. On
+// the project picker, left and right choose the project instead, so the
+// caller sends only the word moves.
 func (f *form) moveCursor(key string) {
-	in := f.text()
-	if in == nil {
-		return
-	}
+	in := &f.inputs[f.focus]
 	switch key {
 	case "left":
 		in.left()

@@ -104,7 +104,7 @@ func ParseConfig(data []byte, userHome string) (Config, error) {
 		p.Repo = expandHome(p.Repo, userHome)
 		p.ClaudeConfigDir = expandHome(p.ClaudeConfigDir, userHome)
 		if p.Prefix == "" {
-			p.Prefix = defaultPrefix(name)
+			p.Prefix = DefaultPrefix(name)
 		}
 		if !prefixRE.MatchString(p.Prefix) {
 			return Config{}, fmt.Errorf("project %q: prefix %q must match %s", name, p.Prefix, prefixRE)
@@ -118,9 +118,10 @@ func ParseConfig(data []byte, userHome string) (Config, error) {
 	return cfg, nil
 }
 
-// defaultPrefix is the first three letters or digits of the name, upper-cased,
-// skipping leading digits so the prefix starts with a letter.
-func defaultPrefix(name string) string {
+// DefaultPrefix is the prefix of a project that sets none: the first three
+// letters or digits of the name, upper-cased, skipping leading digits so the
+// prefix starts with a letter. It is empty when the name has no letter.
+func DefaultPrefix(name string) string {
 	var b strings.Builder
 	for _, r := range strings.ToUpper(name) {
 		isLetter := r >= 'A' && r <= 'Z'

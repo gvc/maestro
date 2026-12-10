@@ -147,13 +147,14 @@ func runHook(args []string, stdin io.Reader, getenv func(string) string) error {
 }
 
 // runTUI opens the TUI on stdin and stdout. A missing config.yml is
-// allowed: the TUI then lists the projects found on disk.
+// allowed: the TUI then lists the projects found on disk, and adding a
+// project creates the file.
 func runTUI(stdin io.Reader, stdout io.Writer, getenv func(string) string) error {
 	s, err := openStore(getenv)
 	if err != nil {
 		return err
 	}
-	cfg, err := store.LoadConfig(s.Home, getenv("HOME"))
+	cfg, err := store.LoadConfig(s.Home, s.UserHome)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -182,5 +183,7 @@ func openStore(getenv func(string) string) (*store.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return store.New(home), nil
+	s := store.New(home)
+	s.UserHome = getenv("HOME")
+	return s, nil
 }

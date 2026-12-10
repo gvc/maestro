@@ -113,20 +113,29 @@ func TestHintsListTheKeysOfTheSelectedTask(t *testing.T) {
 		t.Errorf("form hints =\n%q\nwant\n%q", got, want)
 	}
 	m = press(t, m, "tab")
-	want = "new backlog task · tab field  ←/→ project  enter create  esc cancel"
+	want = "new backlog task · tab field  type filter  ←/→ project  enter create  esc cancel"
 	if got := screen(m)[2]; got != want {
 		t.Errorf("project field hints =\n%q\nwant\n%q", got, want)
+	}
+	m = press(t, m, "esc", "N")
+	want = "new project · tab field  ←/→ cursor  enter create  esc cancel"
+	if got := screen(m)[2]; got != want {
+		t.Errorf("project form hints =\n%q\nwant\n%q", got, want)
 	}
 }
 
 func TestCreateTaskFromForm(t *testing.T) {
 	s, cfg := fixture(t)
 	m := press(t, open(t, s, cfg, 80, 24), "n")
-	if got := detail(m); got[0] != "› Title        required" || got[1] != "  Project      maestro  quiet  workbench" || got[2] != "  Description  optional" {
+	if got := detail(m); got[0] != "› Title        required" || got[1] != "  Project      MAE maestro" || got[2] != "  Description  optional" {
 		t.Fatalf("empty form =\n%s", strings.Join(got, "\n"))
 	}
 	m = typeText(t, m, "Add a create form")
-	m = press(t, m, "tab", "right", "tab") // project quiet, then description
+	m = press(t, m, "tab")
+	if got := detail(m)[1]; got != "› Project        MAE maestro  QUI quiet  WOR workbench" {
+		t.Fatalf("focused project field = %q", got)
+	}
+	m = press(t, m, "right", "tab") // project quiet, then description
 	m = typeText(t, m, "One line about it.")
 	if got := detail(m); got[0] != "  Title        Add a create form" || got[2] != "› Description  One line about it." {
 		t.Fatalf("filled form =\n%s", strings.Join(got, "\n"))
@@ -142,7 +151,7 @@ func TestCreateTaskFromForm(t *testing.T) {
 	if string(data) != want {
 		t.Errorf("%s =\n%s\nwant\n%s", path, data, want)
 	}
-	if m.form.open {
+	if m.form.open() {
 		t.Error("form still open after create")
 	}
 	if sel := selectedLine(t, m); !strings.Contains(sel, "QUI-1") {
@@ -186,7 +195,7 @@ func TestFormPreselectsProject(t *testing.T) {
 		t.Errorf("filter quiet: preselected %q", got)
 	}
 	raw := strings.Split(m.View().Content, "\n")
-	if line := raw[len(raw)-detailRows+1]; !strings.Contains(line, styleAccent.Render("quiet")) {
+	if line := raw[len(raw)-detailRows+1]; !strings.Contains(line, styleAccent.Render("QUI quiet")) {
 		t.Errorf("chosen project is not the accent color: %q", line)
 	}
 
@@ -226,13 +235,13 @@ func TestFormRequiresTitleAndCancels(t *testing.T) {
 	if got := screen(m)[3]; got != "error: title is required" {
 		t.Errorf("error line = %q", got)
 	}
-	if !m.form.open {
+	if !m.form.open() {
 		t.Fatal("form closed on a blank title")
 	}
 	checkWidths(t, m, 80, 24)
 
 	m = press(t, m, "esc")
-	if m.form.open {
+	if m.form.open() {
 		t.Error("esc did not close the form")
 	}
 	if got := screen(m)[3]; strings.HasPrefix(got, "error:") {
@@ -249,7 +258,7 @@ func TestFormRequiresTitleAndCancels(t *testing.T) {
 func TestFormTakesListKeysAsText(t *testing.T) {
 	s, cfg := fixture(t)
 	m := press(t, open(t, s, cfg, 80, 24), "n")
-	for _, k := range []string{"q", "1", "2", "n", "e", "b", "t"} {
+	for _, k := range []string{"q", "1", "2", "n", "N", "e", "b", "t"} {
 		var cmd tea.Cmd
 		m, cmd = update(t, m, key(k))
 		if cmd != nil {
@@ -258,8 +267,8 @@ func TestFormTakesListKeysAsText(t *testing.T) {
 	}
 	m, _ = update(t, m, tea.KeyPressMsg{Code: ' ', Text: " "})
 	m = typeText(t, m, "x")
-	if m.form.title.value != "q12nebt x" || m.view != 0 {
-		t.Errorf("title %q, view %d", m.form.title.value, m.view)
+	if m.form.inputs[taskTitle].value != "q12nNebt x" || m.view != 0 || m.form.kind != taskForm {
+		t.Errorf("title %q, view %d", m.form.inputs[taskTitle].value, m.view)
 	}
 	_, cmd := update(t, m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if cmd == nil {
@@ -274,23 +283,27 @@ func TestFormFocusAndEditing(t *testing.T) {
 	s, cfg := fixture(t)
 	m := press(t, open(t, s, cfg, 80, 24), "n")
 	m = press(t, m, "shift+tab")
-	if m.form.focus != fieldDescription {
+	if m.form.focus != taskDescription {
 		t.Fatalf("shift+tab from title: focus %d", m.form.focus)
 	}
 	m = press(t, m, "up", "up", "down")
-	if m.form.focus != fieldProject {
+	if m.form.focus != taskProject {
 		t.Fatalf("focus %d, want project", m.form.focus)
 	}
-	m = typeText(t, m, "ignored")
+	m = typeText(t, m, "wor")
+	m = press(t, m, "backspace", "backspace", "backspace")
+	if m.form.inputs[taskProject].value != "" || m.form.project != 0 {
+		t.Fatalf("after clearing the filter: %q, project %d", m.form.inputs[taskProject].value, m.form.project)
+	}
 	m = press(t, m, "up")
 	m = typeText(t, m, "café👍🏽")
 	m = press(t, m, "backspace")
-	if m.form.title.value != "café" {
-		t.Errorf("backspace left %q", m.form.title.value)
+	if m.form.inputs[taskTitle].value != "café" {
+		t.Errorf("backspace left %q", m.form.inputs[taskTitle].value)
 	}
 	m, _ = update(t, m, tea.PasteMsg{Content: " line one\r\nline\ttwo\n"})
-	if m.form.title.value != "café line one line two " || m.form.description.value != "" {
-		t.Errorf("after paste: title %q, description %q", m.form.title.value, m.form.description.value)
+	if m.form.inputs[taskTitle].value != "café line one line two " || m.form.inputs[taskDescription].value != "" {
+		t.Errorf("after paste: title %q, description %q", m.form.inputs[taskTitle].value, m.form.inputs[taskDescription].value)
 	}
 	m = press(t, m, "left", "alt+left") // on a text field: the cursor moves, not the project
 	if m.form.project != 0 {
@@ -317,7 +330,7 @@ func TestFormCursorMoves(t *testing.T) {
 	m = typeText(t, m, "X")
 	m = press(t, m, "right", "right", "right") // the third one stays at the end
 	m = typeText(t, m, "!")
-	if got := m.form.description.value; got != "fix the logXin!" {
+	if got := m.form.inputs[taskDescription].value; got != "fix the logXin!" {
 		t.Fatalf("after left, right and typing: %q", got)
 	}
 	m = press(t, m, "alt+left") // to the start of logXin
@@ -331,7 +344,7 @@ func TestFormCursorMoves(t *testing.T) {
 	cursorAt(m, 3)
 	m = press(t, m, "alt+f", "right") // Esc f; then the cursor sits after the hyphen
 	m = typeText(t, m, "user ")
-	if got := m.form.description.value; got != "fix the-user logXin!" {
+	if got := m.form.inputs[taskDescription].value; got != "fix the-user logXin!" {
 		t.Errorf("after word moves and edits: %q", got)
 	}
 	if got := detail(m)[2]; got != "› Description  fix the-user logXin!" {
@@ -403,9 +416,9 @@ func TestFormCursor(t *testing.T) {
 	if c.X != formValueCol+3 || c.Y != 20 || c.Blink {
 		t.Errorf("cursor at %d,%d blink %v; want %d,20 steady", c.X, c.Y, c.Blink, formValueCol+3)
 	}
-	m = press(t, m, "tab")
-	if m.View().Cursor != nil {
-		t.Error("cursor shown on the project field")
+	m = typeText(t, press(t, m, "tab"), "qu")
+	if c := m.View().Cursor; c == nil || c.X != formValueCol+2 || c.Y != 21 {
+		t.Errorf("project cursor = %+v, want %d,21", c, formValueCol+2)
 	}
 	m = press(t, m, "tab")
 	if c := m.View().Cursor; c == nil || c.X != formValueCol || c.Y != 22 {
@@ -437,10 +450,10 @@ func TestFormLongTitleShowsItsEnd(t *testing.T) {
 func TestNewWithoutConfiguredProjects(t *testing.T) {
 	s, _ := fixture(t)
 	m := press(t, open(t, s, store.Config{}, 80, 24), "n")
-	if m.form.open {
+	if m.form.open() {
 		t.Fatal("form opened with no configured project")
 	}
-	if got := screen(m)[3]; got != "error: no projects in config.yml: add one to create tasks" {
+	if got := screen(m)[3]; got != "error: no projects in config.yml: N adds one" {
 		t.Errorf("error line = %q", got)
 	}
 	checkWidths(t, m, 80, 24)

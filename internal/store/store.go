@@ -30,6 +30,9 @@ const lockFile = ".lock"
 // Store reads and writes the task files under a maestro home.
 type Store struct {
 	Home string
+	// UserHome is the user's home directory: a leading "~" in a config.yml
+	// path stands for it.
+	UserHome string
 	// Now dates new tasks and comments. Nil means time.Now.
 	Now func() time.Time
 }
