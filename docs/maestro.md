@@ -103,7 +103,7 @@ are kept.
 | `1` / `2` | anywhere | Tasks view (in progress, todo, and done tasks until cleaned up) / Backlog view |
 | `←` `→` | anywhere | project filter |
 | `↑` `↓` | anywhere | select a task |
-| `n` | anywhere | new task in the view's status (form: `tab` / `shift+tab` move, `←` `→` pick the project, `enter` create, `esc` cancel) |
+| `n` | anywhere | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor or pick the project, `alt+←` `alt+→` move by word, `enter` create, `esc` cancel) |
 | `enter` | todo or backlog task | launch |
 | `enter` | launched task | focus its agent tab, or resume a stopped agent |
 | `p` | launched task with a PR | open or focus the PR pane |
@@ -262,4 +262,4 @@ The first start also runs PR checks (merged → done → cleanup) and any pendin
 - There is no daemon, and launch records are durable. The TUI can die at any time and rebuild its
   view from disk, Rex, git and `gh`. Hooks run inside the agent, so state stays current while the
   TUI is closed. Cleanup therefore waits until the TUI opens again.
-- The maestro repository commits locally only; it has no remote yet.
+- The maestro repository is on GitHub as the private repo gvc/maestro.

@@ -3,8 +3,6 @@ package tui
 import (
 	"strings"
 
-	"github.com/rivo/uniseg"
-
 	"maestro/internal/store"
 )
 
@@ -27,12 +25,12 @@ type form struct {
 	focus  field
 	// project is an index into Model.config.
 	project            int
-	title, description string
+	title, description input
 }
 
 // text returns the focused text field, or nil when the focus is on the
 // project field.
-func (f *form) text() *string {
+func (f *form) text() *input {
 	switch f.focus {
 	case fieldTitle:
 		return &f.title
@@ -45,26 +43,38 @@ func (f *form) text() *string {
 // newlines turns pasted line breaks into spaces: every field is one line.
 var newlines = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
 
-// insert appends typed or pasted text to the focused text field. Control
-// characters become spaces.
+// insert puts typed or pasted text at the cursor of the focused text
+// field. Control characters become spaces.
 func (f *form) insert(s string) {
-	if p := f.text(); p != nil {
-		*p += clean(newlines.Replace(s))
+	if in := f.text(); in != nil {
+		in.insert(clean(newlines.Replace(s)))
 	}
 }
 
-// deleteLast removes the last grapheme of the focused text field.
-func (f *form) deleteLast() {
-	if p := f.text(); p != nil {
-		*p = dropLastGrapheme(*p)
+// deleteBack removes the grapheme before the cursor of the focused text
+// field.
+func (f *form) deleteBack() {
+	if in := f.text(); in != nil {
+		in.deleteBack()
 	}
 }
 
-func dropLastGrapheme(s string) string {
-	last, rest, state := 0, s, -1
-	for rest != "" {
-		last = len(s) - len(rest)
-		_, rest, _, state = uniseg.FirstGraphemeClusterInString(rest, state)
+// moveCursor moves the cursor of the focused text field: left and right
+// by one grapheme, alt+left and alt+right by one word. alt+b and alt+f are
+// the word moves of terminals that send Option+arrow as Esc b and Esc f.
+func (f *form) moveCursor(key string) {
+	in := f.text()
+	if in == nil {
+		return
 	}
-	return s[:last]
+	switch key {
+	case "left":
+		in.left()
+	case "right":
+		in.right()
+	case "alt+left", "alt+b":
+		in.wordLeft()
+	case "alt+right", "alt+f":
+		in.wordRight()
+	}
 }
