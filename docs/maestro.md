@@ -41,7 +41,7 @@ Control on. `rex window focus` alone does not move the app.
    logged in.
 3. In each project repository, ignore the worktree folder: add `.claude/worktrees/` to
    `.gitignore` or `.git/info/exclude`. maestro does not edit either file.
-4. Write `~/.maestro/config.yml` (below).
+4. Write `~/.maestro/config.yml` (below), or add projects from the TUI with `N`.
 5. Optional: turn on Rex's Remote Control setting. Without it, `enter` and `p` make the tab active
    in its Rex session but cannot switch the Rex app to it.
 
@@ -65,6 +65,11 @@ projects:
   reads `.claude.json` inside that folder instead of `~/.claude.json`.
 - Without `permission_mode`, the agent follows your own Claude Code settings.
 - `MAESTRO_HOME` moves the whole home away from `~/.maestro`.
+- `N` in the TUI adds a project. maestro appends the entry at the end of `projects:`, indented like
+  the entries above it, and keeps the rest of the file as it is. It creates the file when missing
+  and writes paths as typed, so `~/` stays. The repo must be an existing directory, and both paths
+  must be absolute or start with `~/`. An empty prefix goes into the file as the default prefix. A
+  `projects:` in flow style (`{...}`) cannot take the entry: add the project by hand.
 
 ### Task files
 
@@ -103,7 +108,8 @@ are kept.
 | `1` / `2` | anywhere | Tasks view (in progress, todo, and done tasks until cleaned up) / Backlog view |
 | `←` `→` | anywhere | project filter |
 | `↑` `↓` | anywhere | select a task |
-| `n` | anywhere | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor or pick the project, `alt+←` `alt+→` move by word, `enter` create, `esc` cancel) |
+| `n` | anywhere | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `enter` create, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
+| `N` | anywhere | new project in `config.yml` (form: name, repo, prefix, Claude config dir, permission mode; keys as in the task form) |
 | `enter` | todo or backlog task | launch |
 | `enter` | launched task | focus its agent tab, or resume a stopped agent |
 | `p` | launched task with a PR | open or focus the PR pane |
@@ -115,7 +121,14 @@ are kept.
 | `e` | any task | open the file in `$EDITOR` (`vi` when unset) |
 | `q`, `ctrl+c` | anywhere | quit |
 
-The hints row lists only the keys that apply to the selected task.
+The hints row lists only the keys that apply to the selected task. `N` shows at the right end of
+the project filter row.
+
+The project field of the new-task form filters the configured projects by code (prefix) or name,
+ignoring case and spaces. A whole code or name ranks first, then a name or code that starts with the
+text, then one that contains it, then one that holds its letters in order with the fewest gaps. The
+form chooses the best match as you type. With the field empty, it chooses the filter's project, else
+the selected task's project. Long rows of projects scroll so that the chosen one stays on screen.
 
 ### CLI
 
@@ -262,4 +275,7 @@ The first start also runs PR checks (merged → done → cleanup) and any pendin
 - There is no daemon, and launch records are durable. The TUI can die at any time and rebuild its
   view from disk, Rex, git and `gh`. Hooks run inside the agent, so state stays current while the
   TUI is closed. Cleanup therefore waits until the TUI opens again.
+- Adding a project appends text to `config.yml` instead of re-encoding the YAML, so comments and
+  layout stay. maestro reads the result back and writes it only when it holds the old projects plus
+  the new one.
 - The maestro repository is on GitHub as the private repo gvc/maestro.

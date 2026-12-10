@@ -138,6 +138,12 @@ func notOnScreen(t *testing.T, m Model, substr string) {
 	}
 }
 
+// filterRow is the filter line at width: the entries, then the key that
+// adds a project at the right end.
+func filterRow(entries string, width int) string {
+	return entries + strings.Repeat(" ", width-len(entries)-len(addProjectHint)) + addProjectHint
+}
+
 func checkWidths(t *testing.T, m Model, width, height int) {
 	t.Helper()
 	lines := strings.Split(m.View().Content, "\n")
@@ -209,8 +215,8 @@ func TestBacklogView(t *testing.T) {
 func TestProjectFilterCycles(t *testing.T) {
 	s, cfg := fixture(t)
 	m := open(t, s, cfg, 80, 24)
-	if got := screen(m)[1]; got != "All  maestro  quiet  workbench" {
-		t.Fatalf("filter line = %q", got)
+	if got, want := screen(m)[1], filterRow("All  maestro  quiet  workbench", 80); got != want {
+		t.Fatalf("filter line =\n%q\nwant\n%q", got, want)
 	}
 	filterRaw := func(m Model) string { return strings.Split(m.View().Content, "\n")[1] }
 
@@ -395,7 +401,7 @@ func TestRefreshKeepsSelectedTask(t *testing.T) {
 	if sel := selectedLine(t, m); !strings.Contains(sel, "MAE-2") {
 		t.Errorf("after refresh selected = %q, want MAE-2", sel)
 	}
-	if got := screen(m)[1]; got != "All  alpha  maestro" {
+	if got, want := screen(m)[1], filterRow("All  alpha  maestro", 80); got != want {
 		t.Errorf("filter line = %q", got)
 	}
 }

@@ -90,14 +90,14 @@ func (m Model) render() (string, *tea.Cursor) {
 
 	lines = append(lines, styleMuted.Render(strings.Repeat("─", width)))
 	var cursor *tea.Cursor
-	if m.form.open {
+	if m.form.open() {
 		form, x := m.formLines(width)
 		if x >= 0 {
-			cursor = tea.NewCursor(min(x, width-1), len(lines)+int(m.form.focus))
+			cursor = tea.NewCursor(min(x, width-1), len(lines)+m.form.focus)
 			cursor.Blink = false
 		}
 		lines = append(lines, form...)
-		for range detailRows - len(form) {
+		for range m.bottomRows() - len(form) {
 			lines = append(lines, "")
 		}
 	} else {
@@ -118,15 +118,64 @@ func (m Model) tabsLine() string {
 	return strings.Join(tabs, "  ")
 }
 
+// filterLine shows the project filter and, at the right end, the key that
+// adds a project, the way the tabs row shows the view keys.
 func (m Model) filterLine() string {
-	entries := []string{choice("All", m.filter == "")}
-	for _, p := range m.projects() {
-		entries = append(entries, choice(p, p == m.filter))
+	width, _ := m.size()
+	entries := append([]string{"All"}, m.projects()...)
+	active := 0
+	if m.filter != "" {
+		active = slices.Index(entries, m.filter)
 	}
-	return strings.Join(entries, choiceGap)
+	room := width - ansi.StringWidth(addProjectHint) - len(choiceGap)
+	if room < minFilterWidth {
+		return choices(entries, active, width)
+	}
+	line := ansi.Truncate(choices(entries, active, room), room, ellipsis)
+	pad := strings.Repeat(" ", width-ansi.StringWidth(line)-ansi.StringWidth(addProjectHint))
+	return line + pad + styleMuted.Render(addProjectHint)
 }
 
+const (
+	addProjectHint = "N new project"
+	// minFilterWidth is the least room the filter keeps before the add
+	// hint is dropped.
+	minFilterWidth = 20
+)
+
 const choiceGap = "  "
+
+// choices renders entries side by side, the active one in the accent
+// color. When they do not fit in width, it drops entries from the start,
+// shown as "…", until the active one fits. The caller cuts the line's end.
+func choices(entries []string, active, width int) string {
+	// fits reports whether entries from..active fit, after "…" when cut.
+	fits := func(from int) bool {
+		w := 0
+		if from > 0 {
+			w = ansi.StringWidth(ellipsis) + len(choiceGap)
+		}
+		for i := from; i <= active; i++ {
+			if i > from {
+				w += len(choiceGap)
+			}
+			w += ansi.StringWidth(clean(entries[i]))
+		}
+		return w <= width
+	}
+	start := 0
+	for start < active && !fits(start) {
+		start++
+	}
+	var parts []string
+	if start > 0 {
+		parts = append(parts, styleMuted.Render(ellipsis))
+	}
+	for i := start; i < len(entries); i++ {
+		parts = append(parts, choice(clean(entries[i]), i == active))
+	}
+	return strings.Join(parts, choiceGap)
+}
 
 // choice renders a tab or filter entry: blue when active, dim otherwise.
 func choice(s string, active bool) string {
@@ -138,7 +187,7 @@ func choice(s string, active bool) string {
 
 // hintsLine lists the keys of the current mode: a question, the form, or
 // the task list with the keys that apply to the selected task. The view
-// keys show in the tabs row.
+// keys show in the tabs row, and N in the filter row.
 func (m Model) hintsLine() string {
 	if q := m.confirm; q.open() {
 		var text, yes string
@@ -155,13 +204,17 @@ func (m Model) hintsLine() string {
 		}
 		return styleText.Render(clean(text)) + styleMuted.Render(" · "+strings.Join([]string{yes, "n cancel"}, hintGap))
 	}
-	if f := m.form; f.open {
-		arrows := "←/→ cursor"
-		if f.focus == fieldProject {
-			arrows = "←/→ project"
+	if f := m.form; f.open() {
+		name := "new " + lookOf(f.status).word + " task"
+		if f.kind == projectForm {
+			name = "new project"
 		}
-		return styleMuted.Render("new " + lookOf(f.status).word + " task · " +
-			strings.Join([]string{"tab field", arrows, "enter create", "esc cancel"}, hintGap))
+		keys := []string{"tab field", "←/→ cursor"}
+		if f.field().picker {
+			keys = []string{"tab field", "type filter", "←/→ project"}
+		}
+		keys = append(keys, "enter create", "esc cancel")
+		return styleMuted.Render(name + " · " + strings.Join(keys, hintGap))
 	}
 	keys := []string{"←→ project", "↑↓ select", "n new"}
 	if t, ok := m.selectedTask(); ok {
@@ -362,52 +415,92 @@ const (
 	formValueCol   = markerWidth + formLabelWidth
 )
 
-var fieldLabels = [fieldCount]string{"Title", "Project", "Description"}
-
-// formTextWidth is the width of a text field's value on a screen of the
-// given width, less one cell for the cursor after the text.
-func formTextWidth(width int) int {
-	return max(width-formValueCol-1, 1)
+// fieldWidth is the width of a field's text on a screen of the given
+// width, less one cell for the cursor after the text. The project picker
+// gives its filter text half the room and its matches the rest.
+func fieldWidth(fd field, width int) int {
+	room := width - formValueCol
+	if fd.picker {
+		room /= 2
+	}
+	return max(room-1, 1)
 }
 
-// formLines renders the new-task form in the detail area, one line per
-// field. x is the cursor column in the focused text field, or -1 when the
-// focus is on the project field.
+// formLines renders the open form below the rule, one line per field. x
+// is the cursor column in the focused field.
 func (m Model) formLines(width int) (lines []string, x int) {
 	f := m.form
 	x = -1
-	for i := range fieldCount {
+	for i, fd := range f.kind.fields() {
+		focused := i == f.focus
 		mark := " "
-		if i == f.focus {
+		if focused {
 			mark = marker
 		}
-		line := styleText.Render(fit(mark, markerWidth)) + styleMuted.Render(fit(fieldLabels[i], formLabelWidth))
-		switch i {
-		case fieldProject:
-			names := make([]string, len(m.config))
-			for j, p := range m.config {
-				names[j] = choice(p.Name, j == f.project)
-			}
-			line += strings.Join(names, choiceGap)
-		default:
-			in, placeholder := f.title, "required"
-			if i == fieldDescription {
-				in, placeholder = f.description, "optional"
-			}
-			shown, cursor, _ := in.layout(formTextWidth(width))
+		line := styleText.Render(fit(mark, markerWidth)) + styleMuted.Render(fit(fd.label, formLabelWidth))
+		var cursor int
+		if fd.picker {
+			var value string
+			value, cursor = m.pickerValue(focused, width)
+			line += value
+		} else {
+			var shown string
+			shown, cursor, _ = f.inputs[i].layout(fieldWidth(fd, width))
 			if shown == "" {
-				line += styleMuted.Render(placeholder)
+				line += styleMuted.Render(m.placeholder(i))
 			} else {
 				line += styleText.Render(shown)
 			}
-			if i == f.focus {
-				x = formValueCol + cursor
-			}
+		}
+		if focused {
+			x = formValueCol + cursor
 		}
 		lines = append(lines, line)
 	}
 	return lines, x
 }
+
+// placeholder is the muted text of empty field i. The project form's
+// prefix shows the default it gets from the name.
+func (m Model) placeholder(i int) string {
+	f := m.form
+	if f.kind == projectForm && i == projectPrefix {
+		if p := store.DefaultPrefix(f.value(projectName)); p != "" {
+			return "default " + p
+		}
+	}
+	return f.kind.fields()[i].placeholder
+}
+
+// pickerValue renders the task form's project field on a screen of the
+// given width. Focused, it shows the filter text, then the matching
+// projects with the choice in the accent color, and returns the cursor
+// column in the filter text. Otherwise it shows the choice alone.
+func (m Model) pickerValue(focused bool, width int) (value string, cursor int) {
+	f := m.form
+	in := f.inputs[taskProject]
+	if !focused {
+		if f.project < 0 {
+			return styleText.Render(clean(in.value)) + styleDanger.Render(" · no match"), 0
+		}
+		return styleAccent.Render(clean(projectOption(m.config[f.project]))), 0
+	}
+	shown, cursor, _ := in.layout(fieldWidth(taskFields[taskProject], width))
+	value = styleText.Render(shown) + choiceGap
+	room := width - formValueCol - ansi.StringWidth(shown) - len(choiceGap)
+	matches := matchProjects(in.value, m.config)
+	if len(matches) == 0 {
+		return value + styleMuted.Render("no match"), cursor
+	}
+	options := make([]string, len(matches))
+	for i, j := range matches {
+		options[i] = projectOption(m.config[j])
+	}
+	return value + choices(options, slices.Index(matches, f.project), room), cursor
+}
+
+// projectOption names a project in the task form: prefix, then name.
+func projectOption(p store.Project) string { return p.Prefix + " " + p.Name }
 
 // fit truncates s to width columns with an ellipsis, then pads it with
 // spaces to exactly width columns.

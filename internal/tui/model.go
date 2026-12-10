@@ -97,7 +97,7 @@ type loadedMsg struct {
 type wroteMsg struct {
 	err    error
 	create bool       // the write was the form's create
-	task   store.Task // the created task
+	task   store.Task // the created task, for the task form
 	launch taskKey    // the launched task; zero for other actions
 	resume taskKey    // the task whose resume ran; zero for other actions
 	merged taskKey    // the task whose PR merge ran; zero for other actions
@@ -105,6 +105,10 @@ type wroteMsg struct {
 	// cleanErr its error. It shows in the work line, not the error line.
 	cleaned  taskKey
 	cleanErr error
+	// project is the added project and config the projects read back
+	// from config.yml, for the project form.
+	project string
+	config  []store.Project
 }
 
 // prState is the last PR check of a launched task.
@@ -263,8 +267,8 @@ type Model struct {
 
 // New returns the TUI model for the store. The project filter offers the
 // projects of cfg and of every task on disk; new tasks go to projects of
-// cfg only, and only their tasks launch. editor is the $EDITOR command
-// line; empty means DefaultEditor. A nil launcher refuses launches.
+// cfg or added with N, and only their tasks launch. editor is the $EDITOR
+// command line; empty means DefaultEditor. A nil launcher refuses launches.
 func New(s *store.Store, cfg store.Config, editor string, launcher Launcher) Model {
 	if strings.TrimSpace(editor) == "" {
 		editor = DefaultEditor
@@ -324,7 +328,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 	case tea.KeyPressMsg:
 		m.actionErr = nil
-		if m.form.open {
+		if m.form.open() {
 			cmd = m.formKey(msg)
 			m.scrollForm()
 			break
@@ -353,6 +357,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.move(1)
 		case "n":
 			m.openForm()
+		case "N":
+			m.form = form{kind: projectForm}
 		case "e":
 			cmd = m.editSelected()
 		case "enter":
@@ -373,8 +379,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case tea.PasteMsg:
-		if m.form.open && !m.form.busy {
+		if m.form.open() && !m.form.busy {
 			m.form.insert(msg.Content)
+			m.refilter()
 			m.scrollForm()
 		}
 	case tickMsg:
@@ -471,7 +478,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.create {
 			m.form.busy = false
-			if msg.err == nil {
+			switch {
+			case msg.err != nil:
+			case msg.project != "":
+				// Show the new project: it has no tasks yet, and n now
+				// preselects it.
+				m.form = form{}
+				m.config = msg.config
+				m.filter = msg.project
+				m.offset = 0
+			default:
 				m.form = form{}
 				m.selected = keyOf(msg.task)
 				if m.filter != "" && m.filter != msg.task.Project {
@@ -973,10 +989,10 @@ func editorCommand(editor, path string) *exec.Cmd {
 // openForm opens the new-task form for the status of the active view.
 func (m *Model) openForm() {
 	if len(m.config) == 0 {
-		m.actionErr = errors.New("no projects in config.yml: add one to create tasks")
+		m.actionErr = errors.New("no projects in config.yml: N adds one")
 		return
 	}
-	m.form = form{open: true, status: views[m.view].newStatus, project: m.preselectedProject()}
+	m.form = newTaskForm(views[m.view].newStatus, m.preselectedProject())
 }
 
 // preselectedProject returns the index in m.config of the filter's
@@ -1011,11 +1027,11 @@ func (m *Model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "enter":
 		return m.submitForm()
 	case "tab", "down":
-		f.focus = (f.focus + 1) % fieldCount
+		f.moveFocus(1)
 	case "shift+tab", "up":
-		f.focus = (f.focus + fieldCount - 1) % fieldCount
+		f.moveFocus(-1)
 	case "left", "right":
-		if f.focus != fieldProject {
+		if !f.field().picker {
 			f.moveCursor(key)
 			break
 		}
@@ -1023,43 +1039,113 @@ func (m *Model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 		if key == "left" {
 			delta = -1
 		}
-		n := len(m.config)
-		f.project = (f.project + delta + n) % n
+		m.cycleProject(delta)
 	case "alt+left", "alt+right", "alt+b", "alt+f":
 		f.moveCursor(key)
 	case "backspace":
 		f.deleteBack()
+		m.refilter()
 	default:
 		if msg.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModMeta|tea.ModSuper|tea.ModHyper) == 0 {
 			f.insert(msg.Text)
+			m.refilter()
 		}
 	}
 	return nil
 }
 
-// scrollForm stores where each text field of the form starts on screen,
-// so the next screen scrolls from there.
+// scrollForm stores where each field of the form starts on screen, so the
+// next screen scrolls from there.
 func (m *Model) scrollForm() {
 	width, _ := m.size()
-	for _, in := range []*input{&m.form.title, &m.form.description} {
-		_, _, in.start = in.layout(formTextWidth(width))
+	for i, fd := range m.form.kind.fields() {
+		in := &m.form.inputs[i]
+		_, _, in.start = in.layout(fieldWidth(fd, width))
 	}
 }
 
-// submitForm creates the task of the form in a command. The form stays
-// open, ignoring keys, until the create finishes.
-func (m *Model) submitForm() tea.Cmd {
+// refilter chooses the task form's project again after its filter text
+// changed: the best match, or, with no filter, the unfiltered choice.
+func (m *Model) refilter() {
 	f := &m.form
-	title := strings.TrimSpace(f.title.value)
+	if f.kind != taskForm || !f.field().picker {
+		return
+	}
+	if f.value(taskProject) == "" {
+		f.project = f.unfiltered
+		return
+	}
+	f.project = -1
+	if matches := matchProjects(f.inputs[taskProject].value, m.config); len(matches) > 0 {
+		f.project = matches[0]
+	}
+}
+
+// cycleProject moves the task form's project choice by delta among the
+// projects that match its filter, wrapping around.
+func (m *Model) cycleProject(delta int) {
+	f := &m.form
+	matches := matchProjects(f.inputs[taskProject].value, m.config)
+	if len(matches) == 0 {
+		return
+	}
+	i := max(slices.Index(matches, f.project), 0)
+	f.project = matches[(i+delta+len(matches))%len(matches)]
+	if f.value(taskProject) == "" {
+		f.unfiltered = f.project
+	}
+}
+
+// submitForm creates the task or project of the form in a command. The
+// form stays open, ignoring keys, until the create finishes.
+func (m *Model) submitForm() tea.Cmd {
+	if m.form.kind == projectForm {
+		return m.submitProject()
+	}
+	f := &m.form
+	title := f.value(taskTitle)
 	if title == "" {
 		m.actionErr = errors.New("title is required")
 		return nil
 	}
+	if f.project < 0 {
+		m.actionErr = fmt.Errorf("no project matches %q", f.value(taskProject))
+		return nil
+	}
 	f.busy = true
-	s, p, description, status := m.store, m.config[f.project], f.description.value, f.status
+	s, p, description, status := m.store, m.config[f.project], f.inputs[taskDescription].value, f.status
 	return func() tea.Msg {
 		t, err := s.Create(p, title, description, status)
 		return wroteMsg{err: err, create: true, task: t}
+	}
+}
+
+// submitProject adds the project of the form to config.yml in a command.
+func (m *Model) submitProject() tea.Cmd {
+	f := &m.form
+	p := store.Project{
+		Name:            f.value(projectName),
+		Repo:            f.value(projectRepo),
+		Prefix:          strings.ToUpper(f.value(projectPrefix)),
+		ClaudeConfigDir: f.value(projectClaudeDir),
+		PermissionMode:  f.value(projectPermissions),
+	}
+	switch {
+	case p.Name == "":
+		m.actionErr = errors.New("name is required")
+		return nil
+	case p.Repo == "":
+		m.actionErr = errors.New("repo is required")
+		return nil
+	}
+	f.busy = true
+	s := m.store
+	return func() tea.Msg {
+		cfg, err := s.AddProject(p)
+		if err != nil {
+			return wroteMsg{err: fmt.Errorf("add project %s: %w", p.Name, err), create: true}
+		}
+		return wroteMsg{create: true, project: p.Name, config: cfg.Projects}
 	}
 }
 
@@ -1191,16 +1277,22 @@ func (m Model) size() (width, height int) {
 }
 
 // Fixed rows around the list: tabs, filter, hints, rule and detail lines.
+// An open form takes the detail lines, and more when it has more fields.
 const (
 	headerRows  = 3
 	detailRows  = 4
-	chromeRows  = headerRows + 1 + detailRows
 	minListRows = 1
 )
 
+// bottomRows is the number of lines below the rule: the detail lines or
+// the open form.
+func (m Model) bottomRows() int {
+	return max(detailRows, len(m.form.kind.fields()))
+}
+
 func (m Model) listHeight() int {
 	_, h := m.size()
-	h -= chromeRows
+	h -= headerRows + 1 + m.bottomRows()
 	if m.errText() != "" {
 		h--
 	}
