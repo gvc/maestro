@@ -78,6 +78,11 @@ var keyCodes = map[string]rune{
 }
 
 func key(k string) tea.KeyPressMsg {
+	if rest, ok := strings.CutPrefix(k, "alt+"); ok {
+		msg := key(rest)
+		msg.Mod, msg.Text = tea.ModAlt, ""
+		return msg
+	}
 	if k == "shift+tab" {
 		return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 	}

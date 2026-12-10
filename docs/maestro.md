@@ -103,7 +103,7 @@ are kept.
 | `1` / `2` | anywhere | Tasks view (in progress, todo, and done tasks until cleaned up) / Backlog view |
 | `←` `→` | anywhere | project filter |
 | `↑` `↓` | anywhere | select a task |
-| `n` | anywhere | new task in the view's status (form: `tab` / `shift+tab` move, `←` `→` pick the project, `enter` create, `esc` cancel) |
+| `n` | anywhere | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor or pick the project, `alt+←` `alt+→` move by word, `enter` create, `esc` cancel) |
 | `enter` | todo or backlog task | launch |
 | `enter` | launched task | focus its agent tab, or resume a stopped agent |
 | `p` | launched task with a PR | open or focus the PR pane |

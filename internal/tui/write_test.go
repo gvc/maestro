@@ -108,9 +108,14 @@ func TestHintsListTheKeysOfTheSelectedTask(t *testing.T) {
 		t.Errorf("Backlog hints =\n%q\nwant\n%q", got, want)
 	}
 	m = press(t, m, "n")
-	want = "new backlog task · tab field  ←/→ project  enter create  esc cancel"
+	want = "new backlog task · tab field  ←/→ cursor  enter create  esc cancel"
 	if got := screen(m)[2]; got != want {
 		t.Errorf("form hints =\n%q\nwant\n%q", got, want)
+	}
+	m = press(t, m, "tab")
+	want = "new backlog task · tab field  ←/→ project  enter create  esc cancel"
+	if got := screen(m)[2]; got != want {
+		t.Errorf("project field hints =\n%q\nwant\n%q", got, want)
 	}
 }
 
@@ -253,8 +258,8 @@ func TestFormTakesListKeysAsText(t *testing.T) {
 	}
 	m, _ = update(t, m, tea.KeyPressMsg{Code: ' ', Text: " "})
 	m = typeText(t, m, "x")
-	if m.form.title != "q12nebt x" || m.view != 0 {
-		t.Errorf("title %q, view %d", m.form.title, m.view)
+	if m.form.title.value != "q12nebt x" || m.view != 0 {
+		t.Errorf("title %q, view %d", m.form.title.value, m.view)
 	}
 	_, cmd := update(t, m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if cmd == nil {
@@ -280,17 +285,108 @@ func TestFormFocusAndEditing(t *testing.T) {
 	m = press(t, m, "up")
 	m = typeText(t, m, "café👍🏽")
 	m = press(t, m, "backspace")
-	if m.form.title != "café" {
-		t.Errorf("backspace left %q", m.form.title)
+	if m.form.title.value != "café" {
+		t.Errorf("backspace left %q", m.form.title.value)
 	}
 	m, _ = update(t, m, tea.PasteMsg{Content: " line one\r\nline\ttwo\n"})
-	if m.form.title != "café line one line two " || m.form.description != "" {
-		t.Errorf("after paste: title %q, description %q", m.form.title, m.form.description)
+	if m.form.title.value != "café line one line two " || m.form.description.value != "" {
+		t.Errorf("after paste: title %q, description %q", m.form.title.value, m.form.description.value)
 	}
-	m = press(t, m, "right") // not on the project field: no change
+	m = press(t, m, "left", "alt+left") // on a text field: the cursor moves, not the project
 	if m.form.project != 0 {
-		t.Errorf("right on the title moved the project to %d", m.form.project)
+		t.Errorf("left on the title moved the project to %d", m.form.project)
 	}
+	m = press(t, m, "down", "alt+right", "alt+left")
+	if m.form.project != 0 {
+		t.Errorf("alt+arrows on the project field moved the project to %d", m.form.project)
+	}
+}
+
+func TestFormCursorMoves(t *testing.T) {
+	s, cfg := fixture(t)
+	m := press(t, open(t, s, cfg, 80, 24), "n", "tab", "tab")
+	cursorAt := func(m Model, want int) {
+		t.Helper()
+		if c := m.View().Cursor; c == nil || c.X != formValueCol+want || c.Y != 22 {
+			t.Errorf("cursor = %+v, want column %d,22", c, formValueCol+want)
+		}
+	}
+	m = typeText(t, m, "fix the login")
+	m = press(t, m, "left", "left")
+	cursorAt(m, 11)
+	m = typeText(t, m, "X")
+	m = press(t, m, "right", "right", "right") // the third one stays at the end
+	m = typeText(t, m, "!")
+	if got := m.form.description.value; got != "fix the logXin!" {
+		t.Fatalf("after left, right and typing: %q", got)
+	}
+	m = press(t, m, "alt+left") // to the start of logXin
+	cursorAt(m, 8)
+	m = press(t, m, "backspace")
+	m = typeText(t, m, "-")
+	m = press(t, m, "alt+b", "alt+b", "alt+b") // Esc b, as some terminals send Option+←
+	cursorAt(m, 0)
+	m = press(t, m, "left") // stays at the start
+	m = press(t, m, "alt+right")
+	cursorAt(m, 3)
+	m = press(t, m, "alt+f", "right") // Esc f; then the cursor sits after the hyphen
+	m = typeText(t, m, "user ")
+	if got := m.form.description.value; got != "fix the-user logXin!" {
+		t.Errorf("after word moves and edits: %q", got)
+	}
+	if got := detail(m)[2]; got != "› Description  fix the-user logXin!" {
+		t.Errorf("description line = %q", got)
+	}
+	cursorAt(m, 13)
+	m = press(t, m, "up", "up") // the title keeps its own cursor
+	m = typeText(t, m, "T")
+	m = press(t, m, "left")
+	if c := m.View().Cursor; c == nil || c.X != formValueCol || c.Y != 20 {
+		t.Errorf("title cursor = %+v, want %d,20", c, formValueCol)
+	}
+}
+
+func TestFormLongFieldFollowsTheCursor(t *testing.T) {
+	s, cfg := fixture(t)
+	const width = 40 // 24 columns of text
+	m := press(t, open(t, s, cfg, width, 12), "n")
+	m = typeText(t, m, "alpha bravo charlie delta echo foxtrot golf")
+	cursor := func(m Model) int {
+		t.Helper()
+		c := m.View().Cursor
+		if c == nil {
+			t.Fatal("no cursor")
+		}
+		return c.X - formValueCol
+	}
+	if got, want := detail(m)[0], "› Title        …delta echo foxtrot golf"; got != want {
+		t.Errorf("at the end:\n%q\nwant\n%q", got, want)
+	}
+	if got := cursor(m); got != 24 {
+		t.Errorf("cursor at %d, want 24", got)
+	}
+	m = press(t, m, "alt+left", "alt+left", "alt+left") // to "echo", still on screen
+	if got, want := detail(m)[0], "› Title        …delta echo foxtrot golf"; got != want {
+		t.Errorf("the text moved under the cursor:\n%q\nwant\n%q", got, want)
+	}
+	if got := cursor(m); got != 7 {
+		t.Errorf("cursor at %d, want 7", got)
+	}
+	m = press(t, m, "alt+left", "alt+left", "alt+left", "alt+left") // to the start
+	if got, want := detail(m)[0], "› Title        alpha bravo charlie del…"; got != want {
+		t.Errorf("at the start:\n%q\nwant\n%q", got, want)
+	}
+	if got := cursor(m); got != 0 {
+		t.Errorf("cursor at %d, want 0", got)
+	}
+	m = press(t, m, "alt+right", "alt+right", "alt+right", "alt+right") // past "delta"
+	if got, want := detail(m)[0], "› Title        …a bravo charlie delta …"; got != want {
+		t.Errorf("after delta:\n%q\nwant\n%q", got, want)
+	}
+	if got := cursor(m); got != 22 {
+		t.Errorf("cursor at %d, want 22", got)
+	}
+	checkWidths(t, m, width, 12)
 }
 
 func TestFormCursor(t *testing.T) {

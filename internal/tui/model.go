@@ -326,6 +326,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.actionErr = nil
 		if m.form.open {
 			cmd = m.formKey(msg)
+			m.scrollForm()
 			break
 		}
 		if m.confirm.open() {
@@ -374,6 +375,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		if m.form.open && !m.form.busy {
 			m.form.insert(msg.Content)
+			m.scrollForm()
 		}
 	case tickMsg:
 		return m, loadTasks(m.store, m.gen, true)
@@ -1013,16 +1015,20 @@ func (m *Model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "shift+tab", "up":
 		f.focus = (f.focus + fieldCount - 1) % fieldCount
 	case "left", "right":
-		if f.focus == fieldProject {
-			delta := 1
-			if key == "left" {
-				delta = -1
-			}
-			n := len(m.config)
-			f.project = (f.project + delta + n) % n
+		if f.focus != fieldProject {
+			f.moveCursor(key)
+			break
 		}
+		delta := 1
+		if key == "left" {
+			delta = -1
+		}
+		n := len(m.config)
+		f.project = (f.project + delta + n) % n
+	case "alt+left", "alt+right", "alt+b", "alt+f":
+		f.moveCursor(key)
 	case "backspace":
-		f.deleteLast()
+		f.deleteBack()
 	default:
 		if msg.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModMeta|tea.ModSuper|tea.ModHyper) == 0 {
 			f.insert(msg.Text)
@@ -1031,17 +1037,26 @@ func (m *Model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
+// scrollForm stores where each text field of the form starts on screen,
+// so the next screen scrolls from there.
+func (m *Model) scrollForm() {
+	width, _ := m.size()
+	for _, in := range []*input{&m.form.title, &m.form.description} {
+		_, _, in.start = in.layout(formTextWidth(width))
+	}
+}
+
 // submitForm creates the task of the form in a command. The form stays
 // open, ignoring keys, until the create finishes.
 func (m *Model) submitForm() tea.Cmd {
 	f := &m.form
-	title := strings.TrimSpace(f.title)
+	title := strings.TrimSpace(f.title.value)
 	if title == "" {
 		m.actionErr = errors.New("title is required")
 		return nil
 	}
 	f.busy = true
-	s, p, description, status := m.store, m.config[f.project], f.description, f.status
+	s, p, description, status := m.store, m.config[f.project], f.description.value, f.status
 	return func() tea.Msg {
 		t, err := s.Create(p, title, description, status)
 		return wroteMsg{err: err, create: true, task: t}

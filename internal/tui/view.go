@@ -155,9 +155,13 @@ func (m Model) hintsLine() string {
 		}
 		return styleText.Render(clean(text)) + styleMuted.Render(" · "+strings.Join([]string{yes, "n cancel"}, hintGap))
 	}
-	if m.form.open {
-		return styleMuted.Render("new " + lookOf(m.form.status).word + " task · " +
-			strings.Join([]string{"tab field", "←/→ project", "enter create", "esc cancel"}, hintGap))
+	if f := m.form; f.open {
+		arrows := "←/→ cursor"
+		if f.focus == fieldProject {
+			arrows = "←/→ project"
+		}
+		return styleMuted.Render("new " + lookOf(f.status).word + " task · " +
+			strings.Join([]string{"tab field", arrows, "enter create", "esc cancel"}, hintGap))
 	}
 	keys := []string{"←→ project", "↑↓ select", "n new"}
 	if t, ok := m.selectedTask(); ok {
@@ -360,13 +364,18 @@ const (
 
 var fieldLabels = [fieldCount]string{"Title", "Project", "Description"}
 
+// formTextWidth is the width of a text field's value on a screen of the
+// given width, less one cell for the cursor after the text.
+func formTextWidth(width int) int {
+	return max(width-formValueCol-1, 1)
+}
+
 // formLines renders the new-task form in the detail area, one line per
-// field. x is the cursor column after the focused text, or -1 when the
+// field. x is the cursor column in the focused text field, or -1 when the
 // focus is on the project field.
 func (m Model) formLines(width int) (lines []string, x int) {
 	f := m.form
 	x = -1
-	avail := max(width-formValueCol-1, 1) // one cell for the cursor
 	for i := range fieldCount {
 		mark := " "
 		if i == f.focus {
@@ -381,33 +390,23 @@ func (m Model) formLines(width int) (lines []string, x int) {
 			}
 			line += strings.Join(names, choiceGap)
 		default:
-			value, placeholder := f.title, "required"
+			in, placeholder := f.title, "required"
 			if i == fieldDescription {
-				value, placeholder = f.description, "optional"
+				in, placeholder = f.description, "optional"
 			}
-			shown := tail(value, avail)
+			shown, cursor, _ := in.layout(formTextWidth(width))
 			if shown == "" {
 				line += styleMuted.Render(placeholder)
 			} else {
 				line += styleText.Render(shown)
 			}
 			if i == f.focus {
-				x = formValueCol + ansi.StringWidth(shown)
+				x = formValueCol + cursor
 			}
 		}
 		lines = append(lines, line)
 	}
 	return lines, x
-}
-
-// tail returns s when it fits in width columns, else its end after "…",
-// so the end of a long field stays next to the cursor.
-func tail(s string, width int) string {
-	w := ansi.StringWidth(s)
-	if w <= width {
-		return s
-	}
-	return ansi.TruncateLeft(s, w-width+1, ellipsis)
 }
 
 // fit truncates s to width columns with an ellipsis, then pads it with
