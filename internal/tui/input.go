@@ -33,6 +33,28 @@ func (in *input) deleteBack() {
 	in.pos = p
 }
 
+// deleteWordBack removes the text from where wordLeft stops to the cursor.
+func (in *input) deleteWordBack() {
+	end := in.pos
+	in.wordLeft()
+	in.value = in.value[:in.pos] + in.value[end:]
+}
+
+// deleteWordForward removes the text from the cursor to where wordRight
+// stops.
+func (in *input) deleteWordForward() {
+	start := in.pos
+	in.wordRight()
+	in.value = in.value[:start] + in.value[in.pos:]
+	in.pos = start
+}
+
+// home moves the cursor to the start of the value.
+func (in *input) home() { in.pos = 0 }
+
+// end moves the cursor to the end of the value.
+func (in *input) end() { in.pos = len(in.value) }
+
 // left moves the cursor back one grapheme.
 func (in *input) left() { in.pos = in.prev() }
 

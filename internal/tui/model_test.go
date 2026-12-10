@@ -75,12 +75,18 @@ func start(t *testing.T, m Model, width, height int) Model {
 var keyCodes = map[string]rune{
 	"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft, "right": tea.KeyRight,
 	"enter": tea.KeyEnter, "esc": tea.KeyEscape, "tab": tea.KeyTab, "backspace": tea.KeyBackspace,
+	"delete": tea.KeyDelete,
 }
 
 func key(k string) tea.KeyPressMsg {
 	if rest, ok := strings.CutPrefix(k, "alt+"); ok {
 		msg := key(rest)
 		msg.Mod, msg.Text = tea.ModAlt, ""
+		return msg
+	}
+	if rest, ok := strings.CutPrefix(k, "ctrl+"); ok {
+		msg := key(rest)
+		msg.Mod, msg.Text = tea.ModCtrl, ""
 		return msg
 	}
 	if k == "shift+tab" {

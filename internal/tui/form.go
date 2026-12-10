@@ -112,16 +112,27 @@ func (f *form) insert(s string) {
 	f.inputs[f.focus].insert(clean(newlines.Replace(s)))
 }
 
-// deleteBack removes the grapheme before the cursor of the focused field.
-func (f *form) deleteBack() {
-	f.inputs[f.focus].deleteBack()
+// erase deletes text of the focused field: backspace the grapheme before
+// the cursor, alt+backspace the word before it, alt+delete the word after
+// it. ctrl+w and alt+d are the word deletes of terminals that send
+// Option+Delete as ^W and Option+Fn+Delete as Esc d.
+func (f *form) erase(key string) {
+	in := &f.inputs[f.focus]
+	switch key {
+	case "backspace":
+		in.deleteBack()
+	case "alt+backspace", "ctrl+w":
+		in.deleteWordBack()
+	case "alt+delete", "alt+d":
+		in.deleteWordForward()
+	}
 }
 
 // moveCursor moves the cursor of the focused field: left and right by one
-// grapheme, alt+left and alt+right by one word. alt+b and alt+f are the
-// word moves of terminals that send Option+arrow as Esc b and Esc f. On
-// the project picker, left and right choose the project instead, so the
-// caller sends only the word moves.
+// grapheme, alt+left and alt+right by one word, ctrl+a and ctrl+e to the
+// start and the end. alt+b and alt+f are the word moves of terminals that
+// send Option+arrow as Esc b and Esc f. On the project picker, left and
+// right choose the project instead, so the caller sends only the others.
 func (f *form) moveCursor(key string) {
 	in := &f.inputs[f.focus]
 	switch key {
@@ -133,5 +144,9 @@ func (f *form) moveCursor(key string) {
 		in.wordLeft()
 	case "alt+right", "alt+f":
 		in.wordRight()
+	case "ctrl+a":
+		in.home()
+	case "ctrl+e":
+		in.end()
 	}
 }
