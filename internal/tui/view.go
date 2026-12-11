@@ -81,7 +81,8 @@ func (m Model) render() (string, *tea.Cursor) {
 		lines = append(lines, th.danger.Render(clean("error: "+msg)))
 	}
 	if m.help {
-		return fitScreen(append(lines, m.helpWindow(width)...), width), nil
+		lines = append(lines, m.helpWindow(width)...)
+		return fitScreen(m.drawFlights(lines, width), width), nil
 	}
 
 	list := m.listLines(width)
@@ -108,7 +109,7 @@ func (m Model) render() (string, *tea.Cursor) {
 	} else {
 		lines = append(lines, m.detailLines()...)
 	}
-	return fitScreen(lines, width), cursor
+	return fitScreen(m.drawFlights(lines, width), width), cursor
 }
 
 // fitScreen cuts each line to width and joins the lines into the screen.
@@ -135,14 +136,14 @@ func (m Model) helpWindow(width int) []string {
 func (m Model) tabsLine() string {
 	th := m.theme
 	tabs := make([]string, len(views))
-	for i, v := range views {
-		tabs[i] = th.choice(v.key+" "+v.name, i == m.view)
+	for i := range views {
+		tabs[i] = m.tab(i)
 	}
 	filter := th.muted.Render(allProjects)
 	if m.filter != "" {
 		filter = th.accent.Render(clean(m.filter))
 	}
-	line := strings.Join(tabs, choiceGap) + filterGap + th.muted.Render("/ ") + filter
+	line := strings.Join(tabs, tabGap) + filterGap + th.muted.Render("/ ") + filter
 	width, _ := m.size()
 	for _, hint := range []string{addProjectHint + choiceGap + helpHint, helpHint} {
 		if ansi.StringWidth(line)+len(choiceGap)+ansi.StringWidth(hint) <= width {
@@ -158,12 +159,41 @@ func (th theme) rightHint(line, hint string, width int) string {
 	return line + pad + th.muted.Render(hint)
 }
 
+// tab renders the label of view i, padded like a tmux window: in the tab
+// look when active, muted otherwise. While a done task lands on the Done
+// tab, that tab takes the badge look, then the tab look as it fades.
+func (m Model) tab(i int) string {
+	th := m.theme
+	label := tabLabel(views[i])
+	switch {
+	case i == doneView && m.landing > landingFade:
+		return th.badge.Render(label)
+	case i == m.view, i == doneView && m.landing > 0:
+		return th.tab.Render(label)
+	}
+	return th.muted.Render(label)
+}
+
+// tabLabel is the text of a view's tab: its key and name, with a space of
+// padding on each side.
+func tabLabel(v view) string { return " " + v.key + " " + v.name + " " }
+
+// tabSpan returns the first column and the width of view i's tab.
+func tabSpan(i int) (x, w int) {
+	for _, v := range views[:i] {
+		x += ansi.StringWidth(tabLabel(v)) + len(tabGap)
+	}
+	return x, ansi.StringWidth(tabLabel(views[i]))
+}
+
 const (
 	addProjectHint = "N new project"
 	// allProjects names the empty project filter.
 	allProjects = "all projects"
+	// tabGap separates the tabs, after their padding.
+	tabGap = " "
 	// filterGap sets the project filter apart from the tabs.
-	filterGap = "   "
+	filterGap = "  "
 )
 
 const choiceGap = "  "
@@ -200,7 +230,8 @@ func (th theme) choices(entries []string, active, width int) string {
 	return strings.Join(parts, choiceGap)
 }
 
-// choice renders a tab or filter entry: accent when active, muted otherwise.
+// choice renders an entry of the project field: accent when active, muted
+// otherwise.
 func (th theme) choice(s string, active bool) string {
 	if active {
 		return th.accent.Render(s)

@@ -121,17 +121,17 @@ func TestKeyHelpScrollsWhenItDoesNotFit(t *testing.T) {
 
 func TestTabsRowShowsTheHelpKey(t *testing.T) {
 	s, cfg := fixture(t)
-	tabs := "1 Tasks  2 Backlog  3 Done  4 Stats   / all projects"
+	tabs := viewTabs + "/ all projects"
 	both := addProjectHint + "  " + helpHint
 	tests := []struct {
 		width int
 		want  string
 	}{
 		{80, tabsRow("all projects", 80)},
-		{75, tabs + "  " + both},
-		{74, tabs + strings.Repeat(" ", 74-len(tabs)-len(helpHint)) + helpHint},
-		{60, tabs + "  " + helpHint},
-		{59, tabs},
+		{79, tabs + "  " + both},
+		{78, tabs + strings.Repeat(" ", 78-len(tabs)-len(helpHint)) + helpHint},
+		{64, tabs + "  " + helpHint},
+		{63, tabs},
 	}
 	for _, tt := range tests {
 		m := open(t, s, cfg, tt.width, 24)

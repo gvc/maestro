@@ -25,7 +25,8 @@ func settle(t *testing.T, m Model, cmd tea.Cmd) Model {
 
 // run runs cmd, the commands of a batch, and the commands that follow
 // each message, until none is left. With timer false, a refresh-timer read
-// fails the test; with timer true, a timer that fires is dropped.
+// fails the test; with timer true, a timer that fires is dropped. The
+// first frame of the done animation plays the rest of it at once.
 func run(t *testing.T, m Model, cmd tea.Cmd, timer bool) Model {
 	t.Helper()
 	queue := []tea.Cmd{cmd}
@@ -47,6 +48,12 @@ func run(t *testing.T, m Model, cmd tea.Cmd, timer bool) Model {
 			if timer {
 				continue
 			}
+		case frameMsg:
+			// The done animation plays to its end at once.
+			for m.animating() {
+				m, _ = update(t, m, msg)
+			}
+			continue
 		case loadedMsg:
 			if msg.tick && !timer {
 				t.Fatal("a write started a second refresh timer")
