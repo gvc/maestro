@@ -121,13 +121,14 @@ func TestKeyHelpScrollsWhenItDoesNotFit(t *testing.T) {
 
 func TestTabsRowShowsTheHelpKey(t *testing.T) {
 	s, cfg := fixture(t)
+	tabs := "1 Tasks  2 Backlog  3 Stats"
 	tests := []struct {
 		width int
 		want  string
 	}{
-		{80, "1 Tasks  2 Backlog" + strings.Repeat(" ", 80-18-6) + "? keys"},
-		{26, "1 Tasks  2 Backlog  ? keys"},
-		{25, "1 Tasks  2 Backlog"},
+		{80, tabs + strings.Repeat(" ", 80-len(tabs)-len(helpHint)) + helpHint},
+		{35, tabs + "  " + helpHint},
+		{34, tabs},
 	}
 	for _, tt := range tests {
 		m := open(t, s, cfg, tt.width, 24)
@@ -146,5 +147,22 @@ func TestQuestionMarkTypesInForm(t *testing.T) {
 	}
 	if m.help {
 		t.Error("? in the form opened the help")
+	}
+}
+
+func TestKeyHelpFromTheStatsView(t *testing.T) {
+	p := openStats(t, &fakeUsage{reports: statsReports()}, 80, 24)
+	statsHints := screen(p.Model)[2]
+	p = p.press(t, "?")
+	if got, want := screen(p.Model)[2], "keys · esc close"; got != want {
+		t.Errorf("hints = %q, want %q", got, want)
+	}
+	if got := screen(p.Model)[3]; !helpTitle.MatchString(got) {
+		t.Errorf("first help line = %q, want the two column titles", got)
+	}
+	checkWidths(t, p.Model, 80, 24)
+	p = p.press(t, "esc")
+	if got := screen(p.Model)[2]; got != statsHints {
+		t.Errorf("after esc: hints = %q, want the Stats hints %q", got, statsHints)
 	}
 }

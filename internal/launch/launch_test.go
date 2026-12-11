@@ -127,7 +127,7 @@ func TestLaunchCreatesWorktreeRecordAndAgent(t *testing.T) {
 	wantNew := []string{
 		"new", "-c", wt, "--window=MAE-1 Fix the login redirect", "--json", "maestro", "--",
 		"env", "MAESTRO_HOME=" + e.store.Home, "CLAUDE_CONFIG_DIR=/Users/dev/.claude-work",
-		e.claude.Path, "--session-id", saved.SessionID, "--settings", string(settings), prompt,
+		e.claude.Path, "--session-id", saved.SessionID, "--settings", string(settings), "--model", "opus", prompt,
 	}
 	if len(calls) != 2 || !reflect.DeepEqual(calls[0], []string{"ls", "--json"}) || !reflect.DeepEqual(calls[1], wantNew) {
 		t.Fatalf("rex calls:\n got %q\nwant [ls --json] %q", calls, wantNew)
@@ -139,7 +139,7 @@ func TestLaunchCreatesWorktreeRecordAndAgent(t *testing.T) {
 		t.Fatalf("claude ran %d times, want 1", len(runs))
 	}
 	run := runs[0]
-	wantArgs := []string{"--session-id", saved.SessionID, "--settings", string(settings), prompt}
+	wantArgs := []string{"--session-id", saved.SessionID, "--settings", string(settings), "--model", "opus", prompt}
 	if !reflect.DeepEqual(run.Args, wantArgs) {
 		t.Errorf("claude argv =\n%q\nwant\n%q", run.Args, wantArgs)
 	}
@@ -155,8 +155,9 @@ func TestLaunchCreatesWorktreeRecordAndAgent(t *testing.T) {
 	}
 }
 
-func TestLaunchPermissionModeAndNoConfigDir(t *testing.T) {
+func TestLaunchModelPermissionModeAndNoConfigDir(t *testing.T) {
 	e := newEnv(t)
+	e.project.Model = "sonnet"
 	e.project.PermissionMode = "acceptEdits"
 	task := e.task(t, "Someday", "", store.StatusBacklog)
 	// A session labelled maestro exists: the tab opens in it.
@@ -177,8 +178,8 @@ func TestLaunchPermissionModeAndNoConfigDir(t *testing.T) {
 		t.Fatalf("claude ran %d times", len(runs))
 	}
 	args := runs[0].Args
-	if len(args) != 7 || args[4] != "--permission-mode" || args[5] != "acceptEdits" {
-		t.Errorf("claude argv = %q, want --permission-mode acceptEdits before the prompt", args)
+	if len(args) != 9 || args[4] != "--model" || args[5] != "sonnet" || args[6] != "--permission-mode" || args[7] != "acceptEdits" {
+		t.Errorf("claude argv = %q, want --model sonnet --permission-mode acceptEdits before the prompt", args)
 	}
 	if v, ok := runs[0].Env["CLAUDE_CONFIG_DIR"]; ok {
 		t.Errorf("CLAUDE_CONFIG_DIR = %q, want it unset", v)
@@ -504,7 +505,9 @@ Look at auth/redirect.go.
 Work rules:
 - Work in this worktree, on the branch dev/mae-12-fix-the-login-redirect.
 - Open a pull request only when you are asked for new work, such as a code or docs change. Open at most one pull request for this task.
-- For a question, a review or an investigation, answer without a pull request. If the scena command is available, write the answer as an HTML page outside this worktree and open it with: scena open <file>
+- For a question, a review or an investigation, answer without a pull request. Write the answer as an HTML page outside this worktree and show it for review.
+- To show a page, a document or another artifact for review, use scena when the scena command is available: scena open <file>. Without scena, publish it as a Claude artifact. Markdown files meant to be committed are not for review: commit them.
+- To open a web page, use terminal-browser when the terminal-browser command is available: terminal-browser new-tab <url or file>. Without terminal-browser, use the default browser. With both commands, open the review with scena open --no-browser --json <file>, then open its launcher_url with terminal-browser new-tab.
 - Commits and the pull request must not show that maestro tracks this work. Keep the task ID and the maestro commands out of their titles, messages, description and comments: write "Fix the login redirect", not "Fix the login redirect (MAE-12)".
 - When you finish a checklist item, tick it: '/opt/maestro tools/maestro' check MAE-12 <item number>
 - When the pull request is open, comment a short summary with its link: '/opt/maestro tools/maestro' comment MAE-12 "<summary and link>"

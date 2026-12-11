@@ -22,9 +22,9 @@ type helpSection struct {
 var helpColumns = [][]helpSection{
 	{
 		{"Task list", []keyHelp{
-			{"1 2", "Tasks view, Backlog view"},
+			{"1 2 3", "Tasks, Backlog, Stats"},
 			{"← →", "project filter"},
-			{"↑ ↓, k j", "select a task"},
+			{"↑ ↓, k j", "select a task, or scroll"},
 			{"n", "new task"},
 			{"N", "new project"},
 			{"enter", "launch, focus or resume"},

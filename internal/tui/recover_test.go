@@ -432,8 +432,8 @@ func TestRecoveryWithGitAndRex(t *testing.T) {
 	if got := runs[1].Args[:2]; !reflect.DeepEqual(got, []string{"--resume", rec.SessionID}) || runs[1].Dir != rec.Worktree {
 		t.Errorf("resumed claude: argv %q in %s, want --resume %s in %s", runs[1].Args, runs[1].Dir, rec.SessionID, rec.Worktree)
 	}
-	if slices.Contains(runs[1].Args, "--session-id") || len(runs[1].Args) != 4 {
-		t.Errorf("resumed claude argv = %q, want --resume, the settings and no prompt", runs[1].Args)
+	if slices.Contains(runs[1].Args, "--session-id") || len(runs[1].Args) != 6 {
+		t.Errorf("resumed claude argv = %q, want --resume, the settings, the model and no prompt", runs[1].Args)
 	}
 	saved, err := s.GetLaunch("maestro", "MAE-1")
 	if err != nil {

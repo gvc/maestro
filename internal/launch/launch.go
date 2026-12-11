@@ -124,9 +124,14 @@ func (l *Launcher) Launch(ctx context.Context, p store.Project, id string) (stor
 	return rec, l.Store.SetStatus(id, store.StatusInProgress)
 }
 
+// DefaultModel is the Claude model of agents whose project sets none. It
+// is an alias, so agents get the latest Opus model.
+const DefaultModel = "opus"
+
 // agentArgs returns the absolute path of claude and the arguments every
 // agent of task id gets after its session arguments: the hook settings,
-// and the permission mode when p sets one.
+// the model (p's, else DefaultModel), and the permission mode when p sets
+// one.
 func (l *Launcher) agentArgs(p store.Project, id string) (string, []string, error) {
 	claudePath, err := l.claudePath()
 	if err != nil {
@@ -136,7 +141,11 @@ func (l *Launcher) agentArgs(p store.Project, id string) (string, []string, erro
 	if err != nil {
 		return "", nil, err
 	}
-	args := []string{"--settings", string(settings)}
+	model := p.Model
+	if model == "" {
+		model = DefaultModel
+	}
+	args := []string{"--settings", string(settings), "--model", model}
 	if p.PermissionMode != "" {
 		args = append(args, "--permission-mode", p.PermissionMode)
 	}
@@ -165,7 +174,8 @@ func (l *Launcher) claudePath() (string, error) {
 	return filepath.Abs(path)
 }
 
-// Focus shows the tab of a launched task in the Rex app.
+// Focus shows the tab of a launched task in the Rex app that shows
+// maestro (see rex.Client.Focus).
 func (l *Launcher) Focus(ctx context.Context, rec store.Launch) error {
 	if rec.Rex.Tab == "" {
 		return fmt.Errorf("%s: the launch record has no Rex tab: %s", rec.ID, l.Store.LaunchPath(rec.Project, rec.ID))

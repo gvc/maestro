@@ -1,6 +1,7 @@
 // Package tui is maestro's terminal interface: the Tasks and Backlog views
 // over the task store, where the user creates, moves, edits, launches and
-// resumes tasks, merges their pull requests, and marks them done.
+// resumes tasks, merges their pull requests, and marks them done, and the
+// Stats view of the tokens and cost of each project's Claude Code sessions.
 package tui
 
 import (
@@ -39,10 +40,11 @@ const AgentInterval = 5 * time.Second
 const agentStopped store.AgentState = "stopped"
 
 // view is one tab of the TUI: the task statuses it shows, one group per
-// status, top to bottom.
+// status, top to bottom, or the stats.
 type view struct {
 	key    string
 	name   string
+	stats  bool // the Stats view: no tasks, the token use of the projects
 	groups []store.Status
 	// newStatus is the status of a task created in this view.
 	newStatus store.Status
@@ -67,6 +69,7 @@ var views = []view{
 		newStatus: store.StatusBacklog,
 		moveKey:   "t", moveFrom: store.StatusBacklog, moveTo: store.StatusTodo,
 	},
+	{key: "3", name: "Stats", stats: true},
 }
 
 // DefaultEditor opens task files when $EDITOR is empty.
@@ -214,6 +217,12 @@ type Model struct {
 	editor      string
 	execProcess execFunc
 	launcher    Launcher
+	// usage reads the transcripts of the Stats view; claudeDir is the
+	// Claude config folder of projects that set none.
+	usage         UsageReader
+	claudeDir     string
+	stats         statsState
+	statsInterval time.Duration
 	// theme is the Midori mode that matches the terminal background:
 	// dark until the terminal reports a light one.
 	theme theme
@@ -290,6 +299,7 @@ func New(s *store.Store, cfg store.Config, editor string, launcher Launcher) Mod
 		theme:         newTheme(true),
 		prInterval:    PRInterval,
 		agentInterval: AgentInterval,
+		statsInterval: StatsInterval,
 		now:           time.Now,
 	}
 }
@@ -410,6 +420,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.setView(i)
 				}
 			}
+			cmd = m.readStats()
 		}
 	case tea.PasteMsg:
 		if m.form.open() && !m.form.busy {
@@ -444,7 +455,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return !launched // cleaned up: a new record starts afresh
 		})
 		m.reselect(m.selIndex)
-		cmd = tea.Batch(cmd, m.checkPRs(), m.checkAgents(), m.startCleanups())
+		cmd = tea.Batch(cmd, m.checkPRs(), m.checkAgents(), m.startCleanups(), m.readStats())
+	case statsMsg:
+		m.stats.reports, m.stats.err = msg.reports, msg.err
+		m.stats.reading, m.stats.read = false, true
 	case checksMsg:
 		checks := maps.Clone(m.checks)
 		if checks == nil {
@@ -515,11 +529,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case msg.err != nil:
 			case msg.project != "":
 				// Show the new project: it has no tasks yet, and n now
-				// preselects it.
+				// preselects it. Its stats are read at the next refresh.
 				m.form = form{}
 				m.config = msg.config
 				m.filter = msg.project
 				m.offset = 0
+				m.stats.at = time.Time{}
 			default:
 				m.form = form{}
 				m.selected = keyOf(msg.task)
@@ -1019,8 +1034,12 @@ func editorCommand(editor, path string) *exec.Cmd {
 	return exec.Command("sh", "-c", editor+` "$1"`, "sh", path)
 }
 
-// openForm opens the new-task form for the status of the active view.
+// openForm opens the new-task form for the status of the active view. The
+// Stats view has none.
 func (m *Model) openForm() {
+	if views[m.view].stats {
+		return
+	}
 	if len(m.config) == 0 {
 		m.actionErr = errors.New("no projects in config.yml: N adds one")
 		return
@@ -1320,7 +1339,13 @@ func (m *Model) reselect(fallback int) {
 	m.selected, m.selIndex = keyOf(rows[i]), i
 }
 
+// move moves the selection by delta rows, or, in the Stats view, scrolls
+// the table by delta lines.
 func (m *Model) move(delta int) {
+	if views[m.view].stats {
+		m.offset += delta
+		return
+	}
 	m.reselect(m.selIndex)
 	rows := m.rows()
 	if len(rows) == 0 {
@@ -1410,15 +1435,21 @@ func (m Model) helpRows() int {
 }
 
 // clampScroll moves the list window so the selected row is visible, with
-// its group heading when it is the first row of its group. The key help
-// scrolls no further than its last line.
+// its group heading when it is the first row of its group. In the Stats
+// view, it keeps the window inside the table. The key help scrolls no
+// further than its last line.
 func (m *Model) clampScroll() {
 	if m.help {
 		width, _ := m.size()
 		m.helpTop = max(min(m.helpTop, len(m.theme.helpLines(width))-m.helpRows()), 0)
 	}
-	sel, total := m.listLayout()
 	h := m.listHeight()
+	if views[m.view].stats {
+		width, _ := m.size()
+		m.offset = max(min(m.offset, len(m.statsLines(width))-h), 0)
+		return
+	}
+	sel, total := m.listLayout()
 	if sel >= 0 {
 		top := sel
 		if sel > 0 && m.isFirstInGroup() {
