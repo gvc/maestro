@@ -49,11 +49,15 @@ type Comment struct {
 
 // Task is a parsed task file.
 type Task struct {
-	ID          string
-	Title       string
-	Status      Status
-	Project     string
-	Created     time.Time
+	ID      string
+	Title   string
+	Status  Status
+	Project string
+	Created time.Time
+	// Done is when the task became done, from the done key. For a done
+	// task without that key, written before maestro kept it, the store
+	// reads its file's modification time instead. Zero for other tasks.
+	Done        time.Time
 	Description string
 	Checklist   []ChecklistItem
 	Comments    []Comment
@@ -80,12 +84,14 @@ type frontMatter struct {
 	Status  string `yaml:"status"`
 	Project string `yaml:"project"`
 	Created string `yaml:"created"`
+	Done    string `yaml:"done"`
 }
 
 // Parse parses the content of the task file for id. The front matter holds
-// title, status, project and created; other keys are ignored. The body holds
-// the description, then a "## Checklist" section, then "## Comments", which
-// runs to the end of the file. A status outside Statuses is kept as written.
+// title, status, project, created and, for a done task, done; other keys are
+// ignored. The body holds the description, then a "## Checklist" section,
+// then "## Comments", which runs to the end of the file. A status outside
+// Statuses is kept as written.
 func Parse(id string, data []byte) (Task, error) {
 	fmStart, fmEnd, bodyStart, err := splitFrontMatter(data)
 	if err != nil {
@@ -105,6 +111,11 @@ func Parse(id string, data []byte) (Task, error) {
 	if fm.Created != "" {
 		if c, err := time.Parse(time.RFC3339, fm.Created); err == nil {
 			t.Created = c
+		}
+	}
+	if fm.Done != "" && t.Status == StatusDone {
+		if d, err := time.Parse(time.RFC3339, fm.Done); err == nil {
+			t.Done = d
 		}
 	}
 	parseBody(&t, string(data[bodyStart:]))

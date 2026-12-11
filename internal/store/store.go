@@ -118,6 +118,15 @@ func readTask(path, id, project string) (Task, error) {
 		return Task{}, err
 	}
 	t.Project = project
+	if t.Status == StatusDone && t.Done.IsZero() {
+		// Marked done before maestro wrote the done key: the last write
+		// of the file is the best guess.
+		info, err := os.Stat(path)
+		if err != nil {
+			return Task{}, err
+		}
+		t.Done = info.ModTime()
+	}
 	return t, nil
 }
 
@@ -233,21 +242,37 @@ func renderTask(title string, status Status, project string, created time.Time, 
 		return nil, err
 	}
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "---\ntitle: %s\nstatus: %s\nproject: %s\ncreated: %s\n---\n",
+	fmt.Fprintf(&b, "---\ntitle: %s\nstatus: %s\nproject: %s\ncreated: %s\n",
 		t, status, project, created.Format(time.RFC3339))
+	if status == StatusDone {
+		fmt.Fprintf(&b, "done: %s\n", created.Format(time.RFC3339))
+	}
+	b.WriteString("---\n")
 	if d := strings.TrimSpace(description); d != "" {
 		fmt.Fprintf(&b, "\n%s\n", d)
 	}
 	return b.Bytes(), nil
 }
 
-// SetStatus changes the status of the task. Only the status line changes.
+// SetStatus changes the status of the task. Only the status line changes,
+// except when the task becomes done: its done line then gets the time, so
+// the Done view knows how long to keep it. A task already done keeps its
+// done time.
 func (s *Store) SetStatus(id string, status Status) error {
 	if !status.Valid() {
 		return fmt.Errorf("invalid status %q", status)
 	}
+	now := s.now()
 	return s.update(id, func(raw []byte) ([]byte, error) {
-		return setField(raw, "status", string(status))
+		t, err := Parse(id, raw)
+		if err != nil {
+			return nil, err
+		}
+		out, err := setField(raw, "status", string(status))
+		if err != nil || status != StatusDone || t.Status == StatusDone {
+			return out, err
+		}
+		return setTime(out, "done", now)
 	})
 }
 

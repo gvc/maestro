@@ -267,7 +267,10 @@ func (m Model) hintsLine() string {
 	if views[m.view].stats {
 		return th.muted.Render(strings.Join([]string{"←→ project", "↑↓ scroll", "q quit"}, hintGap))
 	}
-	keys := []string{"←→ project", "↑↓ select", "n new"}
+	keys := []string{"←→ project", "↑↓ select"}
+	if views[m.view].newStatus != "" {
+		keys = append(keys, "n new")
+	}
 	if t, ok := m.selectedTask(); ok {
 		k := keyOf(t)
 		_, launched := m.launches[k]
@@ -325,6 +328,7 @@ func (m Model) listLines(width int) []string {
 		return []string{th.muted.Render("No tasks")}
 	}
 	cols := layout(width)
+	kept := views[m.view].kept
 	var lines []string
 	for _, g := range groups {
 		look := lookOf(g.status)
@@ -332,16 +336,20 @@ func (m Model) listLines(width int) []string {
 			" " + th.muted.Render(fmt.Sprint(len(g.tasks)))
 		lines = append(lines, heading)
 		for _, t := range g.tasks {
-			lines = append(lines, th.row(t, m.agentState(keyOf(t)), cols, keyOf(t) == m.selected))
+			date := t.Created
+			if kept {
+				date = t.Done
+			}
+			lines = append(lines, th.row(t, m.agentState(keyOf(t)), date, cols, keyOf(t) == m.selected))
 		}
 	}
 	return lines
 }
 
-// row renders one task and its agent state (empty when none) in fixed
-// columns. The selected row has the theme's surface background on every
-// cell and a bold title.
-func (th theme) row(t store.Task, a store.AgentState, cols columns, selected bool) string {
+// row renders one task, its agent state (empty when none) and date in
+// fixed columns. The selected row has the theme's surface background on
+// every cell and a bold title.
+func (th theme) row(t store.Task, a store.AgentState, date time.Time, cols columns, selected bool) string {
 	cell := func(s string, width int, style lipgloss.Style) string {
 		if selected {
 			style = style.Background(th.surface)
@@ -370,7 +378,7 @@ func (th theme) row(t store.Task, a store.AgentState, cols columns, selected boo
 		}
 	}
 	if cols.date > 0 {
-		b.WriteString(gap + cell(formatTime(t.Created, dateShort), cols.date, th.muted))
+		b.WriteString(gap + cell(formatTime(date, dateShort), cols.date, th.muted))
 	}
 	return b.String()
 }
@@ -389,8 +397,11 @@ func (m Model) detailLines() []string {
 	look := lookOf(t.Status)
 	sep := th.muted.Render(" · ")
 	meta := th.muted.Render(clean(t.ID)) + sep +
-		th.style(look.role).Render(look.glyph) + th.text.Render(" "+look.word) + sep +
-		th.muted.Render(clean(t.Project))
+		th.style(look.role).Render(look.glyph) + th.text.Render(" "+look.word)
+	if t.Status == store.StatusDone && !t.Done.IsZero() {
+		meta += th.muted.Render(" " + formatTime(t.Done, dateLong))
+	}
+	meta += sep + th.muted.Render(clean(t.Project))
 	if a := m.agentState(keyOf(t)); a != "" {
 		look := agentLook(a)
 		meta += sep + th.style(look.role).Render(look.glyph) + th.text.Render(" "+clean(look.word))

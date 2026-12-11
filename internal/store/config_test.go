@@ -3,6 +3,7 @@ package store
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseConfig(t *testing.T) {
@@ -15,6 +16,7 @@ func TestParseConfig(t *testing.T) {
   work-app:
     repo: /src/app
     prefix: APP
+    keep_done_days: 30
   9lives:
     repo: /src/9lives
 `
@@ -26,7 +28,7 @@ func TestParseConfig(t *testing.T) {
 		{Name: "9lives", Repo: "/src/9lives", Prefix: "LIV"},
 		{Name: "maestro", Repo: "/Users/u/code/maestro", Prefix: "MAE",
 			ClaudeConfigDir: "/Users/u/.claude-personal", PermissionMode: "acceptEdits", Model: "sonnet"},
-		{Name: "work-app", Repo: "/src/app", Prefix: "APP"},
+		{Name: "work-app", Repo: "/src/app", Prefix: "APP", KeepDoneDays: 30},
 	}
 	if len(cfg.Projects) != len(want) {
 		t.Fatalf("Projects = %+v", cfg.Projects)
@@ -56,6 +58,7 @@ func TestParseConfigErrors(t *testing.T) {
 		"unknown field":    {"projects:\n  a:\n    repo: /a\n    colour: red\n", "colour"},
 		"bad project name": {"projects:\n  ../x:\n    repo: /a\n", "name must match"},
 		"no letters":       {"projects:\n  \"123\":\n    repo: /a\n", "prefix"},
+		"negative keep":    {"projects:\n  a:\n    repo: /a\n    keep_done_days: -1\n", "keep_done_days"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -64,5 +67,14 @@ func TestParseConfigErrors(t *testing.T) {
 				t.Fatalf("err = %v; want one containing %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestKeepDone(t *testing.T) {
+	if got := (Project{}).KeepDone(); got != 7*24*time.Hour {
+		t.Errorf("default KeepDone = %v, want a week", got)
+	}
+	if got := (Project{KeepDoneDays: 30}).KeepDone(); got != 30*24*time.Hour {
+		t.Errorf("KeepDone of 30 days = %v", got)
 	}
 }

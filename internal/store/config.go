@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -35,6 +36,22 @@ type Project struct {
 	// Model is passed to Claude Code as --model. Empty means the launcher's
 	// default, opus.
 	Model string `yaml:"model"`
+	// KeepDoneDays is how many days a done task stays in the Done view.
+	// Zero means DefaultKeepDoneDays.
+	KeepDoneDays int `yaml:"keep_done_days"`
+}
+
+// DefaultKeepDoneDays is how many days a done task stays in the Done view
+// when its project sets no keep_done_days, or is not in config.yml.
+const DefaultKeepDoneDays = 7
+
+// KeepDone is how long a done task of the project stays in the Done view.
+func (p Project) KeepDone() time.Duration {
+	days := p.KeepDoneDays
+	if days <= 0 {
+		days = DefaultKeepDoneDays
+	}
+	return time.Duration(days) * 24 * time.Hour
 }
 
 // Config is the parsed config.yml.
@@ -103,6 +120,9 @@ func ParseConfig(data []byte, userHome string) (Config, error) {
 		p.Name = name
 		if p.Repo == "" {
 			return Config{}, fmt.Errorf("project %q: repo is required", name)
+		}
+		if p.KeepDoneDays < 0 {
+			return Config{}, fmt.Errorf("project %q: keep_done_days must not be negative", name)
 		}
 		p.Repo = expandHome(p.Repo, userHome)
 		p.ClaudeConfigDir = expandHome(p.ClaudeConfigDir, userHome)

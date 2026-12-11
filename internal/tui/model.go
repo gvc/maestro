@@ -1,7 +1,8 @@
 // Package tui is maestro's terminal interface: the Tasks and Backlog views
 // over the task store, where the user creates, moves, edits, launches and
-// resumes tasks, merges their pull requests, and marks them done, and the
-// Stats view of the tokens and cost of each project's Claude Code sessions.
+// resumes tasks, merges their pull requests, and marks them done, the Done
+// view of the tasks done lately, and the Stats view of the tokens and cost
+// of each project's Claude Code sessions.
 // A task moves between statuses, and, before it launches, between projects.
 package tui
 
@@ -43,20 +44,25 @@ const agentStopped store.AgentState = "stopped"
 // view is one tab of the TUI: the task statuses it shows, one group per
 // status, top to bottom, or the stats.
 type view struct {
-	key    string
-	name   string
-	stats  bool // the Stats view: no tasks, the token use of the projects
+	key   string
+	name  string
+	stats bool // the Stats view: no tasks, the token use of the projects
+	// kept is the Done view: the done tasks still in their project's keep
+	// period, the most recently done first.
+	kept   bool
 	groups []store.Status
-	// newStatus is the status of a task created in this view.
+	// newStatus is the status of a task created in this view; empty when
+	// the view creates none.
 	newStatus store.Status
 	// moveKey moves the selected task from moveFrom to moveTo.
 	moveKey          string
 	moveFrom, moveTo store.Status
 }
 
-// views are the tabs. A done task shows, in the Tasks view, only while it
+// views are the tabs. A done task shows in the Tasks view only while it
 // has a launch record: its cleanup is pending, running, or stopped at a
-// worktree with uncommitted work.
+// worktree with uncommitted work. It shows in the Done view for the keep
+// period of its project, with or without a record.
 var views = []view{
 	{
 		key: "1", name: "Tasks",
@@ -70,7 +76,8 @@ var views = []view{
 		newStatus: store.StatusBacklog,
 		moveKey:   "t", moveFrom: store.StatusBacklog, moveTo: store.StatusTodo,
 	},
-	{key: "3", name: "Stats", stats: true},
+	{key: "3", name: "Done", kept: true, groups: []store.Status{store.StatusDone}},
+	{key: "4", name: "Stats", stats: true},
 }
 
 // DefaultEditor opens task files when $EDITOR is empty.
@@ -1073,9 +1080,9 @@ func editorCommand(editor, path string) *exec.Cmd {
 }
 
 // openForm opens the new-task form for the status of the active view. The
-// Stats view has none.
+// Done and Stats views have none.
 func (m *Model) openForm() {
-	if views[m.view].stats {
+	if views[m.view].newStatus == "" {
 		return
 	}
 	if len(m.config) == 0 {
@@ -1345,25 +1352,47 @@ type group struct {
 }
 
 // groups returns the non-empty groups of the current view, in view order.
-// Inside a group, tasks keep the store order: project, then ID number.
+// Inside a group, tasks keep the store order: project, then ID number. The
+// Done view lists the most recently done first.
 func (m Model) groups() []group {
+	v := views[m.view]
 	var gs []group
-	for _, status := range views[m.view].groups {
+	for _, status := range v.groups {
 		g := group{status: status}
 		for _, t := range m.tasks {
 			if t.Status != status || (m.filter != "" && t.Project != m.filter) {
 				continue
 			}
-			if _, launched := m.launches[keyOf(t)]; status == store.StatusDone && !launched {
+			if status == store.StatusDone && !m.listsDone(t) {
 				continue
 			}
 			g.tasks = append(g.tasks, t)
+		}
+		if v.kept {
+			slices.SortStableFunc(g.tasks, func(a, b store.Task) int { return b.Done.Compare(a.Done) })
 		}
 		if len(g.tasks) > 0 {
 			gs = append(gs, g)
 		}
 	}
 	return gs
+}
+
+// listsDone reports whether the current view lists done task t: the Done
+// view while t is kept, the Tasks view while t has a launch record.
+func (m Model) listsDone(t store.Task) bool {
+	if views[m.view].kept {
+		return m.kept(t)
+	}
+	_, launched := m.launches[keyOf(t)]
+	return launched
+}
+
+// kept reports whether done task t is inside its project's keep period. A
+// project missing from config.yml keeps its tasks for the default period.
+func (m Model) kept(t store.Task) bool {
+	p, _ := m.project(t.Project)
+	return m.now().Sub(t.Done) < p.KeepDone()
 }
 
 // rows returns the selectable tasks in screen order.
