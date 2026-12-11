@@ -17,8 +17,8 @@ The loop:
 ```
 
 The binary has two entry points. The TUI (`maestro` with no arguments) is where you create, launch
-and watch tasks. The CLI (`maestro comment`, `check`, `done`, `hook`) is how agents and Claude Code
-hooks write back to a task. Both use the same files.
+and watch tasks, and where you see what their agents cost. The CLI (`maestro comment`, `check`,
+`done`, `hook`) is how agents and Claude Code hooks write back to a task. Both use the same files.
 
 Each agent is a Claude Code process in a Rex tab, and `gh` finds and merges the pull requests. No
 maestro process runs while the TUI is closed. Agents keep running in Rex, and the TUI rebuilds its view
@@ -108,10 +108,10 @@ are kept.
 
 | Key | Where | Action |
 |---|---|---|
-| `1` / `2` | anywhere | Tasks view (in progress, todo, and done tasks until cleaned up) / Backlog view |
+| `1` / `2` / `3` | anywhere | Tasks view (in progress, todo, and done tasks until cleaned up) / Backlog view / Stats view |
 | `←` `→` | anywhere | project filter |
-| `↑` `↓`, `k` `j` | anywhere | select a task |
-| `n` | anywhere | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `ctrl+a` `ctrl+e` jump to the start and the end, `alt+backspace` `alt+delete` delete the word before and after the cursor, `enter` create, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
+| `↑` `↓`, `k` `j` | anywhere | select a task; in the Stats view, scroll the table |
+| `n` | Tasks or Backlog view | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `ctrl+a` `ctrl+e` jump to the start and the end, `alt+backspace` `alt+delete` delete the word before and after the cursor, `enter` create, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
 | `N` | anywhere | new project in `config.yml` (form: name, repo, prefix, Claude config dir, permission mode; keys as in the task form) |
 | `enter` | todo or backlog task | launch |
 | `enter` | launched task | focus its agent tab, or resume a stopped agent |
@@ -265,6 +265,43 @@ record:
 
 The first start also runs PR checks (merged → done → cleanup) and any pending cleanups.
 
+### Stats
+
+`3` opens the Stats view. It shows the tokens and the cost of the Claude Code sessions of each
+project and of each Claude config folder:
+
+```
+Projects              Sessions   Input  Output  Cache write  Cache read  Tokens        Cost
+  maestro                   25    2.2k    1.3M         3.8M        136M    141M      $81.93
+  dotfiles                   6     314     97k         459k         12M     13M       $6.78
+Claude configs        Sessions   Input  Output  Cache write  Cache read  Tokens        Cost
+  ~/.claude-personal        29    2.5k    1.4M         4.2M        147M    153M      $88.14
+  ~/.claude                  2      60    8.6k          99k        857k    964k       $0.57
+Total                       31    2.5k    1.4M         4.3M        148M    154M      $88.71
+```
+
+- The numbers come from the transcripts that Claude Code writes under `<config folder>/projects/`,
+  subagent transcripts included. maestro reads the config folder of each project and the default
+  one: `$CLAUDE_CONFIG_DIR` of the TUI, else `~/.claude`.
+- A session counts for a project when it started in the project's repo or in a folder inside it,
+  such as a task worktree. Sessions that maestro did not launch count too. A session that started
+  in another folder does not count, even when it moved into the repo later.
+- A project row adds up the project's sessions in every config folder. A config row adds up the
+  sessions of all projects in that folder. With the filter on one project, the config rows split
+  that project's use, and the Total row goes away.
+- Input counts the input tokens that were neither read from the prompt cache nor written to it.
+  Tokens is the sum of the four token columns.
+- Rows go from the highest cost to the lowest. A narrow screen drops columns in this order: Input,
+  Sessions, Cache write, Cache read, Output.
+- Cost uses Anthropic's API list prices of 2026-11, kept in `internal/usage/price.go`: input,
+  output, 5-minute and 1-hour cache writes, and cache reads per model, twice the rates in fast
+  mode, and $10 per 1,000 web searches. A Claude subscription does not bill per token, so for a
+  subscription the cost is what the same use would cost on the API.
+- A model that has no price there shows below the table. Its tokens count, but its cost does not,
+  and the costs that leave it out start with `≥`.
+- The view reads the transcripts when it opens and every 10 seconds while it shows. maestro keeps
+  what it read, so each read after the first reads only the new lines.
+
 ### Theme
 
 The TUI uses Midori, the theme in `~/code/dotfiles` (`midori/midori.toml`). maestro cannot read
@@ -309,6 +346,9 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
 - `/clear` inside an agent starts a new Claude session; resume reopens the session in the record.
 - Resume does not close an old tab that still holds the PR pane.
 - The `waiting` state and the Rex `session.select` error were not seen in the live run.
+- Prices are part of the code. When Anthropic changes a price or adds a model, update
+  `internal/usage/price.go`.
+- The Stats view counts all time. It cannot show a day or a month alone.
 
 ## Decisions
 
@@ -321,7 +361,14 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
 - Agents write through the CLI (`comment`, `check`, `done`) and never edit task files.
 - v0 covers create, launch, live agent state, PR pane, merge and cleanup, with two views: Tasks and
   Backlog. Sessions, Today, Log, Stats, Settings and Linear are left out, because reporting needs
-  data that this loop produces first.
+  data that this loop produces first. The Stats view came after v0.
+- Stats come from Claude Code's transcripts. maestro's launch records and agent files are deleted
+  at cleanup, while transcripts stay, include sessions that maestro did not launch, and hold the
+  token counts of every API call.
+- A session belongs to the folder it started in: the first `cwd` in its transcript. maestro skips
+  the rest of a transcript from another folder, so a read covers only the projects' sessions.
+- maestro computes the cost from a price table, because transcripts carry token counts but no
+  cost.
 - Claude Code is the only agent. `CLAUDE_CONFIG_DIR` is set per project to keep separate Claude
   accounts apart.
 - Rex is the terminal. Rex cannot set a pane's environment, so maestro prefixes the command with

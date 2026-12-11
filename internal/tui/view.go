@@ -220,6 +220,9 @@ func (m Model) hintsLine() string {
 		keys = append(keys, "enter create", "esc cancel")
 		return th.muted.Render(name + " · " + strings.Join(keys, hintGap))
 	}
+	if views[m.view].stats {
+		return th.muted.Render(strings.Join([]string{"←→ project", "↑↓ scroll", "q quit"}, hintGap))
+	}
 	keys := []string{"←→ project", "↑↓ select", "n new"}
 	if t, ok := m.selectedTask(); ok {
 		k := keyOf(t)
@@ -264,6 +267,9 @@ const hintGap = "  "
 
 func (m Model) listLines(width int) []string {
 	th := m.theme
+	if views[m.view].stats {
+		return m.statsLines(width)
+	}
 	if !m.loaded {
 		return []string{th.muted.Render("Loading…")}
 	}
@@ -323,8 +329,11 @@ func (th theme) row(t store.Task, a store.AgentState, cols columns, selected boo
 }
 
 // detailLines renders the selected task: title, metadata, work line, last
-// comment.
+// comment. In the Stats view, it explains the table.
 func (m Model) detailLines() []string {
+	if views[m.view].stats {
+		return m.statsDetailLines()
+	}
 	th := m.theme
 	t, ok := m.selectedTask()
 	if !ok {
