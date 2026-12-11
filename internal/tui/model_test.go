@@ -223,7 +223,7 @@ func TestBacklogView(t *testing.T) {
 	}
 }
 
-func TestProjectFilterCycles(t *testing.T) {
+func TestProjectFilter(t *testing.T) {
 	s, cfg := fixture(t)
 	m := open(t, s, cfg, 80, 24)
 	if got, want := screen(m)[0], tabsRow("all projects", 80); got != want {
@@ -231,14 +231,14 @@ func TestProjectFilterCycles(t *testing.T) {
 	}
 	filterRaw := func(m Model) string { return strings.Split(m.View().Content, "\n")[0] }
 
-	m = press(t, m, "right")
+	m = filterTo(t, m, "maestro")
 	if !strings.Contains(filterRaw(m), m.theme.accent.Render("maestro")) {
 		t.Errorf("maestro is not the active filter: %q", filterRaw(m))
 	}
 	notOnScreen(t, m, "WOR-1")
 	indexOf(t, screen(m), "MAE-1 ")
 
-	m = press(t, m, "right")
+	m = filterTo(t, m, "quiet")
 	if got := screen(m)[2]; got != "No tasks" {
 		t.Errorf("quiet project: first list line = %q, want No tasks", got)
 	}
@@ -246,26 +246,22 @@ func TestProjectFilterCycles(t *testing.T) {
 		t.Errorf("quiet project: hints = %q, want no task keys", got)
 	}
 
-	m = press(t, m, "right")
+	m = filterTo(t, m, "workbench")
 	notOnScreen(t, m, "MAE-")
 	if sel := selectedLine(t, m); !strings.Contains(sel, "WOR-1") {
 		t.Errorf("workbench: selected = %q", sel)
 	}
 
-	m = press(t, m, "right") // wraps to All
+	m = press(t, m, "esc")
 	if got, want := screen(m)[0], tabsRow("all projects", 80); got != want {
-		t.Errorf("filter did not wrap to All: %q", got)
-	}
-	m = press(t, m, "left") // wraps back to the last project
-	if !strings.Contains(filterRaw(m), m.theme.accent.Render("workbench")) {
-		t.Errorf("left from All did not wrap to workbench: %q", filterRaw(m))
+		t.Errorf("esc did not show all projects: %q", got)
 	}
 }
 
 func TestFilterKeepsSelectionWhenVisible(t *testing.T) {
 	s, cfg := fixture(t)
 	m := press(t, open(t, s, cfg, 80, 24), "down", "down") // WOR-1
-	m = press(t, m, "left")                                // workbench
+	m = filterTo(t, m, "workbench")
 	if sel := selectedLine(t, m); !strings.Contains(sel, "WOR-1") {
 		t.Errorf("selected = %q, want WOR-1", sel)
 	}
@@ -440,7 +436,7 @@ func TestRefreshKeepsSelectedTask(t *testing.T) {
 		t.Errorf("after refresh selected = %q, want MAE-2", sel)
 	}
 	// The filter offers alpha, which has tasks but no config.
-	if got, want := press(t, m, "right"), tabsRow("alpha", 80); screen(got)[0] != want {
+	if got, want := filterTo(t, m, "alpha"), tabsRow("alpha", 80); screen(got)[0] != want {
 		t.Errorf("tabs line = %q, want %q", screen(got)[0], want)
 	}
 }

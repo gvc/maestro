@@ -24,7 +24,6 @@ var helpColumns = [][]helpSection{
 		{"Task list", []keyHelp{
 			{"1 2 3 4", "Tasks Backlog Done Stats"},
 			{"/", "filter by project"},
-			{"← →", "next or previous project"},
 			{"esc", "show all projects"},
 			{"↑ ↓, k j", "select a task, or scroll"},
 			{"n", "new task"},

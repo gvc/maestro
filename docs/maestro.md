@@ -118,7 +118,6 @@ the file a new name.
 |---|---|---|
 | `1` / `2` / `3` / `4` | anywhere | Tasks view (in progress, todo, and done tasks until cleaned up) / Backlog view / Done view / Stats view |
 | `/` | anywhere | filter by project (form: type to filter, `←` `→` pick, `enter` apply, `esc` cancel) |
-| `←` `→` | anywhere | next or previous project in the filter |
 | `esc` | anywhere | show all projects |
 | `↑` `↓`, `k` `j` | anywhere | select a task; in the Stats view, scroll the table |
 | `n` | Tasks or Backlog view | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `ctrl+a` `ctrl+e` jump to the start and the end, `alt+backspace` `alt+delete` delete the word before and after the cursor, `enter` create, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
@@ -176,7 +175,7 @@ filter applies to every view, the Stats view included, and stays when you switch
 - `enter` keeps the choice. With no match, `enter` shows an error and the form stays open.
 - `esc` closes the form and puts the filter back as it was.
 
-Outside a form, `esc` shows all projects, and `←` `→` step through the projects in name order.
+Outside a form, `esc` shows all projects.
 
 ### Other devices and computers
 
@@ -519,7 +518,8 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
   the file's modification time changes with each edit.
 - The project filter is a `/` form, not a row of every project. With many projects the row cut
   most names off, and `←` `→` took one step per project. The tabs row shows the choice, so the list
-  gets the row back. One filter covers every view, so a switch of view keeps the same project.
+  gets the row back. Only `/` changes the filter: without the row, `←` `→` would step through
+  projects that are not on screen. One filter covers every view, so a switch of view keeps the same project.
 - Adding a project appends text to `config.yml` instead of re-encoding the YAML, so comments and
   layout stay. maestro reads the result back and writes it only when it holds the old projects plus
   the new one.

@@ -148,7 +148,7 @@ func TestStatsShowsProjectsConfigsAndTotal(t *testing.T) {
 // and the total row goes.
 func TestStatsFilterSplitsAProjectByConfig(t *testing.T) {
 	p := openStats(t, &fakeUsage{reports: statsReports()}, 100, 24)
-	p = p.press(t, "right") // maestro
+	p.Model = filterTo(t, p.Model, "maestro")
 	want := []string{
 		"Projects                  Sessions   Input  Output  Cache write  Cache read  Tokens        Cost",
 		"  maestro                        4    1.2k     46k         2.3M         99M    101M      $62.25",
@@ -303,7 +303,7 @@ func TestStatsWithoutNumbers(t *testing.T) {
 
 	cfg.Projects = slices.DeleteFunc(cfg.Projects, func(p store.Project) bool { return p.Name == "workbench" })
 	m = pressRun(t, open(t, s, cfg, 100, 24).WithUsage(&fakeUsage{}, work), "4")
-	m = press(t, m, "left") // workbench: tasks on disk, no config
+	m = filterTo(t, m, "workbench") // tasks on disk, no config
 	if got, want := table(m)[0], "workbench is not in config.yml: it has no repo to read stats for"; got != want {
 		t.Errorf("project not in config = %q, want %q", got, want)
 	}

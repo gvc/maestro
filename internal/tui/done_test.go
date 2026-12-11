@@ -251,7 +251,7 @@ func TestCleanupNeedsAConfiguredProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := openWithLauncher(t, s, store.Config{Projects: []store.Project{maestro}}, f)
-	m = press(t, m, "right", "right") // workbench
+	m = filterTo(t, m, "workbench")
 	if got := workLine(m); !strings.HasPrefix(got, "dev/wor-1 · cleanup failed: project workbench is not in config.yml") {
 		t.Errorf("work line = %q", got)
 	}

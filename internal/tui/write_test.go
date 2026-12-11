@@ -191,7 +191,7 @@ func TestFormPreselectsProject(t *testing.T) {
 		t.Errorf("filter All: preselected %q, want the selected task's project", got)
 	}
 
-	m = press(t, open(t, s, cfg, 80, 24), "right", "right", "n") // filter quiet, no tasks
+	m = press(t, filterTo(t, open(t, s, cfg, 80, 24), "quiet"), "n") // no tasks
 	if got := formProject(m); got != "quiet" {
 		t.Errorf("filter quiet: preselected %q", got)
 	}
@@ -215,7 +215,7 @@ func TestFormPreselectsProject(t *testing.T) {
 func TestFormPreselectsFirstWhenFilterIsNotConfigured(t *testing.T) {
 	s, cfg := fixture(t)
 	cfg.Projects = cfg.Projects[1:] // quiet, workbench; maestro only on disk
-	m := press(t, open(t, s, cfg, 80, 24), "right", "n")
+	m := press(t, filterTo(t, open(t, s, cfg, 80, 24), "maestro"), "n")
 	if m.filter != "maestro" {
 		t.Fatalf("filter = %q", m.filter)
 	}
@@ -657,7 +657,7 @@ func TestMoveKeyBelongsToItsView(t *testing.T) {
 	if _, cmd := update(t, m, key("b")); cmd != nil {
 		t.Error("b in the Backlog view returned a command")
 	}
-	m = press(t, m, "right", "right") // quiet: no tasks
+	m = filterTo(t, m, "quiet") // no tasks
 	for _, k := range []string{"t", "e"} {
 		if _, cmd := update(t, m, key(k)); cmd != nil {
 			t.Errorf("%s with no selected task returned a command", k)

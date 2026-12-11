@@ -62,7 +62,7 @@ func TestDoneViewListsTheTasksDoneLately(t *testing.T) {
 		t.Error("n opened a form in the Done view")
 	}
 
-	m = press(t, m, "right") // maestro
+	m = filterTo(t, m, "maestro")
 	indexOf(t, screen(m), "✓ Done 2")
 	notOnScreen(t, m, "WOR-2")
 
@@ -73,7 +73,7 @@ func TestDoneViewListsTheTasksDoneLately(t *testing.T) {
 	notOnScreen(t, m, "MAE-6")
 
 	// The Tasks view still lists no done task without a launch record.
-	m = press(t, m, "1", "left")
+	m = press(t, m, "1", "esc")
 	for _, id := range []string{"MAE-4", "MAE-6", "WOR-2"} {
 		notOnScreen(t, m, id)
 	}

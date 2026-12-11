@@ -402,10 +402,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.openFilterForm()
 		case "esc":
 			m.setFilter("")
-		case "left":
-			m.cycleFilter(-1)
-		case "right":
-			m.cycleFilter(1)
 		case "up", "k":
 			m.move(-1)
 		case "down", "j":
@@ -1513,14 +1509,6 @@ func (m *Model) setView(i int) {
 	}
 	m.view, m.offset = i, 0
 	m.reselect(0)
-}
-
-// cycleFilter moves the project filter by delta, wrapping around. The
-// first entry, "", shows every project.
-func (m *Model) cycleFilter(delta int) {
-	filters := append([]string{""}, m.projects()...)
-	i := max(slices.Index(filters, m.filter), 0)
-	m.setFilter(filters[(i+delta+len(filters))%len(filters)])
 }
 
 // setFilter shows the tasks of project name only, or of every project when

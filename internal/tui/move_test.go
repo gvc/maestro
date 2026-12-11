@@ -51,7 +51,7 @@ func TestPKeyMovesATodoTaskToAnotherProject(t *testing.T) {
 
 func TestPKeyMovesABacklogTaskAndTheFilterFollows(t *testing.T) {
 	s, cfg := fixture(t)
-	m := press(t, open(t, s, cfg, 80, 24), "2", "right") // Backlog, maestro: MAE-3
+	m := filterTo(t, press(t, open(t, s, cfg, 80, 24), "2"), "maestro") // Backlog: MAE-3
 	m = press(t, m, "P")
 	if m.config[m.form.project].Name != "quiet" {
 		t.Errorf("preselected %q, want the first other project", m.config[m.form.project].Name)
