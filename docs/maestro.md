@@ -58,12 +58,15 @@ projects:
     prefix: MAE                        # optional; default: first 3 letters of the name, upper-cased
     claude_config_dir: ~/.claude-personal  # optional; empty: CLAUDE_CONFIG_DIR is not set
     permission_mode: acceptEdits       # optional; passed to claude as --permission-mode
+    model: sonnet                      # optional; passed to claude as --model; default: opus
 ```
 
 - Unknown keys are an error. Prefixes must be unique.
 - `claude_config_dir` empty and `claude_config_dir: ~/.claude` differ. With the second, Claude
   reads `.claude.json` inside that folder instead of `~/.claude.json`.
 - Without `permission_mode`, the agent follows your own Claude Code settings.
+- Without `model`, the agent runs Opus: maestro passes `--model opus`. A resumed agent gets the same
+  `--model`. `/model` inside the agent still switches the model for that session.
 - `MAESTRO_HOME` moves the whole home away from `~/.maestro`.
 - `N` in the TUI adds a project. maestro appends the entry at the end of `projects:`, indented like
   the entries above it, and keeps the rest of the file as it is. It creates the file when missing
@@ -325,6 +328,9 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
   `env K=V`.
 - maestro passes no permission flag by default and does not widen what an agent may do. A project
   opts in with `permission_mode`.
+- Agents run Opus by default, through `claude --model opus`. The flag sets the model before the
+  session starts. Typing `/model opus` into the tab as the first message would race Claude Code's
+  startup and the workspace-trust dialog. A project picks another model with `model`.
 - Claude Code hooks, passed with `--settings` at launch, report the agent state. Reading the
   terminal screen would break easily. User settings files are not edited.
 - A task becomes done in two ways: merge detection covers PR work, and `d` covers repos without PRs.

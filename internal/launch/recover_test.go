@@ -168,7 +168,7 @@ func TestResumeRunsClaudeWithTheRecordedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantArgs := []string{"--resume", launched.SessionID, "--settings", string(settings), "--permission-mode", "acceptEdits"}
+	wantArgs := []string{"--resume", launched.SessionID, "--settings", string(settings), "--model", "opus", "--permission-mode", "acceptEdits"}
 	calls := e.rex.Calls()
 	wantNew := append([]string{
 		"new", "-c", launched.Worktree, "--window=MAE-1 Fix the login redirect", "--json", "maestro", "--",
