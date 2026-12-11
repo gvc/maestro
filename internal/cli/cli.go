@@ -19,9 +19,10 @@ import (
 	"maestro/internal/rex"
 	"maestro/internal/store"
 	"maestro/internal/tui"
+	"maestro/internal/usage"
 )
 
-const usage = `usage:
+const usageText = `usage:
   maestro                          open the task list
   maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
   maestro check <ID> <N>           tick checklist item N of the task
@@ -49,7 +50,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(
 	case err == nil:
 		return exitOK
 	case errors.As(err, &uerr):
-		fmt.Fprintf(stderr, "maestro: %s\n%s", uerr.msg, usage)
+		fmt.Fprintf(stderr, "maestro: %s\n%s", uerr.msg, usageText)
 		return exitUsage
 	default:
 		fmt.Fprintf(stderr, "maestro: %s\n", err)
@@ -64,7 +65,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer, getenv func(string) s
 	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "help", "-h", "--help":
-		_, err := io.WriteString(stdout, usage)
+		_, err := io.WriteString(stdout, usageText)
 		return err
 	case "comment":
 		if len(rest) < 1 {
@@ -168,7 +169,8 @@ func runTUI(stdin io.Reader, stdout io.Writer, getenv func(string) string) error
 		Rex: &rex.Client{Caller: getenv(rex.PaneEnv)},
 		GH:  &gh.Client{}, Maestro: exe, User: userName(getenv),
 	}
-	return tui.Run(tui.New(s, cfg, getenv("EDITOR"), launcher), stdin, stdout)
+	m := tui.New(s, cfg, getenv("EDITOR"), launcher).WithUsage(&usage.Reader{}, usage.DefaultConfigDir(getenv))
+	return tui.Run(m, stdin, stdout)
 }
 
 // userName is the login name that starts branch names: $USER, else the
