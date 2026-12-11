@@ -22,8 +22,9 @@ type helpSection struct {
 var helpColumns = [][]helpSection{
 	{
 		{"Task list", []keyHelp{
-			{"1 2 3", "Tasks, Backlog, Stats"},
-			{"← →", "project filter"},
+			{"1 2 3 4", "Tasks Backlog Done Stats"},
+			{"/", "filter by project"},
+			{"esc", "show all projects"},
 			{"↑ ↓, k j", "select a task, or scroll"},
 			{"n", "new task"},
 			{"N", "new project"},
@@ -49,7 +50,7 @@ var helpColumns = [][]helpSection{
 			{"backspace", "delete a character"},
 			{"alt+backspace", "delete the word before"},
 			{"alt+delete", "delete the word after"},
-			{"enter", "create or move"},
+			{"enter", "create, move or apply"},
 			{"esc", "cancel"},
 		}},
 		{"Project field", []keyHelp{

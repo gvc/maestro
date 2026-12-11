@@ -362,3 +362,73 @@ func TestLoadConfig(t *testing.T) {
 		t.Fatalf("Project(maestro) = %+v, %v", p, ok)
 	}
 }
+
+func TestSetStatusDoneWritesTheDoneTime(t *testing.T) {
+	s := newTestStore(t)
+	path := putFixture(t, s, "maestro", "MAE-7", "hand-written.md")
+	before := readFile(t, path)
+
+	if err := s.SetStatus("MAE-7", StatusDone); err != nil {
+		t.Fatal(err)
+	}
+	after := readFile(t, path)
+	want := bytes.Replace(before, []byte("status: todo\n"), []byte("status: done\n"), 1)
+	want = bytes.Replace(want, []byte("label: Bug   # extra keys stay untouched\n---\n"),
+		[]byte("label: Bug   # extra keys stay untouched\ndone: 2026-12-08T18:30:00-03:00\n---\n"), 1)
+	if !bytes.Equal(after, want) {
+		t.Fatalf("done:\n%s\nwant\n%s", after, want)
+	}
+	task, err := s.Get("MAE-7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !task.Done.Equal(fixedNow) {
+		t.Errorf("Done = %v, want %v", task.Done, fixedNow)
+	}
+
+	// Done again, later: the task keeps the time it first became done.
+	later := fixedNow.Add(time.Hour)
+	s.Now = func() time.Time { return later }
+	if err := s.SetStatus("MAE-7", StatusDone); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, path); !bytes.Equal(got, want) {
+		t.Fatalf("done twice:\n%s", got)
+	}
+
+	// Out of done and back: the done line gets the new time. Out of done,
+	// the old line stays and means nothing.
+	if err := s.SetStatus("MAE-7", StatusInProgress); err != nil {
+		t.Fatal(err)
+	}
+	if task, err = s.Get("MAE-7"); err != nil || !task.Done.IsZero() {
+		t.Fatalf("in progress: Done = %v, %v", task.Done, err)
+	}
+	if err := s.SetStatus("MAE-7", StatusDone); err != nil {
+		t.Fatal(err)
+	}
+	got := string(readFile(t, path))
+	if !strings.Contains(got, "\ndone: 2026-12-08T19:30:00-03:00\n") || strings.Count(got, "\ndone:") != 1 {
+		t.Fatalf("done again:\n%s", got)
+	}
+}
+
+func TestDoneTaskWithoutDoneKeyUsesTheFileTime(t *testing.T) {
+	s := newTestStore(t)
+	path := putFixture(t, s, "maestro", "MAE-7", "hand-written.md")
+	data := bytes.Replace(readFile(t, path), []byte("status: todo\n"), []byte("status: done\n"), 1)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mtime := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(path, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := s.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 1 || !tasks[0].Done.Equal(mtime) {
+		t.Fatalf("Done = %v, want the file time %v", tasks[0].Done, mtime)
+	}
+}

@@ -242,13 +242,13 @@ func TestHintsWithAPR(t *testing.T) {
 	f := newPRFixture(t)
 	f.prs["maestro/MAE-2"] = pr12
 	p := openPR(t, f)
-	want := "←→ project  ↑↓ select  n new  enter focus  p pr  m merge  d done  e edit  q quit"
-	if got := screen(p.Model)[2]; got != want {
+	want := "/ project  ↑↓ select  n new  enter focus  p pr  m merge  d done  e edit  q quit"
+	if got := screen(p.Model)[1]; got != want {
 		t.Errorf("hints =\n%q\nwant\n%q", got, want)
 	}
 	f.prs["maestro/MAE-2"] = func() gh.PR { d := pr12; d.IsDraft = true; return d }()
 	p = p.later(t)
-	if got := screen(p.Model)[2]; strings.Contains(got, "m merge") || !strings.Contains(got, "p pr") {
+	if got := screen(p.Model)[1]; strings.Contains(got, "m merge") || !strings.Contains(got, "p pr") {
 		t.Errorf("draft hints = %q", got)
 	}
 	checkWidths(t, p.Model, 80, 24)
@@ -260,7 +260,7 @@ func TestMergeNeedsConfirmation(t *testing.T) {
 	p := openPR(t, f)
 
 	p = p.press(t, "m")
-	if got := screen(p.Model)[2]; got != "merge PR #12 with squash? · y merge  n cancel" {
+	if got := screen(p.Model)[1]; got != "merge PR #12 with squash? · y merge  n cancel" {
 		t.Errorf("question = %q", got)
 	}
 	for _, k := range []string{"n", "esc", "enter", "q"} {
@@ -321,7 +321,7 @@ func TestMergeRefusals(t *testing.T) {
 	if e := errLine(m); e != "error: MAE-2: PR #12 is merging" {
 		t.Errorf("m while merging: error line = %q", e)
 	}
-	if got := screen(m)[2]; strings.Contains(got, "m merge") {
+	if got := screen(m)[1]; strings.Contains(got, "m merge") {
 		t.Errorf("hints while merging = %q", got)
 	}
 }
@@ -414,7 +414,7 @@ func TestPRFlowWithGHAndRex(t *testing.T) {
 	if _, err := s.GetLaunch("maestro", "MAE-1"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("launch record: %v", err)
 	}
-	if got := screen(m.Model)[3]; got != "No tasks" {
+	if got := screen(m.Model)[2]; got != "No tasks" {
 		t.Errorf("first list line = %q, want the done task gone", got)
 	}
 	if e := errLine(m.Model); e != "" {

@@ -147,10 +147,12 @@ func notOnScreen(t *testing.T, m Model, substr string) {
 	}
 }
 
-// filterRow is the filter line at width: the entries, then the key that
-// adds a project at the right end.
-func filterRow(entries string, width int) string {
-	return entries + strings.Repeat(" ", width-len(entries)-len(addProjectHint)) + addProjectHint
+// tabsRow is the tabs line at width: the views, the project filter, then
+// the keys that add a project and open the key help at the right end.
+func tabsRow(filter string, width int) string {
+	line := "1 Tasks  2 Backlog  3 Done  4 Stats   / " + filter
+	hints := addProjectHint + "  " + helpHint
+	return line + strings.Repeat(" ", width-ansi.StringWidth(line)-len(hints)) + hints
 }
 
 func checkWidths(t *testing.T, m Model, width, height int) {
@@ -188,8 +190,8 @@ func TestTasksViewGroupsByStatus(t *testing.T) {
 	if !strings.HasPrefix(lines[0], "1 Tasks  2 Backlog") {
 		t.Errorf("tabs line = %q", lines[0])
 	}
-	if !strings.HasPrefix(lines[2], "←→ project") {
-		t.Errorf("hints line = %q", lines[2])
+	if !strings.HasPrefix(lines[1], "/ project") {
+		t.Errorf("hints line = %q", lines[1])
 	}
 	inProgress := indexOf(t, lines, "◐ In progress 1")
 	todo := indexOf(t, lines, "○ Todo 2")
@@ -221,49 +223,45 @@ func TestBacklogView(t *testing.T) {
 	}
 }
 
-func TestProjectFilterCycles(t *testing.T) {
+func TestProjectFilter(t *testing.T) {
 	s, cfg := fixture(t)
 	m := open(t, s, cfg, 80, 24)
-	if got, want := screen(m)[1], filterRow("All  maestro  quiet  workbench", 80); got != want {
-		t.Fatalf("filter line =\n%q\nwant\n%q", got, want)
+	if got, want := screen(m)[0], tabsRow("all projects", 80); got != want {
+		t.Fatalf("tabs line =\n%q\nwant\n%q", got, want)
 	}
-	filterRaw := func(m Model) string { return strings.Split(m.View().Content, "\n")[1] }
+	filterRaw := func(m Model) string { return strings.Split(m.View().Content, "\n")[0] }
 
-	m = press(t, m, "right")
+	m = filterTo(t, m, "maestro")
 	if !strings.Contains(filterRaw(m), m.theme.accent.Render("maestro")) {
 		t.Errorf("maestro is not the active filter: %q", filterRaw(m))
 	}
 	notOnScreen(t, m, "WOR-1")
 	indexOf(t, screen(m), "MAE-1 ")
 
-	m = press(t, m, "right")
-	if got := screen(m)[3]; got != "No tasks" {
+	m = filterTo(t, m, "quiet")
+	if got := screen(m)[2]; got != "No tasks" {
 		t.Errorf("quiet project: first list line = %q, want No tasks", got)
 	}
-	if got := screen(m)[2]; got != "←→ project  ↑↓ select  n new  q quit" {
+	if got := screen(m)[1]; got != "/ project  ↑↓ select  n new  q quit" {
 		t.Errorf("quiet project: hints = %q, want no task keys", got)
 	}
 
-	m = press(t, m, "right")
+	m = filterTo(t, m, "workbench")
 	notOnScreen(t, m, "MAE-")
 	if sel := selectedLine(t, m); !strings.Contains(sel, "WOR-1") {
 		t.Errorf("workbench: selected = %q", sel)
 	}
 
-	m = press(t, m, "right") // wraps to All
-	if !strings.Contains(filterRaw(m), m.theme.accent.Render("All")) {
-		t.Errorf("filter did not wrap to All: %q", filterRaw(m))
-	}
-	m = press(t, m, "left") // wraps back to the last project
-	if !strings.Contains(filterRaw(m), m.theme.accent.Render("workbench")) {
-		t.Errorf("left from All did not wrap to workbench: %q", filterRaw(m))
+	m = press(t, m, "esc")
+	if got, want := screen(m)[0], tabsRow("all projects", 80); got != want {
+		t.Errorf("esc did not show all projects: %q", got)
 	}
 }
 
 func TestFilterKeepsSelectionWhenVisible(t *testing.T) {
 	s, cfg := fixture(t)
 	m := press(t, open(t, s, cfg, 80, 24), "down", "down") // WOR-1
-	m = press(t, m, "left")                                // workbench
+	m = filterTo(t, m, "workbench")
 	if sel := selectedLine(t, m); !strings.Contains(sel, "WOR-1") {
 		t.Errorf("selected = %q, want WOR-1", sel)
 	}
@@ -437,8 +435,9 @@ func TestRefreshKeepsSelectedTask(t *testing.T) {
 	if sel := selectedLine(t, m); !strings.Contains(sel, "MAE-2") {
 		t.Errorf("after refresh selected = %q, want MAE-2", sel)
 	}
-	if got, want := screen(m)[1], filterRow("All  alpha  maestro", 80); got != want {
-		t.Errorf("filter line = %q", got)
+	// The filter offers alpha, which has tasks but no config.
+	if got, want := filterTo(t, m, "alpha"), tabsRow("alpha", 80); screen(got)[0] != want {
+		t.Errorf("tabs line = %q, want %q", screen(got)[0], want)
 	}
 }
 
@@ -474,7 +473,7 @@ func TestScrollKeepsSelectionVisible(t *testing.T) {
 	for range 19 {
 		m = press(t, m, "up")
 	}
-	if got := screen(m)[3]; got != "○ Todo 20" {
+	if got := screen(m)[2]; got != "○ Todo 20" {
 		t.Errorf("back at the top, first list line = %q, want the heading", got)
 	}
 }
@@ -487,10 +486,10 @@ func TestBrokenTaskFileShowsError(t *testing.T) {
 	}
 	m := open(t, s, cfg, 80, 24)
 	lines := screen(m)
-	if !strings.HasPrefix(lines[3], "error: task MAE-9") {
-		t.Errorf("error line = %q", lines[3])
+	if !strings.HasPrefix(lines[2], "error: task MAE-9") {
+		t.Errorf("error line = %q", lines[2])
 	}
-	if raw := strings.Split(m.View().Content, "\n")[3]; !strings.Contains(raw, sgr(38, midoriDark.red)) {
+	if raw := strings.Split(m.View().Content, "\n")[2]; !strings.Contains(raw, sgr(38, midoriDark.red)) {
 		t.Errorf("error line is not red: %q", raw)
 	}
 	indexOf(t, lines, "MAE-2")
@@ -531,7 +530,7 @@ func TestQuit(t *testing.T) {
 func TestBeforeFirstLoad(t *testing.T) {
 	s, cfg := fixture(t)
 	m := New(s, cfg, "", nil)
-	if got := screen(m)[3]; got != "Loading…" {
+	if got := screen(m)[2]; got != "Loading…" {
 		t.Errorf("first list line = %q", got)
 	}
 	checkWidths(t, m, 80, 24)

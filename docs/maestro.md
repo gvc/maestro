@@ -62,6 +62,7 @@ projects:
     claude_config_dir: ~/.claude-personal  # optional; empty: CLAUDE_CONFIG_DIR is not set
     permission_mode: acceptEdits       # optional; passed to claude as --permission-mode
     model: sonnet                      # optional; passed to claude as --model; default: opus
+    keep_done_days: 14                 # optional; days done tasks stay in the Done view; default: 7
 ```
 
 - Unknown keys are an error. Prefixes must be unique.
@@ -70,6 +71,8 @@ projects:
 - Without `permission_mode`, the agent follows your own Claude Code settings.
 - Without `model`, the agent runs Opus: maestro passes `--model opus`. A resumed agent gets the same
   `--model`. `/model` inside the agent still switches the model for that session.
+- Without `keep_done_days`, or with `0`, a done task stays in the Done view for 7 days. Tasks of a
+  project that is not in `config.yml` get 7 days too. A negative value is an error.
 - `MAESTRO_HOME` moves the whole home away from `~/.maestro`.
 - `N` in the TUI adds a project. maestro appends the entry at the end of `projects:`, indented like
   the entries above it, and keeps the rest of the file as it is. It creates the file when missing
@@ -87,6 +90,7 @@ title: Add a greeting script
 status: todo            # backlog | todo | in-progress | done
 project: maestro
 created: 2026-12-09T08:14:16-03:00
+done: 2026-12-10T17:02:40-03:00   # written when the task becomes done
 ---
 
 Description, up to the first `## ` heading.
@@ -103,17 +107,18 @@ Description, up to the first `## ` heading.
 Comment text.
 ```
 
-You can edit a task file by hand (or with `e`). maestro edits only the `status:` line and the
-checklist boxes, and appends comments at the end, so hand edits survive. Unknown front matter keys
-are kept. A move to another project (`P`) also rewrites the `project:` line and gives the file a
-new name.
+You can edit a task file by hand (or with `e`). maestro edits only the `status:` and `done:` lines
+and the checklist boxes, and appends comments at the end, so hand edits survive. Unknown front
+matter keys are kept. A move to another project (`P`) also rewrites the `project:` line and gives
+the file a new name.
 
 ### Keys
 
 | Key | Where | Action |
 |---|---|---|
-| `1` / `2` / `3` | anywhere | Tasks view (in progress, todo, and done tasks until cleaned up) / Backlog view / Stats view |
-| `←` `→` | anywhere | project filter |
+| `1` / `2` / `3` / `4` | anywhere | Tasks view (in progress, todo, and done tasks until cleaned up) / Backlog view / Done view / Stats view |
+| `/` | anywhere | filter by project (form: type to filter, `←` `→` pick, `enter` apply, `esc` cancel) |
+| `esc` | anywhere | show all projects |
 | `↑` `↓`, `k` `j` | anywhere | select a task; in the Stats view, scroll the table |
 | `n` | Tasks or Backlog view | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `ctrl+a` `ctrl+e` jump to the start and the end, `alt+backspace` `alt+delete` delete the word before and after the cursor, `enter` create, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
 | `N` | anywhere | new project in `config.yml` (form: name, repo, prefix, Claude config dir, permission mode; keys as in the task form) |
@@ -130,8 +135,8 @@ new name.
 | `?` | anywhere | show every key; `?`, `esc` or `q` closes the list |
 | `q`, `ctrl+c` | anywhere | quit |
 
-The hints row lists only the keys that apply to the selected task. `?` shows at the right end of
-the tabs row, and `N` at the right end of the project filter row.
+The hints row lists only the keys that apply to the selected task. `N` and `?` show at the right end
+of the tabs row. When the row is too narrow, `N` drops out first, then `?`.
 
 `?` replaces the task list and the task details with every key, grouped by where it works: the
 task list, the forms, the project field and the merge or done question. The groups sit in two
@@ -151,6 +156,26 @@ line breaks after the last word that fits, and a word longer than the line break
 field grows to at most six lines, and the task list gives up rows to make room. A longer field
 scrolls with the cursor and shows `…` where lines are hidden. Wrapping affects only the screen: the
 saved title and description stay on one line.
+
+### Project filter
+
+The tabs row shows the project filter after the views, as `/ all projects` or `/ <project>`. The
+filter applies to every view, the Stats view included, and stays when you switch views.
+
+```
+1 Tasks  2 Backlog  3 Done  4 Stats   / maestro            N new project  ? keys
+```
+
+`/` opens a one-field form below the list. It offers all projects, then each project of
+`config.yml` and each project folder with tasks on disk. The list follows the choice as you type:
+
+- The field picks the best match, the way the project field of the new-task form does (above).
+  `←` `→` pick another match.
+- With the field empty, the choice is all projects.
+- `enter` keeps the choice. With no match, `enter` shows an error and the form stays open.
+- `esc` closes the form and puts the filter back as it was.
+
+Outside a form, `esc` shows all projects.
 
 ### Other devices and computers
 
@@ -304,6 +329,21 @@ cleans it up, saving progress in the launch record after each step:
 
 A cleanup cut short resumes at the next TUI start without repeating finished steps.
 
+### Done view
+
+`3` opens the Done view. It lists the done tasks of the last 7 days, or of the project's
+`keep_done_days`, the most recently done first. The date column shows the day each task became
+done, and the details show the time.
+
+- The task file records the time in `done:` when the task becomes done, by a merge, `d` `y` or
+  `maestro done`. A task that is done already keeps its time.
+- A done task without `done:`, marked done before maestro wrote the key, uses the time of the
+  file's last change.
+- A task leaves the view when its keep period ends. Its file stays in `~/.maestro/projects/`.
+- The view shows done tasks with or without a launch record. A task whose cleanup is not finished
+  also stays in the Tasks view, where its cleanup shows.
+- The view creates no tasks: `n` does nothing there.
+
 ### Recovery
 
 The TUI stores nothing of its own. On start, and every 5 seconds after, it checks each launch
@@ -320,7 +360,7 @@ The first start also runs PR checks (merged → done → cleanup) and any pendin
 
 ### Stats
 
-`3` opens the Stats view. It shows the tokens and the cost of the Claude Code sessions of each
+`4` opens the Stats view. It shows the tokens and the cost of the Claude Code sessions of each
 project and of each Claude config folder:
 
 ```
@@ -365,7 +405,7 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
 | Text, task titles | `ink` | `#cfe3d4` | `#33372a` |
 | IDs, dates, hints, inactive tabs | `muted` | `#7a9a86` | `#5b5f4c` |
 | Rule above the task details | `faint` | `#557461` | `#767961` |
-| Active tab, filter entry and project | `green` | `#3fd49a` | `#1c6941` |
+| Active tab, project filter and project | `green` | `#3fd49a` | `#1c6941` |
 | Done, ready, merged | `moss` | `#a8d468` | `#416620` |
 | Working | `gold` | `#f2b84b` | `#77580a` |
 | Errors | `red` | `#ff4d5e` | `#ac2e39` |
@@ -407,6 +447,9 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
 - Prices are part of the code. When Anthropic changes a price or adds a model, update
   `internal/usage/price.go`.
 - The Stats view counts all time. It cannot show a day or a month alone.
+- A done task without `done:` takes its time from the file. An edit of such a task, with `e` or by
+  hand, makes it look done today, so it stays in the Done view for a new keep period. Add a `done:`
+  line to fix its time.
 - Moving a project's newest task away frees its ID, and the next new task in that project takes
   it. Text that names the old ID, such as another task's comment, still names it.
 
@@ -469,6 +512,14 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
 - There is no daemon, and launch records are durable. The TUI can die at any time and rebuild its
   view from disk, Rex, git and `gh`. Hooks run inside the agent, so state stays current while the
   TUI is closed. Cleanup therefore waits until the TUI opens again.
+- The Done view hides a task after its keep period, but maestro never deletes a task file. Done
+  tasks stay on disk as the history of a project, and hiding needs no write.
+- The done time lives in the task file, as `done:`. A launch record would lose it at cleanup, and
+  the file's modification time changes with each edit.
+- The project filter is a `/` form, not a row of every project. With many projects the row cut
+  most names off, and `←` `→` took one step per project. The tabs row shows the choice, so the list
+  gets the row back. Only `/` changes the filter: without the row, `←` `→` would step through
+  projects that are not on screen. One filter covers every view, so a switch of view keeps the same project.
 - Adding a project appends text to `config.yml` instead of re-encoding the YAML, so comments and
   layout stay. maestro reads the result back and writes it only when it holds the old projects plus
   the new one.

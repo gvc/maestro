@@ -92,7 +92,7 @@ func TestFormFilterWithoutMatch(t *testing.T) {
 	if cmd != nil {
 		t.Fatal("enter with no project returned a command")
 	}
-	if got := screen(m)[3]; got != `error: no project matches "zzz"` {
+	if got := screen(m)[2]; got != `error: no project matches "zzz"` {
 		t.Errorf("error line = %q", got)
 	}
 	if after := taskFiles(t, s); len(after) != len(before) {
@@ -134,21 +134,27 @@ func TestFormKeepsTheChosenProjectOnScreen(t *testing.T) {
 	}
 }
 
-func TestFilterRowKeepsTheActiveProjectOnScreen(t *testing.T) {
+// The tabs row gives up the N key, then the ? key, to keep a long project
+// name on screen.
+func TestTabsRowMakesRoomForTheFilter(t *testing.T) {
 	s, cfg := fixture(t)
-	cfg.Projects = manyProjects
-	m := press(t, open(t, s, cfg, 60, 24), "left") // workbench, the last
-	line := screen(m)[1]
-	if !strings.HasPrefix(line, "…") || !strings.Contains(line, "workbench") || !strings.HasSuffix(line, addProjectHint) {
-		t.Errorf("filter line = %q", line)
+	cfg.Projects = append(manyProjects, store.Project{Name: "extensions-platform-v2", Repo: "/r/e2", Prefix: "EXV"})
+	tests := []struct {
+		width int
+		want  string
+	}{
+		{80, "1 Tasks  2 Backlog  3 Done  4 Stats   / extensions-platform-v2" + strings.Repeat(" ", 12) + "? keys"},
+		{63, "1 Tasks  2 Backlog  3 Done  4 Stats   / extensions-platform-v2"},
+		{50, "1 Tasks  2 Backlog  3 Done  4 Stats   / extension…"},
 	}
-	checkWidths(t, m, 60, 24)
-
-	m = open(t, s, cfg, 30, 24) // too narrow for the hint
-	if line := screen(m)[1]; strings.Contains(line, addProjectHint) || !strings.HasPrefix(line, "All") {
-		t.Errorf("narrow filter line = %q", line)
+	for _, tt := range tests {
+		m := open(t, s, cfg, tt.width, 24)
+		m.setFilter("extensions-platform-v2")
+		if got := screen(m)[0]; got != tt.want {
+			t.Errorf("width %d: tabs row = %q, want %q", tt.width, got, tt.want)
+		}
+		checkWidths(t, m, tt.width, 24)
 	}
-	checkWidths(t, m, 30, 24)
 }
 
 // projectFixture is fixture with a user home that holds code/new-app, and
@@ -198,7 +204,7 @@ func TestCreateProjectFromForm(t *testing.T) {
 	m = pressRun(t, m, "enter")
 
 	if m.form.open() {
-		t.Fatalf("form still open; error line %q", screen(m)[3])
+		t.Fatalf("form still open; error line %q", screen(m)[2])
 	}
 	config := readFile(t, filepath.Join(s.Home, store.ConfigFile))
 	if !strings.HasSuffix(config, "  new-app:\n    repo: ~/code/new-app\n    prefix: NAP\n"+
@@ -212,7 +218,7 @@ func TestCreateProjectFromForm(t *testing.T) {
 	if m.filter != "new-app" {
 		t.Errorf("filter = %q, want the new project", m.filter)
 	}
-	if got := screen(m)[3]; got != "No tasks" {
+	if got := screen(m)[2]; got != "No tasks" {
 		t.Errorf("list = %q", got)
 	}
 
@@ -237,19 +243,19 @@ func TestProjectFormErrors(t *testing.T) {
 	m := press(t, open(t, s, cfg, 80, 24), "N")
 
 	m, cmd := update(t, m, key("enter"))
-	if cmd != nil || screen(m)[3] != "error: name is required" {
-		t.Errorf("no name: cmd %v, error line %q", cmd != nil, screen(m)[3])
+	if cmd != nil || screen(m)[2] != "error: name is required" {
+		t.Errorf("no name: cmd %v, error line %q", cmd != nil, screen(m)[2])
 	}
 	m = typeText(t, m, "maestro")
 	m, cmd = update(t, m, key("enter"))
-	if cmd != nil || screen(m)[3] != "error: repo is required" {
-		t.Errorf("no repo: cmd %v, error line %q", cmd != nil, screen(m)[3])
+	if cmd != nil || screen(m)[2] != "error: repo is required" {
+		t.Errorf("no repo: cmd %v, error line %q", cmd != nil, screen(m)[2])
 	}
 	checkWidths(t, m, 80, 24)
 
 	m = typeText(t, press(t, m, "tab"), "~/code/new-app")
 	m = pressRun(t, m, "enter")
-	if got := screen(m)[3]; got != "error: add project maestro: project maestro already exists" {
+	if got := screen(m)[2]; got != "error: add project maestro: project maestro already exists" {
 		t.Errorf("error line = %q", got)
 	}
 	if !m.form.open() || m.form.busy {

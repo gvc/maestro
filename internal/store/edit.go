@@ -18,11 +18,23 @@ func setField(raw []byte, key, value string) ([]byte, error) {
 	if strings.ContainsAny(value, "\r\n") {
 		return nil, errors.New(key + " must be a single line")
 	}
-	fmStart, fmEnd, _, err := splitFrontMatter(raw)
+	scalar, err := yamlScalar(value)
 	if err != nil {
 		return nil, err
 	}
-	scalar, err := yamlScalar(value)
+	return setScalar(raw, key, scalar)
+}
+
+// setTime sets a top-level front matter key to t in RFC 3339, unquoted, the
+// way a new task's created line is written.
+func setTime(raw []byte, key string, t time.Time) ([]byte, error) {
+	return setScalar(raw, key, t.Format(time.RFC3339))
+}
+
+// setScalar sets a top-level front matter key to scalar, already encoded
+// as YAML, the way setField does.
+func setScalar(raw []byte, key, scalar string) ([]byte, error) {
+	fmStart, fmEnd, _, err := splitFrontMatter(raw)
 	if err != nil {
 		return nil, err
 	}

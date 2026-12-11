@@ -78,7 +78,7 @@ func openStats(t *testing.T, f *fakeUsage, width, height int) prModel {
 	m.interval = time.Millisecond // timers fire at once and are dropped
 	m, _ = update(t, m, tea.WindowSizeMsg{Width: width, Height: height})
 	p := prModel{run(t, m, m.Init(), true), &clock}
-	return p.press(t, "3")
+	return p.press(t, "4")
 }
 
 // table returns the lines of the Stats table on screen, without the empty
@@ -107,8 +107,7 @@ func TestStatsShowsProjectsConfigsAndTotal(t *testing.T) {
 	f := &fakeUsage{reports: statsReports()}
 	p := openStats(t, f, 100, 24)
 
-	tabs := "1 Tasks  2 Backlog  3 Stats"
-	if got, want := screen(p.Model)[0], tabs+strings.Repeat(" ", 100-len(tabs)-len(helpHint))+helpHint; got != want {
+	if got, want := screen(p.Model)[0], tabsRow("all projects", 100); got != want {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
 	want := []string{
@@ -131,7 +130,7 @@ func TestStatsShowsProjectsConfigsAndTotal(t *testing.T) {
 	if !reflect.DeepEqual(f.reads, wantReads) {
 		t.Errorf("reads = %+v, want %+v", f.reads, wantReads)
 	}
-	if got := screen(p.Model)[2]; got != "←→ project  ↑↓ scroll  q quit" {
+	if got := screen(p.Model)[1]; got != "/ project  ↑↓ scroll  q quit" {
 		t.Errorf("hints = %q", got)
 	}
 	wantDetail := []string{
@@ -149,7 +148,7 @@ func TestStatsShowsProjectsConfigsAndTotal(t *testing.T) {
 // and the total row goes.
 func TestStatsFilterSplitsAProjectByConfig(t *testing.T) {
 	p := openStats(t, &fakeUsage{reports: statsReports()}, 100, 24)
-	p = p.press(t, "right") // maestro
+	p.Model = filterTo(t, p.Model, "maestro")
 	want := []string{
 		"Projects                  Sessions   Input  Output  Cache write  Cache read  Tokens        Cost",
 		"  maestro                        4    1.2k     46k         2.3M         99M    101M      $62.25",
@@ -208,7 +207,7 @@ func TestStatsReadsOnOpenAndEveryInterval(t *testing.T) {
 	if len(f.reads) != 4 {
 		t.Errorf("reads in the Tasks view = %d, want 4", len(f.reads))
 	}
-	p = p.press(t, "3")
+	p = p.press(t, "4")
 	if len(f.reads) != 6 {
 		t.Errorf("reads after coming back = %d, want 6", len(f.reads))
 	}
@@ -221,7 +220,7 @@ func TestStatsReadingInProgress(t *testing.T) {
 	s, _ := fixture(t)
 	m := New(s, statsConfig(), "", nil).WithUsage(f, work)
 	m = start(t, m, 100, 24)
-	m, cmd := update(t, m, key("3"))
+	m, cmd := update(t, m, key("4"))
 	if cmd == nil {
 		t.Fatal("the Stats view started no read")
 	}
@@ -297,14 +296,14 @@ func TestStatsKeys(t *testing.T) {
 // says why it has no numbers.
 func TestStatsWithoutNumbers(t *testing.T) {
 	s, cfg := fixture(t)
-	m := pressRun(t, open(t, s, cfg, 100, 24), "3")
+	m := pressRun(t, open(t, s, cfg, 100, 24), "4")
 	if got := table(m)[0]; got != "Stats are not set up" {
 		t.Errorf("no reader: %q", got)
 	}
 
 	cfg.Projects = slices.DeleteFunc(cfg.Projects, func(p store.Project) bool { return p.Name == "workbench" })
-	m = pressRun(t, open(t, s, cfg, 100, 24).WithUsage(&fakeUsage{}, work), "3")
-	m = press(t, m, "left") // workbench: tasks on disk, no config
+	m = pressRun(t, open(t, s, cfg, 100, 24).WithUsage(&fakeUsage{}, work), "4")
+	m = filterTo(t, m, "workbench") // tasks on disk, no config
 	if got, want := table(m)[0], "workbench is not in config.yml: it has no repo to read stats for"; got != want {
 		t.Errorf("project not in config = %q, want %q", got, want)
 	}

@@ -76,7 +76,7 @@ func (m Model) View() tea.View {
 func (m Model) render() (string, *tea.Cursor) {
 	th := m.theme
 	width, _ := m.size()
-	lines := []string{m.tabsLine(), m.filterLine(), m.hintsLine()}
+	lines := []string{m.tabsLine(), m.hintsLine()}
 	if msg := m.errText(); msg != "" {
 		lines = append(lines, th.danger.Render(clean("error: "+msg)))
 	}
@@ -129,37 +129,27 @@ func (m Model) helpWindow(width int) []string {
 	return append(lines, make([]string, rows-len(lines))...)
 }
 
-// tabsLine shows the views and, at the right end, the key that opens the
-// key help.
+// tabsLine shows the views, the project filter after "/", the key that
+// opens it, and, at the right end, the keys that add a project and open
+// the key help. When they do not fit, the keys drop out, N first.
 func (m Model) tabsLine() string {
+	th := m.theme
 	tabs := make([]string, len(views))
 	for i, v := range views {
-		tabs[i] = m.theme.choice(v.key+" "+v.name, i == m.view)
+		tabs[i] = th.choice(v.key+" "+v.name, i == m.view)
 	}
-	line := strings.Join(tabs, choiceGap)
-	width, _ := m.size()
-	if ansi.StringWidth(line)+len(choiceGap)+ansi.StringWidth(helpHint) > width {
-		return line
-	}
-	return m.theme.rightHint(line, helpHint, width)
-}
-
-// filterLine shows the project filter and, at the right end, the key that
-// adds a project, the way the tabs row shows the view keys.
-func (m Model) filterLine() string {
-	th := m.theme
-	width, _ := m.size()
-	entries := append([]string{"All"}, m.projects()...)
-	active := 0
+	filter := th.muted.Render(allProjects)
 	if m.filter != "" {
-		active = slices.Index(entries, m.filter)
+		filter = th.accent.Render(clean(m.filter))
 	}
-	room := width - ansi.StringWidth(addProjectHint) - len(choiceGap)
-	if room < minFilterWidth {
-		return th.choices(entries, active, width)
+	line := strings.Join(tabs, choiceGap) + filterGap + th.muted.Render("/ ") + filter
+	width, _ := m.size()
+	for _, hint := range []string{addProjectHint + choiceGap + helpHint, helpHint} {
+		if ansi.StringWidth(line)+len(choiceGap)+ansi.StringWidth(hint) <= width {
+			return th.rightHint(line, hint, width)
+		}
 	}
-	line := ansi.Truncate(th.choices(entries, active, room), room, ellipsis)
-	return th.rightHint(line, addProjectHint, width)
+	return line
 }
 
 // rightHint pads line so that hint, muted, ends at the right edge of width.
@@ -170,9 +160,10 @@ func (th theme) rightHint(line, hint string, width int) string {
 
 const (
 	addProjectHint = "N new project"
-	// minFilterWidth is the least room the filter keeps before the add
-	// hint is dropped.
-	minFilterWidth = 20
+	// allProjects names the empty project filter.
+	allProjects = "all projects"
+	// filterGap sets the project filter apart from the tabs.
+	filterGap = "   "
 )
 
 const choiceGap = "  "
@@ -219,7 +210,7 @@ func (th theme) choice(s string, active bool) string {
 
 // hintsLine lists the keys of the current mode: a question, the form, the
 // key help, or the task list with the keys that apply to the selected
-// task. The view keys and ? show in the tabs row, and N in the filter row.
+// task. The view keys, N and ? show in the tabs row.
 func (m Model) hintsLine() string {
 	th := m.theme
 	if q := m.confirm; q.open() {
@@ -244,6 +235,8 @@ func (m Model) hintsLine() string {
 			name = "new project"
 		case moveForm:
 			name, submit = "move "+f.task.id, "enter move"
+		case filterForm:
+			name, submit = "filter by project", "enter apply"
 		}
 		var keys []string
 		if len(f.kind.fields()) > 1 {
@@ -265,9 +258,12 @@ func (m Model) hintsLine() string {
 		return th.muted.Render("keys · " + strings.Join(keys, hintGap))
 	}
 	if views[m.view].stats {
-		return th.muted.Render(strings.Join([]string{"←→ project", "↑↓ scroll", "q quit"}, hintGap))
+		return th.muted.Render(strings.Join([]string{"/ project", "↑↓ scroll", "q quit"}, hintGap))
 	}
-	keys := []string{"←→ project", "↑↓ select", "n new"}
+	keys := []string{"/ project", "↑↓ select"}
+	if views[m.view].newStatus != "" {
+		keys = append(keys, "n new")
+	}
 	if t, ok := m.selectedTask(); ok {
 		k := keyOf(t)
 		_, launched := m.launches[k]
@@ -325,6 +321,7 @@ func (m Model) listLines(width int) []string {
 		return []string{th.muted.Render("No tasks")}
 	}
 	cols := layout(width)
+	kept := views[m.view].kept
 	var lines []string
 	for _, g := range groups {
 		look := lookOf(g.status)
@@ -332,16 +329,20 @@ func (m Model) listLines(width int) []string {
 			" " + th.muted.Render(fmt.Sprint(len(g.tasks)))
 		lines = append(lines, heading)
 		for _, t := range g.tasks {
-			lines = append(lines, th.row(t, m.agentState(keyOf(t)), cols, keyOf(t) == m.selected))
+			date := t.Created
+			if kept {
+				date = t.Done
+			}
+			lines = append(lines, th.row(t, m.agentState(keyOf(t)), date, cols, keyOf(t) == m.selected))
 		}
 	}
 	return lines
 }
 
-// row renders one task and its agent state (empty when none) in fixed
-// columns. The selected row has the theme's surface background on every
-// cell and a bold title.
-func (th theme) row(t store.Task, a store.AgentState, cols columns, selected bool) string {
+// row renders one task, its agent state (empty when none) and date in
+// fixed columns. The selected row has the theme's surface background on
+// every cell and a bold title.
+func (th theme) row(t store.Task, a store.AgentState, date time.Time, cols columns, selected bool) string {
 	cell := func(s string, width int, style lipgloss.Style) string {
 		if selected {
 			style = style.Background(th.surface)
@@ -370,7 +371,7 @@ func (th theme) row(t store.Task, a store.AgentState, cols columns, selected boo
 		}
 	}
 	if cols.date > 0 {
-		b.WriteString(gap + cell(formatTime(t.Created, dateShort), cols.date, th.muted))
+		b.WriteString(gap + cell(formatTime(date, dateShort), cols.date, th.muted))
 	}
 	return b.String()
 }
@@ -389,8 +390,11 @@ func (m Model) detailLines() []string {
 	look := lookOf(t.Status)
 	sep := th.muted.Render(" · ")
 	meta := th.muted.Render(clean(t.ID)) + sep +
-		th.style(look.role).Render(look.glyph) + th.text.Render(" "+look.word) + sep +
-		th.muted.Render(clean(t.Project))
+		th.style(look.role).Render(look.glyph) + th.text.Render(" "+look.word)
+	if t.Status == store.StatusDone && !t.Done.IsZero() {
+		meta += th.muted.Render(" " + formatTime(t.Done, dateLong))
+	}
+	meta += sep + th.muted.Render(clean(t.Project))
 	if a := m.agentState(keyOf(t)); a != "" {
 		look := agentLook(a)
 		meta += sep + th.style(look.role).Render(look.glyph) + th.text.Render(" "+clean(look.word))
@@ -556,11 +560,12 @@ func (m Model) pickerValue(i int, focused bool, width int) (value string, cursor
 	th := m.theme
 	f := m.form
 	in := f.inputs[i]
+	projects := m.pickerOptions()
 	if !focused {
 		if f.project < 0 {
 			return th.text.Render(clean(in.value)) + th.danger.Render(" · no match"), 0
 		}
-		return th.accent.Render(clean(projectOption(m.config[f.project]))), 0
+		return th.accent.Render(clean(projectOption(projects[f.project]))), 0
 	}
 	shown, cursor, _ := in.layout(fieldWidth(f.kind.fields()[i], width))
 	value = th.text.Render(shown) + choiceGap
@@ -571,13 +576,23 @@ func (m Model) pickerValue(i int, focused bool, width int) (value string, cursor
 	}
 	options := make([]string, len(matches))
 	for n, j := range matches {
-		options[n] = projectOption(m.config[j])
+		options[n] = projectOption(projects[j])
 	}
 	return value + th.choices(options, slices.Index(matches, f.project), room), cursor
 }
 
 // projectOption names a project in the project field: prefix, then name.
-func projectOption(p store.Project) string { return p.Prefix + " " + p.Name }
+// The filter form's first entry, with no name, is All; a project that is
+// not in config.yml has no prefix.
+func projectOption(p store.Project) string {
+	switch {
+	case p.Name == "":
+		return allProjects
+	case p.Prefix == "":
+		return p.Name
+	}
+	return p.Prefix + " " + p.Name
+}
 
 // fit truncates s to width columns with an ellipsis, then pads it with
 // spaces to exactly width columns.

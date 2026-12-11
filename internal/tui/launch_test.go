@@ -169,7 +169,7 @@ func TestEnterLaunchesThenFocuses(t *testing.T) {
 		t.Errorf("selected = %q, want MAE-1 kept", sel)
 	}
 	indexOf(t, screen(m), "◐ In progress 2")
-	if got := screen(m)[2]; !strings.Contains(got, "enter focus") || strings.Contains(got, "b backlog") {
+	if got := screen(m)[1]; !strings.Contains(got, "enter focus") || strings.Contains(got, "b backlog") {
 		t.Errorf("hints after launch = %q", got)
 	}
 
@@ -189,7 +189,7 @@ func TestEnterLaunchesFromBacklog(t *testing.T) {
 	if !reflect.DeepEqual(f.launched, []string{"maestro/MAE-3"}) {
 		t.Fatalf("launched = %q", f.launched)
 	}
-	if got := screen(m)[3]; got != "No tasks" {
+	if got := screen(m)[2]; got != "No tasks" {
 		t.Errorf("Backlog after launch: first list line = %q", got)
 	}
 }
@@ -202,7 +202,7 @@ func TestEnterWhileLaunchingIsRefused(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("enter returned no command")
 	}
-	if got := screen(m)[2]; strings.Contains(got, "enter") {
+	if got := screen(m)[1]; strings.Contains(got, "enter") {
 		t.Errorf("hints while launching = %q, want no enter key", got)
 	}
 	m, again := update(t, m, key("enter"))
@@ -252,7 +252,7 @@ func TestLaunchErrorShowsAndAllowsRetry(t *testing.T) {
 	if e := errLine(m); e != "error: launch MAE-1: rex new: server not running" {
 		t.Errorf("error line = %q", e)
 	}
-	if got := screen(m)[2]; !strings.Contains(got, "enter launch") {
+	if got := screen(m)[1]; !strings.Contains(got, "enter launch") {
 		t.Errorf("hints after a failed launch = %q", got)
 	}
 	f.err = nil
@@ -288,7 +288,7 @@ func TestEnterRunsTheRealLauncher(t *testing.T) {
 		t.Errorf("launch record: %v", err)
 	}
 	indexOf(t, screen(m), "◐ In progress 1")
-	if got := screen(m)[2]; !strings.Contains(got, "enter focus") {
+	if got := screen(m)[1]; !strings.Contains(got, "enter focus") {
 		t.Errorf("hints = %q", got)
 	}
 	if runs := fakeClaude.Runs(); len(runs) != 1 || runs[0].Dir != wt {

@@ -1,7 +1,8 @@
 // Package tui is maestro's terminal interface: the Tasks and Backlog views
 // over the task store, where the user creates, moves, edits, launches and
-// resumes tasks, merges their pull requests, and marks them done, and the
-// Stats view of the tokens and cost of each project's Claude Code sessions.
+// resumes tasks, merges their pull requests, and marks them done, the Done
+// view of the tasks done lately, and the Stats view of the tokens and cost
+// of each project's Claude Code sessions.
 // A task moves between statuses, and, before it launches, between projects.
 package tui
 
@@ -43,20 +44,25 @@ const agentStopped store.AgentState = "stopped"
 // view is one tab of the TUI: the task statuses it shows, one group per
 // status, top to bottom, or the stats.
 type view struct {
-	key    string
-	name   string
-	stats  bool // the Stats view: no tasks, the token use of the projects
+	key   string
+	name  string
+	stats bool // the Stats view: no tasks, the token use of the projects
+	// kept is the Done view: the done tasks still in their project's keep
+	// period, the most recently done first.
+	kept   bool
 	groups []store.Status
-	// newStatus is the status of a task created in this view.
+	// newStatus is the status of a task created in this view; empty when
+	// the view creates none.
 	newStatus store.Status
 	// moveKey moves the selected task from moveFrom to moveTo.
 	moveKey          string
 	moveFrom, moveTo store.Status
 }
 
-// views are the tabs. A done task shows, in the Tasks view, only while it
+// views are the tabs. A done task shows in the Tasks view only while it
 // has a launch record: its cleanup is pending, running, or stopped at a
-// worktree with uncommitted work.
+// worktree with uncommitted work. It shows in the Done view for the keep
+// period of its project, with or without a record.
 var views = []view{
 	{
 		key: "1", name: "Tasks",
@@ -70,7 +76,8 @@ var views = []view{
 		newStatus: store.StatusBacklog,
 		moveKey:   "t", moveFrom: store.StatusBacklog, moveTo: store.StatusTodo,
 	},
-	{key: "3", name: "Stats", stats: true},
+	{key: "3", name: "Done", kept: true, groups: []store.Status{store.StatusDone}},
+	{key: "4", name: "Stats", stats: true},
 }
 
 // DefaultEditor opens task files when $EDITOR is empty.
@@ -391,10 +398,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case "?":
 			m.help, m.helpTop = true, 0
-		case "left":
-			m.cycleFilter(-1)
-		case "right":
-			m.cycleFilter(1)
+		case "/":
+			m.openFilterForm()
+		case "esc":
+			m.setFilter("")
 		case "up", "k":
 			m.move(-1)
 		case "down", "j":
@@ -1073,9 +1080,9 @@ func editorCommand(editor, path string) *exec.Cmd {
 }
 
 // openForm opens the new-task form for the status of the active view. The
-// Stats view has none.
+// Done and Stats views have none.
 func (m *Model) openForm() {
-	if views[m.view].stats {
+	if views[m.view].newStatus == "" {
 		return
 	}
 	if len(m.config) == 0 {
@@ -1113,6 +1120,9 @@ func (m *Model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	switch key {
 	case "esc":
+		if f.kind == filterForm {
+			m.setFilter(f.before)
+		}
 		m.form = form{}
 	case "enter":
 		return m.submitForm()
@@ -1216,12 +1226,14 @@ func (m *Model) refilter() {
 	}
 	if f.value(f.picker()) == "" {
 		f.project = f.unfiltered
+		m.previewFilter()
 		return
 	}
 	f.project = -1
 	if matches := m.pickerMatches(); len(matches) > 0 {
 		f.project = matches[0]
 	}
+	m.previewFilter()
 }
 
 // cycleProject moves the form's project choice by delta among the
@@ -1237,18 +1249,52 @@ func (m *Model) cycleProject(delta int) {
 	if f.value(f.picker()) == "" {
 		f.unfiltered = f.project
 	}
+	m.previewFilter()
 }
 
-// pickerMatches returns the indexes in m.config of the projects that match
-// the filter text of the form's project field, best first. The move form
-// leaves out the task's own project.
+// pickerOptions returns the projects the form's project field offers: the
+// filter form's options, or the configured projects.
+func (m Model) pickerOptions() []store.Project {
+	if m.form.kind == filterForm {
+		return m.form.options
+	}
+	return m.config
+}
+
+// pickerMatches returns the indexes in pickerOptions of the projects that
+// match the filter text of the form's project field, best first. The move
+// form leaves out the task's own project.
 func (m Model) pickerMatches() []int {
 	f := m.form
-	matches := matchProjects(f.inputs[f.picker()].value, m.config)
+	matches := matchProjects(f.inputs[f.picker()].value, m.pickerOptions())
 	if f.kind != moveForm {
 		return matches
 	}
 	return slices.DeleteFunc(matches, func(i int) bool { return m.config[i].Name == f.task.project })
+}
+
+// openFilterForm opens the form that filters the views by project. It
+// offers every project of the filter, the configured ones and those with
+// tasks on disk, and starts on All.
+func (m *Model) openFilterForm() {
+	var ps []store.Project
+	for _, name := range m.projects() {
+		p, ok := m.project(name)
+		if !ok {
+			p = store.Project{Name: name} // tasks on disk, no config: no prefix
+		}
+		ps = append(ps, p)
+	}
+	m.form = newFilterForm(ps, m.filter)
+	m.previewFilter()
+}
+
+// previewFilter shows the filter form's choice in the views while the
+// form is open. With no match, the views keep the last choice.
+func (m *Model) previewFilter() {
+	if f := m.form; f.kind == filterForm && f.project >= 0 {
+		m.setFilter(f.options[f.project].Name)
+	}
 }
 
 // submitForm creates the task or project of the form, or moves its task,
@@ -1260,6 +1306,13 @@ func (m *Model) submitForm() tea.Cmd {
 		return m.submitProject()
 	case moveForm:
 		return m.submitMove()
+	case filterForm:
+		if m.form.project < 0 {
+			m.actionErr = fmt.Errorf("no project matches %q", m.form.value(filterProject))
+			return nil
+		}
+		m.form = form{} // the preview already set the filter
+		return nil
 	}
 	f := &m.form
 	title := f.value(taskTitle)
@@ -1348,25 +1401,47 @@ type group struct {
 }
 
 // groups returns the non-empty groups of the current view, in view order.
-// Inside a group, tasks keep the store order: project, then ID number.
+// Inside a group, tasks keep the store order: project, then ID number. The
+// Done view lists the most recently done first.
 func (m Model) groups() []group {
+	v := views[m.view]
 	var gs []group
-	for _, status := range views[m.view].groups {
+	for _, status := range v.groups {
 		g := group{status: status}
 		for _, t := range m.tasks {
 			if t.Status != status || (m.filter != "" && t.Project != m.filter) {
 				continue
 			}
-			if _, launched := m.launches[keyOf(t)]; status == store.StatusDone && !launched {
+			if status == store.StatusDone && !m.listsDone(t) {
 				continue
 			}
 			g.tasks = append(g.tasks, t)
+		}
+		if v.kept {
+			slices.SortStableFunc(g.tasks, func(a, b store.Task) int { return b.Done.Compare(a.Done) })
 		}
 		if len(g.tasks) > 0 {
 			gs = append(gs, g)
 		}
 	}
 	return gs
+}
+
+// listsDone reports whether the current view lists done task t: the Done
+// view while t is kept, the Tasks view while t has a launch record.
+func (m Model) listsDone(t store.Task) bool {
+	if views[m.view].kept {
+		return m.kept(t)
+	}
+	_, launched := m.launches[keyOf(t)]
+	return launched
+}
+
+// kept reports whether done task t is inside its project's keep period. A
+// project missing from config.yml keeps its tasks for the default period.
+func (m Model) kept(t store.Task) bool {
+	p, _ := m.project(t.Project)
+	return m.now().Sub(t.Done) < p.KeepDone()
 }
 
 // rows returns the selectable tasks in screen order.
@@ -1439,13 +1514,13 @@ func (m *Model) setView(i int) {
 	m.reselect(0)
 }
 
-// cycleFilter moves the project filter by delta, wrapping around. The
-// first entry, "", shows every project.
-func (m *Model) cycleFilter(delta int) {
-	filters := append([]string{""}, m.projects()...)
-	i := max(slices.Index(filters, m.filter), 0)
-	m.filter = filters[(i+delta+len(filters))%len(filters)]
-	m.offset = 0
+// setFilter shows the tasks of project name only, or of every project when
+// name is empty. A change of filter scrolls to the top.
+func (m *Model) setFilter(name string) {
+	if name == m.filter {
+		return
+	}
+	m.filter, m.offset = name, 0
 	m.reselect(0)
 }
 
@@ -1460,11 +1535,10 @@ func (m Model) size() (width, height int) {
 	return width, height
 }
 
-// Fixed rows around the list: tabs, filter, hints, rule and detail lines.
-// An open form takes the detail lines, and more when its fields take more
-// lines.
+// Fixed rows around the list: tabs, hints, rule and detail lines. An open
+// form takes the detail lines, and more when its fields take more lines.
 const (
-	headerRows  = 3
+	headerRows  = 2
 	detailRows  = 4
 	minListRows = 1
 )
