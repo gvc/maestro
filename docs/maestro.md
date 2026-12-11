@@ -243,9 +243,12 @@ enters the agent's context.
 
 1. Gets the worktree `<repo>/.claude/worktrees/<ID>` and its branch, the first that applies:
    - An existing worktree at that path is kept with its branch.
-   - The task's recorded branch (below), when it still exists, is checked out.
-   - A new branch `<user>/<title slug>` starts from the repo's current `HEAD`. When that name is
-     taken, maestro tries `-2`, `-3` and so on.
+   - The task's recorded branch (below), when it still exists, is checked out as it is.
+   - A new branch `<user>/<title slug>` starts from the default branch of `origin`
+     (`origin/HEAD`), fetched first, so it holds the work merged on GitHub even when local `main`
+     is behind or the main checkout is on another branch. The branch has no upstream, so a plain
+     `git push` cannot push to `main`. A repo without an `origin` remote starts from its `HEAD`.
+     When that name is taken, maestro tries `-2`, `-3` and so on.
 
    maestro then adds the branch to `maestro.<ID>.branch` in the repo's local git config.
 2. Writes the launch record (Claude session ID, worktree, branch) before the agent starts.
@@ -429,10 +432,10 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
 
 ### Known gaps
 
-- A new branch starts from the repo's local `HEAD` with no fetch, and a merge from the TUI does not
-  update local `main`. Pull `main` before launching the next task in that repo.
-- Branch names are unique in one clone of a repo. Another clone can pick the same name, and sees
-  the clash only after it fetches the pushed branch or `gh` finds its PR.
+- A failed fetch of `origin` stops the launch, offline too: fix the remote or the credentials, then
+  launch again. The fetch never prompts for a password; it fails instead.
+- Branch names are unique in one clone of a repo. Another clone can pick the same name before it
+  pushes its branch. The fetch at launch shows only pushed branches.
 - A task launched before branch names dropped the ID has no `maestro.<ID>.branch` until its next
   launch. If its worktree is gone by then, that launch starts a new branch and leaves the old
   `<user>/<id>-<title slug>` branch alone.
