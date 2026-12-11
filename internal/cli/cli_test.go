@@ -13,6 +13,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"maestro/internal/rex"
 	"maestro/internal/store"
 )
 
@@ -260,6 +261,36 @@ func TestNoArgsOpensTUI(t *testing.T) {
 	typed.Close()
 	if screen := ansi.Strip(out.String()); !strings.Contains(screen, "Tasks") || !strings.Contains(screen, "Backlog") {
 		t.Fatalf("stdout has no view tabs:\n%s", screen)
+	}
+}
+
+func TestNoArgsInRexShowsMiseIcon(t *testing.T) {
+	e := newEnv(t)
+	getenv := func(k string) string {
+		if k == rex.PaneEnv {
+			return "block:01a2649f-bcf4-7dd3-ad60-8095883b4732"
+		}
+		return e.getenv(k)
+	}
+	var out, errOut syncBuffer
+	// q quits as soon as the TUI starts.
+	if code := Main(nil, strings.NewReader("q"), &out, &errOut, getenv); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errOut.String())
+	}
+	report, clear := "\x1b]7501;state=idle:app=mise\x1b\\", "\x1b]7501;state=clear\x1b\\"
+	if got := out.String(); !strings.HasPrefix(got, report) || !strings.HasSuffix(got, clear) {
+		t.Fatalf("stdout does not start with %q and end with %q:\n%q", report, clear, got)
+	}
+}
+
+func TestNoArgsOutsideRexReportsNothing(t *testing.T) {
+	e := newEnv(t)
+	var out, errOut syncBuffer
+	if code := Main(nil, strings.NewReader("q"), &out, &errOut, e.getenv); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errOut.String())
+	}
+	if strings.Contains(out.String(), "7501") {
+		t.Fatalf("stdout has a Rex status report outside Rex:\n%q", out.String())
 	}
 }
 

@@ -200,6 +200,10 @@ the iPhone app, or the Rex app of another computer.
   From the Mac app, open a session on that host (New Session on Host…) and start maestro there.
   `enter` then shows that computer's agent tabs in the Mac app. A maestro drives only the agents
   of its own computer.
+- In Rex, maestro's pane shows the mise icon. Rex has a fixed set of icons and none for maestro,
+  so when the TUI starts it reports the app name `mise` with Rex's [Program Status
+  Protocol](https://www.superlogical.com/rex/docs/build/program-status). It clears that report
+  when it quits.
 
 ### CLI
 

@@ -170,8 +170,19 @@ func runTUI(stdin io.Reader, stdout io.Writer, getenv func(string) string) error
 		GH:  &gh.Client{}, Maestro: exe, User: userName(getenv),
 	}
 	m := tui.New(s, cfg, getenv("EDITOR"), launcher).WithUsage(&usage.Reader{}, usage.DefaultConfigDir(getenv))
+	if getenv(rex.PaneEnv) != "" {
+		if err := rex.ReportApp(stdout, rexIcon); err != nil {
+			return err
+		}
+		defer func() { _ = rex.ClearStatus(stdout) }()
+	}
 	return tui.Run(m, stdin, stdout)
 }
+
+// rexIcon is the app name the TUI reports to Rex, which shows its icon for
+// that name on the TUI's pane. Rex has no maestro icon, so the pane borrows
+// mise's.
+const rexIcon = "mise"
 
 // userName is the login name that starts branch names: $USER, else the
 // current user's.
