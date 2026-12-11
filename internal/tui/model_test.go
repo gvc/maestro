@@ -536,3 +536,14 @@ func TestBeforeFirstLoad(t *testing.T) {
 	}
 	checkWidths(t, m, 80, 24)
 }
+
+// A terminal too short for the header, the rule and one list row leaves
+// the closed form a negative room. The form must not shrink then.
+func TestTinyTerminal(t *testing.T) {
+	for height := 1; height <= 6; height++ {
+		s, cfg := fixture(t)
+		m := open(t, s, cfg, 80, height)
+		m = press(t, m, "down", "up", "n", "esc")
+		_ = m.View()
+	}
+}

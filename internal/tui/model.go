@@ -1167,9 +1167,12 @@ const maxFieldRows = 6
 // one per wrapped line of a text field, up to maxFieldRows, and one for
 // the project picker. When the form does not fit above the list's last
 // row, the other fields give up lines first, the longest first, then the
-// focused one, down to one line each.
+// focused one, down to one line each. With no form open, it returns nil.
 func (m Model) formRows() []int {
 	f := m.form
+	if !f.open() {
+		return nil
+	}
 	width, height := m.size()
 	fields := f.kind.fields()
 	rows := make([]int, len(fields))
