@@ -107,8 +107,7 @@ func TestStatsShowsProjectsConfigsAndTotal(t *testing.T) {
 	f := &fakeUsage{reports: statsReports()}
 	p := openStats(t, f, 100, 24)
 
-	tabs := "1 Tasks  2 Backlog  3 Done  4 Stats"
-	if got, want := screen(p.Model)[0], tabs+strings.Repeat(" ", 100-len(tabs)-len(helpHint))+helpHint; got != want {
+	if got, want := screen(p.Model)[0], tabsRow("all projects", 100); got != want {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
 	want := []string{
@@ -131,7 +130,7 @@ func TestStatsShowsProjectsConfigsAndTotal(t *testing.T) {
 	if !reflect.DeepEqual(f.reads, wantReads) {
 		t.Errorf("reads = %+v, want %+v", f.reads, wantReads)
 	}
-	if got := screen(p.Model)[2]; got != "←→ project  ↑↓ scroll  q quit" {
+	if got := screen(p.Model)[1]; got != "/ project  ↑↓ scroll  q quit" {
 		t.Errorf("hints = %q", got)
 	}
 	wantDetail := []string{

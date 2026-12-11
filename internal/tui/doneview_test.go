@@ -50,7 +50,7 @@ func TestDoneViewListsTheTasksDoneLately(t *testing.T) {
 	if !strings.HasSuffix(lines[mae6], "Dec 02") || !strings.HasSuffix(lines[wor2], "Nov 18") {
 		t.Errorf("rows show the done date: %q, %q", lines[mae6], lines[wor2])
 	}
-	if got, want := lines[2], "←→ project  ↑↓ select  e edit  q quit"; got != want {
+	if got, want := lines[1], "/ project  ↑↓ select  e edit  q quit"; got != want {
 		t.Errorf("hints = %q, want %q", got, want)
 	}
 	if got, want := lines[indexOf(t, lines, "MAE-4 · ")], "MAE-4 · ✓ done Dec 08 18:30 · maestro"; got != want {
@@ -84,7 +84,7 @@ func TestDoneViewEmpty(t *testing.T) {
 	m := New(s, cfg, "", nil)
 	m.now = func() time.Time { return fixedNow.AddDate(0, 0, 7) }
 	m = press(t, start(t, m, 80, 24), "3")
-	if got := screen(m)[3]; got != "No tasks" {
+	if got := screen(m)[2]; got != "No tasks" {
 		t.Errorf("list = %q, want No tasks", got)
 	}
 	checkWidths(t, m, 80, 24)

@@ -105,8 +105,8 @@ func TestBrokenAgentFileShowsError(t *testing.T) {
 	writeAgentFile(t, s, "maestro", "MAE-2", "{")
 	m := open(t, s, cfg, 80, 24)
 	lines := screen(m)
-	if !strings.HasPrefix(lines[3], "error: agent state MAE-2: ") {
-		t.Errorf("error line = %q", lines[3])
+	if !strings.HasPrefix(lines[2], "error: agent state MAE-2: ") {
+		t.Errorf("error line = %q", lines[2])
 	}
 	indexOf(t, lines, "Fix the login redirect") // tasks still listed
 	checkWidths(t, m, 80, 24)

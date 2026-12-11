@@ -15,13 +15,14 @@ const (
 	taskForm             // new task: title, project, description
 	projectForm          // new project: one config.yml entry
 	moveForm             // move a task to another project
+	filterForm           // filter the views by project
 )
 
 // field is one line of a form.
 type field struct {
 	label, placeholder string
-	// picker marks the project field of the task and move forms. Its text
-	// filters the configured projects, and ←/→ choose among the matches.
+	// picker marks the project field of the task, move and filter forms.
+	// Its text filters the projects, and ←/→ choose among the matches.
 	picker bool
 }
 
@@ -41,8 +42,12 @@ const (
 	projectPermissions
 )
 
-// moveProject is the one field of the move form.
-const moveProject = 0
+// moveProject is the one field of the move form, and filterProject the
+// one field of the filter form.
+const (
+	moveProject   = 0
+	filterProject = 0
+)
 
 var (
 	taskFields = []field{
@@ -61,6 +66,9 @@ var (
 	moveFields = []field{
 		moveProject: {label: "Move to", picker: true},
 	}
+	filterFields = []field{
+		filterProject: {label: "Project", picker: true},
+	}
 )
 
 // maxFields is the most fields a form has.
@@ -74,6 +82,8 @@ func (k formKind) fields() []field {
 		return projectFields
 	case moveForm:
 		return moveFields
+	case filterForm:
+		return filterFields
 	}
 	return nil
 }
@@ -87,15 +97,21 @@ type form struct {
 	focus  int
 	inputs [maxFields]input
 
-	// Task and move forms. project is the chosen project, an index into
-	// Model.config, or -1 when no project matches the filter; unfiltered
-	// is the choice while the filter is empty.
+	// Task, move and filter forms. project is the chosen project, an index
+	// into Model.config, or into options in the filter form, or -1 when no
+	// project matches the filter text; unfiltered is the choice while the
+	// filter text is empty.
 	project    int
 	unfiltered int
 	// Task form only: the status of the new task.
 	status store.Status
 	// Move form only: the task to move. Its own project is not offered.
 	task taskKey
+	// Filter form only: options are the entries it offers, All first, as
+	// they were when it opened; before is the project filter to restore
+	// on esc.
+	options []store.Project
+	before  string
 }
 
 func newTaskForm(status store.Status, project int) form {
@@ -104,6 +120,13 @@ func newTaskForm(status store.Status, project int) form {
 
 func newMoveForm(task taskKey, project int) form {
 	return form{kind: moveForm, task: task, project: project, unfiltered: project}
+}
+
+// newFilterForm offers All, then the projects, with All chosen. filter is
+// the project filter in use, restored on esc.
+func newFilterForm(projects []store.Project, filter string) form {
+	options := append([]store.Project{{}}, projects...)
+	return form{kind: filterForm, options: options, before: filter}
 }
 
 func (f form) open() bool { return f.kind != noForm }

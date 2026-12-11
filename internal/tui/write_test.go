@@ -92,35 +92,35 @@ func detail(m Model) []string {
 func TestHintsListTheKeysOfTheSelectedTask(t *testing.T) {
 	s, cfg := fixture(t)
 	m := open(t, s, cfg, 80, 24)
-	nav := "←→ project  ↑↓ select  n new  "
+	nav := "/ project  ↑↓ select  n new  "
 	want := nav + "d done  e edit  q quit" // MAE-2, in progress, not launched
-	if got := screen(m)[2]; got != want {
+	if got := screen(m)[1]; got != want {
 		t.Errorf("in progress hints =\n%q\nwant\n%q", got, want)
 	}
 	m = press(t, m, "down") // MAE-1, todo
 	want = nav + "enter launch  b backlog  P move  e edit  q quit"
-	if got := screen(m)[2]; got != want {
+	if got := screen(m)[1]; got != want {
 		t.Errorf("todo hints =\n%q\nwant\n%q", got, want)
 	}
 	checkWidths(t, m, 80, 24)
 	m = press(t, m, "2")
 	want = nav + "enter launch  t todo  P move  e edit  q quit"
-	if got := screen(m)[2]; got != want {
+	if got := screen(m)[1]; got != want {
 		t.Errorf("Backlog hints =\n%q\nwant\n%q", got, want)
 	}
 	m = press(t, m, "n")
 	want = "new backlog task · tab field  ←/→ cursor  enter create  esc cancel"
-	if got := screen(m)[2]; got != want {
+	if got := screen(m)[1]; got != want {
 		t.Errorf("form hints =\n%q\nwant\n%q", got, want)
 	}
 	m = press(t, m, "tab")
 	want = "new backlog task · tab field  type filter  ←/→ project  enter create  esc cancel"
-	if got := screen(m)[2]; got != want {
+	if got := screen(m)[1]; got != want {
 		t.Errorf("project field hints =\n%q\nwant\n%q", got, want)
 	}
 	m = press(t, m, "esc", "N")
 	want = "new project · tab field  ←/→ cursor  enter create  esc cancel"
-	if got := screen(m)[2]; got != want {
+	if got := screen(m)[1]; got != want {
 		t.Errorf("project form hints =\n%q\nwant\n%q", got, want)
 	}
 }
@@ -233,7 +233,7 @@ func TestFormRequiresTitleAndCancels(t *testing.T) {
 	if cmd != nil {
 		t.Fatal("enter with a blank title returned a command")
 	}
-	if got := screen(m)[3]; got != "error: title is required" {
+	if got := screen(m)[2]; got != "error: title is required" {
 		t.Errorf("error line = %q", got)
 	}
 	if !m.form.open() {
@@ -245,7 +245,7 @@ func TestFormRequiresTitleAndCancels(t *testing.T) {
 	if m.form.open() {
 		t.Error("esc did not close the form")
 	}
-	if got := screen(m)[3]; strings.HasPrefix(got, "error:") {
+	if got := screen(m)[2]; strings.HasPrefix(got, "error:") {
 		t.Errorf("error line stayed after the next key: %q", got)
 	}
 	if got := detail(m)[0]; got != "Fix the login redirect" {
@@ -544,7 +544,7 @@ func TestNewWithoutConfiguredProjects(t *testing.T) {
 	if m.form.open() {
 		t.Fatal("form opened with no configured project")
 	}
-	if got := screen(m)[3]; got != "error: no projects in config.yml: N adds one" {
+	if got := screen(m)[2]; got != "error: no projects in config.yml: N adds one" {
 		t.Errorf("error line = %q", got)
 	}
 	checkWidths(t, m, 80, 24)
@@ -586,7 +586,7 @@ func TestMoveRewritesOnlyStatus(t *testing.T) {
 	if got := string(readFile(t, path)); got != want {
 		t.Fatalf("after b:\n%s\nwant\n%s", got, want)
 	}
-	if got := screen(m)[3]; got != "No tasks" {
+	if got := screen(m)[2]; got != "No tasks" {
 		t.Errorf("Tasks view after b: first list line = %q", got)
 	}
 
@@ -634,7 +634,7 @@ func TestMoveRefusesInProgress(t *testing.T) {
 	if cmd != nil {
 		t.Fatal("b on an in-progress task returned a command")
 	}
-	if got := screen(m)[3]; got != "error: MAE-2 is in progress: only todo tasks move to backlog" {
+	if got := screen(m)[2]; got != "error: MAE-2 is in progress: only todo tasks move to backlog" {
 		t.Errorf("error line = %q", got)
 	}
 	checkWidths(t, m, 80, 24)
@@ -642,7 +642,7 @@ func TestMoveRefusesInProgress(t *testing.T) {
 		t.Error("MAE-2 file changed")
 	}
 	m = press(t, m, "down")
-	if got := screen(m)[3]; strings.HasPrefix(got, "error:") {
+	if got := screen(m)[2]; strings.HasPrefix(got, "error:") {
 		t.Errorf("error stayed after the next key: %q", got)
 	}
 }
@@ -749,7 +749,7 @@ func TestEditorFailureShowsError(t *testing.T) {
 	m := New(s, cfg, script, nil)
 	m.execProcess = runNow
 	m = pressRun(t, start(t, m, 80, 24), "e")
-	if got := screen(m)[3]; got != "error: editor: exit status 3" {
+	if got := screen(m)[2]; got != "error: editor: exit status 3" {
 		t.Errorf("error line = %q", got)
 	}
 	if got := detail(m)[0]; got != "Edited title" {

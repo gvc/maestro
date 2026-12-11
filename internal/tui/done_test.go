@@ -56,7 +56,7 @@ func TestDKeyAsksBeforeMarkingDone(t *testing.T) {
 	p := openPR(t, f) // MAE-2 launched and selected
 
 	p = p.press(t, "d")
-	if got := screen(p.Model)[2]; got != "mark MAE-2 done and close its tab? · y done  n cancel" {
+	if got := screen(p.Model)[1]; got != "mark MAE-2 done and close its tab? · y done  n cancel" {
 		t.Errorf("question = %q", got)
 	}
 	for _, k := range []string{"n", "esc", "enter", "d"} {
@@ -85,7 +85,7 @@ func TestDKeyOnATaskNotLaunched(t *testing.T) {
 	f := &fakeLauncher{store: s}
 	m := openWithLauncher(t, s, cfg, f) // MAE-2, in progress, no record
 	m = press(t, m, "d")
-	if got := screen(m)[2]; got != "mark MAE-2 done? · y done  n cancel" {
+	if got := screen(m)[1]; got != "mark MAE-2 done? · y done  n cancel" {
 		t.Errorf("question = %q", got)
 	}
 	m = pressRun(t, m, "y")
@@ -106,7 +106,7 @@ func TestDKeyOnATaskNotLaunched(t *testing.T) {
 	if e := errLine(m); e != "error: MAE-3 is backlog: only in progress tasks are marked done" {
 		t.Errorf("backlog: error line = %q", e)
 	}
-	if got := screen(m)[2]; strings.Contains(got, "d ") {
+	if got := screen(m)[1]; strings.Contains(got, "d ") {
 		t.Errorf("backlog hints = %q", got)
 	}
 }
@@ -128,7 +128,7 @@ func TestKeptWorktreeShowsWhy(t *testing.T) {
 	if got := workLine(p.Model); !strings.HasPrefix(want, strings.TrimSuffix(got, "…")) || !strings.HasPrefix(got, "worktree kept: uncommitted changes in 2 files · /r/") {
 		t.Errorf("work line = %q, want %q cut to the width", got, want)
 	}
-	if got := screen(p.Model)[2]; got != "←→ project  ↑↓ select  n new  d clean up  e edit  q quit" {
+	if got := screen(p.Model)[1]; got != "/ project  ↑↓ select  n new  d clean up  e edit  q quit" {
 		t.Errorf("hints = %q", got)
 	}
 	checkWidths(t, p.Model, 80, 24)
@@ -195,7 +195,7 @@ func TestCleanupWhileRunning(t *testing.T) {
 	if got := workLine(m); got != "dev/mae-2-fix · cleaning up" {
 		t.Errorf("work line = %q", got)
 	}
-	if got := screen(m)[2]; strings.Contains(got, "d clean up") {
+	if got := screen(m)[1]; strings.Contains(got, "d clean up") {
 		t.Errorf("hints while cleaning = %q", got)
 	}
 	m = press(t, m, "d")
@@ -318,7 +318,7 @@ func TestDoneFlowWithGitAndRex(t *testing.T) {
 	if got := testkit.Git(t, p.Repo, "branch", "--list", branch); got == "" {
 		t.Error("branch without a merged PR deleted")
 	}
-	if got := screen(m.Model)[3]; got != "No tasks" {
+	if got := screen(m.Model)[2]; got != "No tasks" {
 		t.Errorf("first list line = %q", got)
 	}
 	if e := errLine(m.Model); e != "" {

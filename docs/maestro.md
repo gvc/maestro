@@ -117,7 +117,9 @@ the file a new name.
 | Key | Where | Action |
 |---|---|---|
 | `1` / `2` / `3` / `4` | anywhere | Tasks view (in progress, todo, and done tasks until cleaned up) / Backlog view / Done view / Stats view |
-| `←` `→` | anywhere | project filter |
+| `/` | anywhere | filter by project (form: type to filter, `←` `→` pick, `enter` apply, `esc` cancel) |
+| `←` `→` | anywhere | next or previous project in the filter |
+| `esc` | anywhere | show all projects |
 | `↑` `↓`, `k` `j` | anywhere | select a task; in the Stats view, scroll the table |
 | `n` | Tasks or Backlog view | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `ctrl+a` `ctrl+e` jump to the start and the end, `alt+backspace` `alt+delete` delete the word before and after the cursor, `enter` create, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
 | `N` | anywhere | new project in `config.yml` (form: name, repo, prefix, Claude config dir, permission mode; keys as in the task form) |
@@ -134,8 +136,8 @@ the file a new name.
 | `?` | anywhere | show every key; `?`, `esc` or `q` closes the list |
 | `q`, `ctrl+c` | anywhere | quit |
 
-The hints row lists only the keys that apply to the selected task. `?` shows at the right end of
-the tabs row, and `N` at the right end of the project filter row.
+The hints row lists only the keys that apply to the selected task. `N` and `?` show at the right end
+of the tabs row. When the row is too narrow, `N` drops out first, then `?`.
 
 `?` replaces the task list and the task details with every key, grouped by where it works: the
 task list, the forms, the project field and the merge or done question. The groups sit in two
@@ -155,6 +157,26 @@ line breaks after the last word that fits, and a word longer than the line break
 field grows to at most six lines, and the task list gives up rows to make room. A longer field
 scrolls with the cursor and shows `…` where lines are hidden. Wrapping affects only the screen: the
 saved title and description stay on one line.
+
+### Project filter
+
+The tabs row shows the project filter after the views, as `/ all projects` or `/ <project>`. The
+filter applies to every view, the Stats view included, and stays when you switch views.
+
+```
+1 Tasks  2 Backlog  3 Done  4 Stats   / maestro            N new project  ? keys
+```
+
+`/` opens a one-field form below the list. It offers all projects, then each project of
+`config.yml` and each project folder with tasks on disk. The list follows the choice as you type:
+
+- The field picks the best match, the way the project field of the new-task form does (above).
+  `←` `→` pick another match.
+- With the field empty, the choice is all projects.
+- `enter` keeps the choice. With no match, `enter` shows an error and the form stays open.
+- `esc` closes the form and puts the filter back as it was.
+
+Outside a form, `esc` shows all projects, and `←` `→` step through the projects in name order.
 
 ### Other devices and computers
 
@@ -384,7 +406,7 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
 | Text, task titles | `ink` | `#cfe3d4` | `#33372a` |
 | IDs, dates, hints, inactive tabs | `muted` | `#7a9a86` | `#5b5f4c` |
 | Rule above the task details | `faint` | `#557461` | `#767961` |
-| Active tab, filter entry and project | `green` | `#3fd49a` | `#1c6941` |
+| Active tab, project filter and project | `green` | `#3fd49a` | `#1c6941` |
 | Done, ready, merged | `moss` | `#a8d468` | `#416620` |
 | Working | `gold` | `#f2b84b` | `#77580a` |
 | Errors | `red` | `#ff4d5e` | `#ac2e39` |
@@ -495,6 +517,9 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
   tasks stay on disk as the history of a project, and hiding needs no write.
 - The done time lives in the task file, as `done:`. A launch record would lose it at cleanup, and
   the file's modification time changes with each edit.
+- The project filter is a `/` form, not a row of every project. With many projects the row cut
+  most names off, and `←` `→` took one step per project. The tabs row shows the choice, so the list
+  gets the row back. One filter covers every view, so a switch of view keeps the same project.
 - Adding a project appends text to `config.yml` instead of re-encoding the YAML, so comments and
   layout stay. maestro reads the result back and writes it only when it holds the old projects plus
   the new one.

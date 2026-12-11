@@ -398,6 +398,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case "?":
 			m.help, m.helpTop = true, 0
+		case "/":
+			m.openFilterForm()
+		case "esc":
+			m.setFilter("")
 		case "left":
 			m.cycleFilter(-1)
 		case "right":
@@ -1120,6 +1124,9 @@ func (m *Model) formKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	switch key {
 	case "esc":
+		if f.kind == filterForm {
+			m.setFilter(f.before)
+		}
 		m.form = form{}
 	case "enter":
 		return m.submitForm()
@@ -1220,12 +1227,14 @@ func (m *Model) refilter() {
 	}
 	if f.value(f.picker()) == "" {
 		f.project = f.unfiltered
+		m.previewFilter()
 		return
 	}
 	f.project = -1
 	if matches := m.pickerMatches(); len(matches) > 0 {
 		f.project = matches[0]
 	}
+	m.previewFilter()
 }
 
 // cycleProject moves the form's project choice by delta among the
@@ -1241,18 +1250,52 @@ func (m *Model) cycleProject(delta int) {
 	if f.value(f.picker()) == "" {
 		f.unfiltered = f.project
 	}
+	m.previewFilter()
 }
 
-// pickerMatches returns the indexes in m.config of the projects that match
-// the filter text of the form's project field, best first. The move form
-// leaves out the task's own project.
+// pickerOptions returns the projects the form's project field offers: the
+// filter form's options, or the configured projects.
+func (m Model) pickerOptions() []store.Project {
+	if m.form.kind == filterForm {
+		return m.form.options
+	}
+	return m.config
+}
+
+// pickerMatches returns the indexes in pickerOptions of the projects that
+// match the filter text of the form's project field, best first. The move
+// form leaves out the task's own project.
 func (m Model) pickerMatches() []int {
 	f := m.form
-	matches := matchProjects(f.inputs[f.picker()].value, m.config)
+	matches := matchProjects(f.inputs[f.picker()].value, m.pickerOptions())
 	if f.kind != moveForm {
 		return matches
 	}
 	return slices.DeleteFunc(matches, func(i int) bool { return m.config[i].Name == f.task.project })
+}
+
+// openFilterForm opens the form that filters the views by project. It
+// offers every project of the filter, the configured ones and those with
+// tasks on disk, and starts on All.
+func (m *Model) openFilterForm() {
+	var ps []store.Project
+	for _, name := range m.projects() {
+		p, ok := m.project(name)
+		if !ok {
+			p = store.Project{Name: name} // tasks on disk, no config: no prefix
+		}
+		ps = append(ps, p)
+	}
+	m.form = newFilterForm(ps, m.filter)
+	m.previewFilter()
+}
+
+// previewFilter shows the filter form's choice in the views while the
+// form is open. With no match, the views keep the last choice.
+func (m *Model) previewFilter() {
+	if f := m.form; f.kind == filterForm && f.project >= 0 {
+		m.setFilter(f.options[f.project].Name)
+	}
 }
 
 // submitForm creates the task or project of the form, or moves its task,
@@ -1264,6 +1307,13 @@ func (m *Model) submitForm() tea.Cmd {
 		return m.submitProject()
 	case moveForm:
 		return m.submitMove()
+	case filterForm:
+		if m.form.project < 0 {
+			m.actionErr = fmt.Errorf("no project matches %q", m.form.value(filterProject))
+			return nil
+		}
+		m.form = form{} // the preview already set the filter
+		return nil
 	}
 	f := &m.form
 	title := f.value(taskTitle)
@@ -1470,8 +1520,16 @@ func (m *Model) setView(i int) {
 func (m *Model) cycleFilter(delta int) {
 	filters := append([]string{""}, m.projects()...)
 	i := max(slices.Index(filters, m.filter), 0)
-	m.filter = filters[(i+delta+len(filters))%len(filters)]
-	m.offset = 0
+	m.setFilter(filters[(i+delta+len(filters))%len(filters)])
+}
+
+// setFilter shows the tasks of project name only, or of every project when
+// name is empty. A change of filter scrolls to the top.
+func (m *Model) setFilter(name string) {
+	if name == m.filter {
+		return
+	}
+	m.filter, m.offset = name, 0
 	m.reselect(0)
 }
 
@@ -1486,11 +1544,10 @@ func (m Model) size() (width, height int) {
 	return width, height
 }
 
-// Fixed rows around the list: tabs, filter, hints, rule and detail lines.
-// An open form takes the detail lines, and more when its fields take more
-// lines.
+// Fixed rows around the list: tabs, hints, rule and detail lines. An open
+// form takes the detail lines, and more when its fields take more lines.
 const (
-	headerRows  = 3
+	headerRows  = 2
 	detailRows  = 4
 	minListRows = 1
 )

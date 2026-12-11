@@ -15,7 +15,7 @@ func TestPKeyMovesATodoTaskToAnotherProject(t *testing.T) {
 	before := readFile(t, s.TaskPath("maestro", "MAE-1"))
 
 	m = press(t, m, "P")
-	if got := screen(m)[2]; got != "move MAE-1 · type filter  ←/→ project  enter move  esc cancel" {
+	if got := screen(m)[1]; got != "move MAE-1 · type filter  ←/→ project  enter move  esc cancel" {
 		t.Errorf("move form hints = %q", got)
 	}
 	// The task's own project is not offered.
@@ -128,8 +128,8 @@ func TestPKeyRefusals(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := press(t, open(t, s, tt.cfg, 80, 24), tt.keys...)
-			if strings.Contains(screen(m)[2], "P move") {
-				t.Errorf("hints offer P: %q", screen(m)[2])
+			if strings.Contains(screen(m)[1], "P move") {
+				t.Errorf("hints offer P: %q", screen(m)[1])
 			}
 			m = press(t, m, "P")
 			if m.form.open() {

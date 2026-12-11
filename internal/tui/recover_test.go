@@ -109,14 +109,14 @@ func TestStartReconcilesEveryRecord(t *testing.T) {
 		}
 	}
 
-	nav := "←→ project  ↑↓ select  n new  "
+	nav := "/ project  ↑↓ select  n new  "
 	p = selectTask(t, p, "MAE-1")
-	if got := screen(p.Model)[2]; got != nav+"enter focus  d done  e edit  q quit" {
+	if got := screen(p.Model)[1]; got != nav+"enter focus  d done  e edit  q quit" {
 		t.Errorf("MAE-1 hints = %q", got)
 	}
 
 	p = selectTask(t, p, "MAE-2")
-	if got := screen(p.Model)[2]; got != nav+"enter resume  m merge  d done  e edit  q quit" {
+	if got := screen(p.Model)[1]; got != nav+"enter resume  m merge  d done  e edit  q quit" {
 		t.Errorf("MAE-2 hints = %q", got)
 	}
 	if got := detail(p.Model)[1]; got != "MAE-2 · ◐ in progress · maestro · ■ stopped" {
@@ -127,7 +127,7 @@ func TestStartReconcilesEveryRecord(t *testing.T) {
 	}
 
 	p = selectTask(t, p, "MAE-3")
-	if got := screen(p.Model)[2]; got != nav+"d done  e edit  q quit" {
+	if got := screen(p.Model)[1]; got != nav+"d done  e edit  q quit" {
 		t.Errorf("MAE-3 hints = %q", got)
 	}
 	if got := workLine(p.Model); got != "worktree missing: /r/maestro/.claude/worktrees/MAE-3" {
@@ -188,7 +188,7 @@ func TestEnterResumesAStoppedAgent(t *testing.T) {
 	if got := rowOf(t, p.Model, "MAE-2"); !strings.Contains(got, "✓ ready") {
 		t.Errorf("row after resume = %q", got)
 	}
-	if got := screen(p.Model)[2]; !strings.Contains(got, "enter focus  p pr  m merge") {
+	if got := screen(p.Model)[1]; !strings.Contains(got, "enter focus  p pr  m merge") {
 		t.Errorf("hints after resume = %q", got)
 	}
 	if e := errLine(p.Model); e != "" {
@@ -231,7 +231,7 @@ func TestARunningAgentIsNeverResumed(t *testing.T) {
 	if e := errLine(p.Model); e != "error: resume MAE-2: MAE-2: its agent is still running" {
 		t.Errorf("error line = %q", e)
 	}
-	if got := screen(p.Model)[2]; !strings.Contains(got, "enter focus") {
+	if got := screen(p.Model)[1]; !strings.Contains(got, "enter focus") {
 		t.Errorf("hints after the refused resume = %q", got)
 	}
 }
@@ -244,7 +244,7 @@ func TestKeysWhileResuming(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("enter returned no command")
 	}
-	if got := screen(m)[2]; got != "←→ project  ↑↓ select  n new  e edit  q quit" {
+	if got := screen(m)[1]; got != "/ project  ↑↓ select  n new  e edit  q quit" {
 		t.Errorf("hints while resuming = %q", got)
 	}
 	for _, k := range []string{"enter", "d"} {
@@ -321,7 +321,7 @@ func TestAStaleStoppedCheckDoesNotApplyToANewPane(t *testing.T) {
 	if _, stopped := m.stopped(taskKey{"maestro", "MAE-2"}); stopped {
 		t.Error("a check of the old pane marks the new one stopped")
 	}
-	if got := screen(m)[2]; !strings.Contains(got, "enter focus") {
+	if got := screen(m)[1]; !strings.Contains(got, "enter focus") {
 		t.Errorf("hints = %q", got)
 	}
 }
@@ -341,7 +341,7 @@ func TestAgentCheckFailureShowsInTheWorkLine(t *testing.T) {
 		t.Errorf("a background check filled the error line: %q", e)
 	}
 	// Nothing is known: enter focuses, as before any check.
-	if got := screen(p.Model)[2]; !strings.Contains(got, "enter focus") {
+	if got := screen(p.Model)[1]; !strings.Contains(got, "enter focus") {
 		t.Errorf("hints = %q", got)
 	}
 	f.checkErr = nil
@@ -445,7 +445,7 @@ func TestRecoveryWithGitAndRex(t *testing.T) {
 	if got := rowOf(t, m.Model, "MAE-1"); !strings.Contains(got, "● working") {
 		t.Errorf("row after resume = %q", got)
 	}
-	if got := screen(m.Model)[2]; !strings.Contains(got, "enter focus") {
+	if got := screen(m.Model)[1]; !strings.Contains(got, "enter focus") {
 		t.Errorf("hints after resume = %q", got)
 	}
 
