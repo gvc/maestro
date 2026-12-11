@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	"maestro/internal/store"
@@ -13,13 +14,14 @@ const (
 	noForm      formKind = iota
 	taskForm             // new task: title, project, description
 	projectForm          // new project: one config.yml entry
+	moveForm             // move a task to another project
 )
 
 // field is one line of a form.
 type field struct {
 	label, placeholder string
-	// picker marks the project field of the task form. Its text filters
-	// the configured projects, and ←/→ choose among the matches.
+	// picker marks the project field of the task and move forms. Its text
+	// filters the configured projects, and ←/→ choose among the matches.
 	picker bool
 }
 
@@ -39,6 +41,9 @@ const (
 	projectPermissions
 )
 
+// moveProject is the one field of the move form.
+const moveProject = 0
+
 var (
 	taskFields = []field{
 		taskTitle:       {label: "Title", placeholder: "required"},
@@ -53,6 +58,9 @@ var (
 		projectClaudeDir:   {label: "Claude dir", placeholder: "optional, e.g. ~/.claude-work"},
 		projectPermissions: {label: "Permissions", placeholder: "optional, e.g. acceptEdits"},
 	}
+	moveFields = []field{
+		moveProject: {label: "Move to", picker: true},
+	}
 )
 
 // maxFields is the most fields a form has.
@@ -64,6 +72,8 @@ func (k formKind) fields() []field {
 		return taskFields
 	case projectForm:
 		return projectFields
+	case moveForm:
+		return moveFields
 	}
 	return nil
 }
@@ -77,22 +87,35 @@ type form struct {
 	focus  int
 	inputs [maxFields]input
 
-	// Task form only. project is the chosen project, an index into
+	// Task and move forms. project is the chosen project, an index into
 	// Model.config, or -1 when no project matches the filter; unfiltered
 	// is the choice while the filter is empty.
-	status     store.Status
 	project    int
 	unfiltered int
+	// Task form only: the status of the new task.
+	status store.Status
+	// Move form only: the task to move. Its own project is not offered.
+	task taskKey
 }
 
 func newTaskForm(status store.Status, project int) form {
 	return form{kind: taskForm, status: status, project: project, unfiltered: project}
 }
 
+func newMoveForm(task taskKey, project int) form {
+	return form{kind: moveForm, task: task, project: project, unfiltered: project}
+}
+
 func (f form) open() bool { return f.kind != noForm }
 
 // field returns the focused field.
 func (f form) field() field { return f.kind.fields()[f.focus] }
+
+// picker returns the index of the project field, or -1 when the form has
+// none.
+func (f form) picker() int {
+	return slices.IndexFunc(f.kind.fields(), func(fd field) bool { return fd.picker })
+}
 
 // value returns the text of field i, trimmed.
 func (f form) value(i int) string { return strings.TrimSpace(f.inputs[i].value) }

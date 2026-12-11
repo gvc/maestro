@@ -286,9 +286,10 @@ func TestStatsKeys(t *testing.T) {
 	if got := table(p.Model); strings.HasPrefix(got[len(got)-1], "Total") {
 		t.Errorf("after up, lines = %q, want Total hidden", got)
 	}
-	p = p.press(t, "n")
-	if p.form.open() {
-		t.Error("n opened a form in the Stats view")
+	for _, k := range []string{"n", "P"} {
+		if p.press(t, k).form.open() {
+			t.Errorf("%s opened a form in the Stats view", k)
+		}
 	}
 }
 

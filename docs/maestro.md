@@ -105,7 +105,8 @@ Comment text.
 
 You can edit a task file by hand (or with `e`). maestro edits only the `status:` line and the
 checklist boxes, and appends comments at the end, so hand edits survive. Unknown front matter keys
-are kept.
+are kept. A move to another project (`P`) also rewrites the `project:` line and gives the file a
+new name.
 
 ### Keys
 
@@ -124,6 +125,7 @@ are kept.
 | `d` | done task with a launch record | run its cleanup again |
 | `b` | todo task, Tasks view | move to backlog |
 | `t` | backlog task, Backlog view | move to todo |
+| `P` | todo or backlog task, not launched | move to another project (form: type to filter, `←` `→` pick, `enter` move, `esc` cancel) |
 | `e` | any task | open the file in `$EDITOR` (`vi` when unset) |
 | `?` | anywhere | show every key; `?`, `esc` or `q` closes the list |
 | `q`, `ctrl+c` | anywhere | quit |
@@ -271,6 +273,22 @@ then.
 - `m` `y` merges with `gh pr merge <url> --squash --match-head-commit <head>`. A push after the last
   check makes GitHub refuse the merge, and the next check shows the new head.
 
+### Moving a task to another project
+
+`P` opens a one-field form on a todo or backlog task that has no launch record. The field works
+like the project field of the new-task form, but it leaves out the task's own project.
+
+1. maestro locks both project folders, in path order, so two moves in opposite directions cannot
+   wait on each other.
+2. It checks again that the task is todo or backlog and has no launch record.
+3. The task gets a new ID: the target's prefix plus the highest number in use there plus one. The
+   file moves to `projects/<target>/<new ID>.md`. Only the `project:` line changes, so the
+   description, checklist, comments and unknown keys stay.
+4. maestro writes the new file before it removes the old one. A crash between the two leaves the
+   task in both projects, not in neither.
+
+The TUI then selects the moved task. With a project filter on, the filter follows the task.
+
 ### Done and cleanup
 
 A task becomes done when a PR check returns merged, on `d` `y`, or on `maestro done`. The TUI then
@@ -389,6 +407,8 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
 - Prices are part of the code. When Anthropic changes a price or adds a model, update
   `internal/usage/price.go`.
 - The Stats view counts all time. It cannot show a day or a month alone.
+- Moving a project's newest task away frees its ID, and the next new task in that project takes
+  it. Text that names the old ID, such as another task's comment, still names it.
 
 ## Decisions
 
@@ -435,6 +455,10 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
   review's `launcher_url`, and the agent opens that link with terminal-browser. `scena open` alone
   would start the desktop browser.
 - Merges are squash merges, so each task lands on `main` as one commit.
+- Only todo and backlog tasks without a launch record move between projects. A launched task's
+  worktree, branch, launch record and agent state hang on its ID and its project's repo, and a
+  move changes both.
+- A moved task takes the new project's prefix, so an ID always tells its project.
 - Commits and PRs carry no task ID and do not mention maestro, so reviewers do not see that maestro
   tracks the work. maestro finds a task's PR by its branch, not by its title.
 - Branch names leave out the task ID too, because reviewers see the branch on the PR. The repo's

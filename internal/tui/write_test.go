@@ -98,13 +98,13 @@ func TestHintsListTheKeysOfTheSelectedTask(t *testing.T) {
 		t.Errorf("in progress hints =\n%q\nwant\n%q", got, want)
 	}
 	m = press(t, m, "down") // MAE-1, todo
-	want = nav + "enter launch  b backlog  e edit  q quit"
+	want = nav + "enter launch  b backlog  P move  e edit  q quit"
 	if got := screen(m)[2]; got != want {
 		t.Errorf("todo hints =\n%q\nwant\n%q", got, want)
 	}
 	checkWidths(t, m, 80, 24)
 	m = press(t, m, "2")
-	want = nav + "enter launch  t todo  e edit  q quit"
+	want = nav + "enter launch  t todo  P move  e edit  q quit"
 	if got := screen(m)[2]; got != want {
 		t.Errorf("Backlog hints =\n%q\nwant\n%q", got, want)
 	}
@@ -259,7 +259,7 @@ func TestFormRequiresTitleAndCancels(t *testing.T) {
 func TestFormTakesListKeysAsText(t *testing.T) {
 	s, cfg := fixture(t)
 	m := press(t, open(t, s, cfg, 80, 24), "n")
-	for _, k := range []string{"q", "1", "2", "n", "N", "e", "b", "t"} {
+	for _, k := range []string{"q", "1", "2", "n", "N", "P", "e", "b", "t"} {
 		var cmd tea.Cmd
 		m, cmd = update(t, m, key(k))
 		if cmd != nil {
@@ -268,7 +268,7 @@ func TestFormTakesListKeysAsText(t *testing.T) {
 	}
 	m, _ = update(t, m, tea.KeyPressMsg{Code: ' ', Text: " "})
 	m = typeText(t, m, "x")
-	if m.form.inputs[taskTitle].value != "q12nNebt x" || m.view != 0 || m.form.kind != taskForm {
+	if m.form.inputs[taskTitle].value != "q12nNPebt x" || m.view != 0 || m.form.kind != taskForm {
 		t.Errorf("title %q, view %d", m.form.inputs[taskTitle].value, m.view)
 	}
 	_, cmd := update(t, m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
