@@ -125,10 +125,18 @@ are kept.
 | `b` | todo task, Tasks view | move to backlog |
 | `t` | backlog task, Backlog view | move to todo |
 | `e` | any task | open the file in `$EDITOR` (`vi` when unset) |
+| `?` | anywhere | show every key; `?`, `esc` or `q` closes the list |
 | `q`, `ctrl+c` | anywhere | quit |
 
-The hints row lists only the keys that apply to the selected task. `N` shows at the right end of
-the project filter row.
+The hints row lists only the keys that apply to the selected task. `?` shows at the right end of
+the tabs row, and `N` at the right end of the project filter row.
+
+`?` replaces the task list and the task details with every key, grouped by where it works: the
+task list, the forms, the project field and the merge or done question. The groups sit in two
+columns when they fit, as at 80 columns, and in one column on a narrower screen. When they are
+taller than the screen, `↑` `↓` or `k` `j` scroll them. While the list is open, other keys do
+nothing, except `ctrl+c`, which quits. In a form, `?` types a question mark.
+`internal/tui/help.go` holds the list: a new or changed key goes there and in the table above.
 
 The project field of the new-task form filters the configured projects by code (prefix) or name,
 ignoring case and spaces. A whole code or name ranks first, then a name or code that starts with the
