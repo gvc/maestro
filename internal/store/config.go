@@ -32,6 +32,9 @@ type Project struct {
 	ClaudeConfigDir string `yaml:"claude_config_dir"`
 	// PermissionMode is passed to Claude Code as --permission-mode when set.
 	PermissionMode string `yaml:"permission_mode"`
+	// Model is passed to Claude Code as --model. Empty means the launcher's
+	// default, opus.
+	Model string `yaml:"model"`
 }
 
 // Config is the parsed config.yml.

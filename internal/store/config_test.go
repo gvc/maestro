@@ -11,6 +11,7 @@ func TestParseConfig(t *testing.T) {
     repo: ~/code/maestro
     claude_config_dir: ~/.claude-personal
     permission_mode: acceptEdits
+    model: sonnet
   work-app:
     repo: /src/app
     prefix: APP
@@ -24,7 +25,7 @@ func TestParseConfig(t *testing.T) {
 	want := []Project{
 		{Name: "9lives", Repo: "/src/9lives", Prefix: "LIV"},
 		{Name: "maestro", Repo: "/Users/u/code/maestro", Prefix: "MAE",
-			ClaudeConfigDir: "/Users/u/.claude-personal", PermissionMode: "acceptEdits"},
+			ClaudeConfigDir: "/Users/u/.claude-personal", PermissionMode: "acceptEdits", Model: "sonnet"},
 		{Name: "work-app", Repo: "/src/app", Prefix: "APP"},
 	}
 	if len(cfg.Projects) != len(want) {

@@ -127,7 +127,7 @@ func TestLaunchCreatesWorktreeRecordAndAgent(t *testing.T) {
 	wantNew := []string{
 		"new", "-c", wt, "--window=MAE-1 Fix the login redirect", "--json", "maestro", "--",
 		"env", "MAESTRO_HOME=" + e.store.Home, "CLAUDE_CONFIG_DIR=/Users/dev/.claude-work",
-		e.claude.Path, "--session-id", saved.SessionID, "--settings", string(settings), prompt,
+		e.claude.Path, "--session-id", saved.SessionID, "--settings", string(settings), "--model", "opus", prompt,
 	}
 	if len(calls) != 2 || !reflect.DeepEqual(calls[0], []string{"ls", "--json"}) || !reflect.DeepEqual(calls[1], wantNew) {
 		t.Fatalf("rex calls:\n got %q\nwant [ls --json] %q", calls, wantNew)
@@ -139,7 +139,7 @@ func TestLaunchCreatesWorktreeRecordAndAgent(t *testing.T) {
 		t.Fatalf("claude ran %d times, want 1", len(runs))
 	}
 	run := runs[0]
-	wantArgs := []string{"--session-id", saved.SessionID, "--settings", string(settings), prompt}
+	wantArgs := []string{"--session-id", saved.SessionID, "--settings", string(settings), "--model", "opus", prompt}
 	if !reflect.DeepEqual(run.Args, wantArgs) {
 		t.Errorf("claude argv =\n%q\nwant\n%q", run.Args, wantArgs)
 	}
@@ -155,8 +155,9 @@ func TestLaunchCreatesWorktreeRecordAndAgent(t *testing.T) {
 	}
 }
 
-func TestLaunchPermissionModeAndNoConfigDir(t *testing.T) {
+func TestLaunchModelPermissionModeAndNoConfigDir(t *testing.T) {
 	e := newEnv(t)
+	e.project.Model = "sonnet"
 	e.project.PermissionMode = "acceptEdits"
 	task := e.task(t, "Someday", "", store.StatusBacklog)
 	// A session labelled maestro exists: the tab opens in it.
@@ -177,8 +178,8 @@ func TestLaunchPermissionModeAndNoConfigDir(t *testing.T) {
 		t.Fatalf("claude ran %d times", len(runs))
 	}
 	args := runs[0].Args
-	if len(args) != 7 || args[4] != "--permission-mode" || args[5] != "acceptEdits" {
-		t.Errorf("claude argv = %q, want --permission-mode acceptEdits before the prompt", args)
+	if len(args) != 9 || args[4] != "--model" || args[5] != "sonnet" || args[6] != "--permission-mode" || args[7] != "acceptEdits" {
+		t.Errorf("claude argv = %q, want --model sonnet --permission-mode acceptEdits before the prompt", args)
 	}
 	if v, ok := runs[0].Env["CLAUDE_CONFIG_DIR"]; ok {
 		t.Errorf("CLAUDE_CONFIG_DIR = %q, want it unset", v)
