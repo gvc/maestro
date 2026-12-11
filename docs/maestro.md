@@ -28,7 +28,9 @@ The v0 loop was run end to end on 2026-12-09 against a private scratch repositor
 Claude Code and `gh`. Create, launch, live agent state, a TUI kill and restart, the PR pane, the
 merge and the cleanup all worked. A check on 2026-12-10 showed that focus works too: maestro's
 `rex window focus` and `rex do session.select` switched the Rex app to the target tab, with Remote
-Control on. `rex window focus` alone does not move the app.
+Control on. `rex window focus` alone does not move the app. On 2026-12-11, with the Rex iPhone app
+connected too, `session.select` failed: Rex picks a default app only when exactly one is connected.
+Once maestro named the app that shows its own pane, focus from the Mac app worked again.
 
 ## Usage
 
@@ -42,8 +44,9 @@ Control on. `rex window focus` alone does not move the app.
 3. In each project repository, ignore the worktree folder: add `.claude/worktrees/` to
    `.gitignore` or `.git/info/exclude`. maestro does not edit either file.
 4. Write `~/.maestro/config.yml` (below), or add projects from the TUI with `N`.
-5. Optional: turn on Rex's Remote Control setting. Without it, `enter` and `p` make the tab active
-   in its Rex session but cannot switch the Rex app to it.
+5. Optional: turn on Rex's Remote Control setting in each Rex app you drive maestro from (on iOS:
+   Settings, General). Without it, `enter` and `p` make the tab active in its Rex session but cannot
+   switch the Rex app to it.
 
 The first launch in a repository opens Claude Code's workspace-trust dialog in the agent's tab.
 Answer it there. Saying yes trusts the whole repository, so later launches do not ask. Until it is
@@ -135,6 +138,30 @@ line breaks after the last word that fits, and a word longer than the line break
 field grows to at most six lines, and the task list gives up rows to make room. A longer field
 scrolls with the cursor and shows `…` where lines are hidden. Wrapping affects only the screen: the
 saved title and description stay on one line.
+
+### Other devices and computers
+
+Run maestro in a Rex pane. Then any Rex app connected to that Rex server can drive it: the Mac app,
+the iPhone app, or the Rex app of another computer.
+
+```
+ iPhone app ──┐
+              ├──> Rex server ──> pane running maestro ──> agent tabs
+ Mac app ─────┘    (one computer)
+```
+
+- `enter` and `p` show the agent's tab on the device you are using. maestro reads `REX_BLOCK`, its
+  own pane, and asks Rex for the pane's owner: the app whose size the pane uses. An app takes the
+  pane when it shows the pane and you work in it.
+- That app needs Remote Control on. Otherwise focus fails with Rex's message, such as `Rex for iOS
+  is not accepting actions`.
+- With no owner, or outside Rex (as over SSH), maestro asks Rex's default app. Rex has a default
+  only when exactly one app is connected, so with more apps focus fails.
+- To drive the agents of another computer, run maestro on that computer, in a Rex session of its
+  own Rex server. That computer needs its own `~/.maestro`, repositories, `claude`, `gh` and `git`.
+  From the Mac app, open a session on that host (New Session on Host…) and start maestro there.
+  `enter` then shows that computer's agent tabs in the Mac app. A maestro drives only the agents
+  of its own computer.
 
 ### CLI
 
@@ -304,7 +331,12 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
 - An empty `.claude/worktrees/` folder stays in the repo (ignored).
 - `/clear` inside an agent starts a new Claude session; resume reopens the session in the record.
 - Resume does not close an old tab that still holds the PR pane.
-- The `waiting` state and the Rex `session.select` error were not seen in the live run.
+- The `waiting` state was not seen in the live run.
+- One maestro shows the tasks of one computer. There is no list of the tasks of all computers.
+- After `enter` on a phone, go back to maestro's tab by hand.
+- Focus has not yet been seen to work in an app other than the Mac app. On 2026-12-11 the iPhone
+  app refused the action because its Remote Control was off. The refusal shows that maestro picked
+  the iPhone app.
 
 ## Decisions
 
@@ -350,3 +382,8 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
 - The TUI sets Midori's hex colors instead of the 16 ANSI colors, so its colors do not depend on
   the terminal's palette. Its background stays the terminal's, so maestro picks the Midori mode
   that matches it.
+- Focus goes to the Rex app that owns maestro's pane, so the tab opens on the device in use. Rex's
+  default app works only while one app is connected, and the phone app makes two.
+- Each computer's maestro drives that computer's agents, through Rex. One maestro across
+  computers would need the store, the hooks and git on every computer to reach each other, and
+  maestro has no daemon to do that.

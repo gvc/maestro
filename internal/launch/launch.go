@@ -165,7 +165,8 @@ func (l *Launcher) claudePath() (string, error) {
 	return filepath.Abs(path)
 }
 
-// Focus shows the tab of a launched task in the Rex app.
+// Focus shows the tab of a launched task in the Rex app that shows
+// maestro (see rex.Client.Focus).
 func (l *Launcher) Focus(ctx context.Context, rec store.Launch) error {
 	if rec.Rex.Tab == "" {
 		return fmt.Errorf("%s: the launch record has no Rex tab: %s", rec.ID, l.Store.LaunchPath(rec.Project, rec.ID))
