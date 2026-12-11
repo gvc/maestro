@@ -391,6 +391,130 @@ func TestRelaunchGetsANewBranchWhenTheRecordedOneIsGone(t *testing.T) {
 	}
 }
 
+// cloneOrigin makes the project repository a clone of a new repository,
+// its origin, and returns the path of origin.
+func (e *env) cloneOrigin(t *testing.T) string {
+	t.Helper()
+	origin := testkit.GitRepo(t)
+	clone := filepath.Join(filepath.Dir(origin), "clone")
+	testkit.Git(t, origin, "clone", "-q", origin, clone)
+	e.project.Repo = clone
+	return origin
+}
+
+func TestLaunchStartsFromTheFetchedMainOfOrigin(t *testing.T) {
+	e := newEnv(t)
+	origin := e.cloneOrigin(t)
+	repo := e.project.Repo
+	commit(t, origin, "merged.txt", "merged after the clone\n")
+	merged := testkit.Git(t, origin, "rev-parse", "main")
+	// The main checkout is behind origin, and on another branch.
+	localMain := testkit.Git(t, repo, "rev-parse", "main")
+	testkit.Git(t, repo, "switch", "-q", "-c", "dev/other")
+	commit(t, repo, "wip.txt", "work in progress\n")
+	task := e.task(t, "Task", "", store.StatusTodo)
+
+	rec, err := e.launcher.Launch(ctx, e.project, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := testkit.Git(t, rec.Worktree, "rev-parse", "HEAD"); got != merged {
+		t.Errorf("branch starts at %s, want origin's main %s", got, merged)
+	}
+	if got := testkit.Git(t, repo, "for-each-ref", "--format=%(upstream)", "refs/heads/"+rec.Branch); got != "" {
+		t.Errorf("branch %s tracks %s, want no upstream", rec.Branch, got)
+	}
+	if got := testkit.Git(t, repo, "rev-parse", "main"); got != localMain {
+		t.Errorf("local main moved to %s", got)
+	}
+	if got := testkit.Git(t, repo, "branch", "--show-current"); got != "dev/other" {
+		t.Errorf("main checkout switched to %s", got)
+	}
+}
+
+func TestLaunchAsksOriginForItsDefaultBranch(t *testing.T) {
+	e := newEnv(t)
+	origin := e.cloneOrigin(t)
+	repo := e.project.Repo
+	// As for a remote added after the clone: no origin/HEAD, and the
+	// fetch does not make it.
+	testkit.Git(t, repo, "remote", "set-head", "origin", "--delete")
+	testkit.Git(t, repo, "config", "remote.origin.followRemoteHEAD", "never")
+	commit(t, origin, "merged.txt", "merged after the clone\n")
+	merged := testkit.Git(t, origin, "rev-parse", "main")
+	task := e.task(t, "Task", "", store.StatusTodo)
+
+	rec, err := e.launcher.Launch(ctx, e.project, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := testkit.Git(t, rec.Worktree, "rev-parse", "HEAD"); got != merged {
+		t.Errorf("branch starts at %s, want origin's main %s", got, merged)
+	}
+	if got := testkit.Git(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/main" {
+		t.Errorf("origin/HEAD = %q", got)
+	}
+}
+
+func TestLaunchStopsWhenTheFetchFails(t *testing.T) {
+	e := newEnv(t)
+	e.cloneOrigin(t)
+	repo := e.project.Repo
+	testkit.Git(t, repo, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+	task := e.task(t, "Task", "", store.StatusTodo)
+
+	if _, err := e.launcher.Launch(ctx, e.project, task.ID); err == nil || !strings.Contains(err.Error(), "git fetch") {
+		t.Fatalf("err = %v, want the fetch error", err)
+	}
+	if _, err := os.Lstat(filepath.Join(repo, ".claude", "worktrees", "MAE-1")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("worktree after a failed fetch: %v", err)
+	}
+	if _, err := e.store.GetLaunch("maestro", task.ID); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("record after a failed fetch: %v", err)
+	}
+	if got := e.status(t, task.ID); got != store.StatusTodo {
+		t.Errorf("status = %s, want todo", got)
+	}
+	if e.rex.Calls() != nil {
+		t.Error("rex ran")
+	}
+}
+
+func TestLaunchSkipsBranchNamesPushedFromOtherClones(t *testing.T) {
+	e := newEnv(t)
+	origin := e.cloneOrigin(t)
+	// Pushed after the clone, so only a fetch shows it.
+	testkit.Git(t, origin, "branch", "dev/task")
+	task := e.task(t, "Task", "", store.StatusTodo)
+
+	rec, err := e.launcher.Launch(ctx, e.project, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Branch != "dev/task-2" {
+		t.Errorf("branch = %q, want dev/task-2", rec.Branch)
+	}
+}
+
+func TestLaunchOfTheRecordedBranchDoesNotFetch(t *testing.T) {
+	e := newEnv(t)
+	e.cloneOrigin(t)
+	repo := e.project.Repo
+	testkit.Git(t, repo, "branch", "dev/task")
+	testkit.Git(t, repo, "config", "--add", "maestro.MAE-1.branch", "dev/task")
+	// A fetch would fail.
+	testkit.Git(t, repo, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+	task := e.task(t, "Task", "", store.StatusTodo)
+
+	rec, err := e.launcher.Launch(ctx, e.project, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Branch != "dev/task" {
+		t.Errorf("branch = %q, want the recorded dev/task", rec.Branch)
+	}
+}
+
 // recordedBranches returns the branches that the git config of repo
 // records for task id, oldest first, joined with spaces.
 func recordedBranches(t *testing.T, repo, id string) string {

@@ -11,13 +11,35 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // git runs git in repo and returns its stdout.
 func (l *Launcher) git(ctx context.Context, repo string, args ...string) ([]byte, error) {
+	return l.runGit(ctx, repo, false, args)
+}
+
+// gitRemote runs a git command that talks to a remote, such as fetch. It
+// never waits for a password: GIT_TERMINAL_PROMPT=0 stops git's own
+// prompts, and a new session with no controlling terminal stops ssh's.
+// A prompt would draw over the TUI and wait for keys that the TUI reads.
+func (l *Launcher) gitRemote(ctx context.Context, repo string, args ...string) ([]byte, error) {
+	return l.runGit(ctx, repo, true, args)
+}
+
+func (l *Launcher) runGit(ctx context.Context, repo string, remote bool, args []string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...)
-	if len(l.GitEnv) > 0 {
-		cmd.Env = append(os.Environ(), l.GitEnv...)
+	env := l.GitEnv
+	if remote {
+		env = append(slices.Clone(env), "GIT_TERMINAL_PROMPT=0")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		// When ctx ends, git is killed, but ssh may still hold its output
+		// open: stop waiting for it.
+		cmd.WaitDelay = time.Second
+	}
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -58,9 +80,11 @@ func (l *Launcher) worktrees(ctx context.Context, repo string) ([]worktree, erro
 //
 //   - a worktree of repo already at path is kept with its branch;
 //   - else the task's branch recorded in repo's git config, when it still
-//     exists, is checked out in a new worktree;
-//   - else a new branch is created from repo's HEAD, named base or, when
-//     that name is taken, base-2, base-3 and so on (see newBranchName).
+//     exists, is checked out in a new worktree, as it is;
+//   - else a new branch is created from the default branch of origin,
+//     fetched first, or from repo's HEAD when repo has no origin (see
+//     startPoint). It is named base or, when that name is taken, base-2,
+//     base-3 and so on (see newBranchName).
 //
 // The branch is then recorded under branchKey(id) in repo's local git
 // config. The key keeps every branch the task got, the current one last,
@@ -88,25 +112,82 @@ func (l *Launcher) ensureWorktree(ctx context.Context, repo, path, id, base stri
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
+	if n := len(own); n > 0 {
+		if _, err := l.git(ctx, repo, "show-ref", "--verify", "--quiet", "refs/heads/"+own[n-1]); err == nil {
+			if _, err := l.git(ctx, repo, "worktree", "add", "--quiet", path, own[n-1]); err != nil {
+				return "", err
+			}
+			return own[n-1], nil
+		}
+	}
+	start, err := l.startPoint(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	// Read after the fetch, so the names see branches pushed from other
+	// clones.
 	refs, err := l.git(ctx, repo, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
 	if err != nil {
 		return "", err
 	}
-	refNames := strings.Fields(string(refs))
-	if n := len(own); n > 0 && slices.Contains(refNames, "refs/heads/"+own[n-1]) {
-		if _, err := l.git(ctx, repo, "worktree", "add", "--quiet", path, own[n-1]); err != nil {
-			return "", err
-		}
-		return own[n-1], nil
-	}
-	branch, err := l.newBranchName(ctx, repo, base, records, refNames)
+	branch, err := l.newBranchName(ctx, repo, base, records, strings.Fields(string(refs)))
 	if err != nil {
 		return "", err
 	}
-	if _, err := l.git(ctx, repo, "worktree", "add", "--quiet", "-b", branch, path); err != nil {
+	// --no-track: a branch made from origin's main must not get it as its
+	// upstream, or a plain git push could push to main.
+	if _, err := l.git(ctx, repo, "worktree", "add", "--quiet", "--no-track", "-b", branch, path, start); err != nil {
 		return "", err
 	}
 	return branch, l.recordBranch(ctx, repo, id, own, branch)
+}
+
+// origin is the remote whose default branch new branches start from.
+const origin = "origin"
+
+// fetchTimeout bounds the fetch of origin, and the query of its default
+// branch, at a launch.
+const fetchTimeout = time.Minute
+
+// startPoint returns the commit a new branch of repo starts from. When repo
+// has an origin remote, startPoint fetches it and returns its default
+// branch, the target of refs/remotes/origin/HEAD, so the branch holds the
+// work merged on origin even when the local main is behind. A failed fetch
+// is an error: a branch from a stale commit would go unnoticed. Without
+// origin, the branch starts from repo's HEAD.
+func (l *Launcher) startPoint(ctx context.Context, repo string) (string, error) {
+	remotes, err := l.git(ctx, repo, "remote")
+	if err != nil {
+		return "", err
+	}
+	if !slices.Contains(strings.Fields(string(remotes)), origin) {
+		return "HEAD", nil
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	remote := func(args ...string) error {
+		_, err := l.gitRemote(fetchCtx, repo, args...)
+		if err != nil && fetchCtx.Err() != nil {
+			return fmt.Errorf("git %s: %s did not answer in %s", args[0], origin, fetchTimeout)
+		}
+		return err
+	}
+	if err := remote("fetch", "--quiet", origin); err != nil {
+		return "", err
+	}
+	head := "refs/remotes/" + origin + "/HEAD"
+	ref, err := l.git(ctx, repo, "symbolic-ref", "--quiet", head)
+	if err != nil {
+		// git clone sets origin/HEAD, but a remote added later may lack
+		// it: ask origin.
+		if err := remote("remote", "set-head", origin, "--auto"); err != nil {
+			return "", fmt.Errorf("find the default branch of %s: %w", origin, err)
+		}
+		if ref, err = l.git(ctx, repo, "symbolic-ref", "--quiet", head); err != nil {
+			return "", fmt.Errorf("find the default branch of %s: %w", origin, err)
+		}
+	}
+	return strings.TrimSpace(string(ref)), nil
 }
 
 // branchKey is the local git config key, in a project repository, that
