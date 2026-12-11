@@ -258,6 +258,10 @@ type Model struct {
 	// press clears it.
 	actionErr error
 	form      form
+	// help is open while the key help replaces the list; helpTop is its
+	// first line on screen.
+	help    bool
+	helpTop int
 
 	view     int
 	filter   string // project name; empty shows every project
@@ -358,9 +362,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			break
 		}
+		if m.help {
+			switch msg.String() {
+			case "ctrl+c":
+				return m, tea.Quit
+			case "?", "esc", "q":
+				m.help = false
+			case "up", "k":
+				m.helpTop--
+			case "down", "j":
+				m.helpTop++
+			}
+			break
+		}
 		switch key := msg.String(); key {
 		case "q", "ctrl+c":
 			return m, tea.Quit
+		case "?":
+			m.help, m.helpTop = true, 0
 		case "left":
 			m.cycleFilter(-1)
 		case "right":
@@ -1379,9 +1398,25 @@ func (m Model) errText() string {
 	return strings.ReplaceAll(strings.Join(parts, "\n"), "\n", "; ")
 }
 
+// helpRows is the number of lines the key help gets: the screen less the
+// header rows and the error line.
+func (m Model) helpRows() int {
+	_, h := m.size()
+	h -= headerRows
+	if m.errText() != "" {
+		h--
+	}
+	return max(h, 1)
+}
+
 // clampScroll moves the list window so the selected row is visible, with
-// its group heading when it is the first row of its group.
+// its group heading when it is the first row of its group. The key help
+// scrolls no further than its last line.
 func (m *Model) clampScroll() {
+	if m.help {
+		width, _ := m.size()
+		m.helpTop = max(min(m.helpTop, len(m.theme.helpLines(width))-m.helpRows()), 0)
+	}
 	sel, total := m.listLayout()
 	h := m.listHeight()
 	if sel >= 0 {

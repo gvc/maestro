@@ -80,6 +80,9 @@ func (m Model) render() (string, *tea.Cursor) {
 	if msg := m.errText(); msg != "" {
 		lines = append(lines, th.danger.Render(clean("error: "+msg)))
 	}
+	if m.help {
+		return fitScreen(append(lines, m.helpWindow(width)...), width), nil
+	}
 
 	list := m.listLines(width)
 	h := m.listHeight()
@@ -105,19 +108,40 @@ func (m Model) render() (string, *tea.Cursor) {
 	} else {
 		lines = append(lines, m.detailLines()...)
 	}
+	return fitScreen(lines, width), cursor
+}
 
+// fitScreen cuts each line to width and joins the lines into the screen.
+func fitScreen(lines []string, width int) string {
 	for i, l := range lines {
 		lines[i] = ansi.Truncate(l, width, ellipsis)
 	}
-	return strings.Join(lines, "\n"), cursor
+	return strings.Join(lines, "\n")
 }
 
+// helpWindow is the part of the key help on screen, padded with blank
+// lines to the room the help gets.
+func (m Model) helpWindow(width int) []string {
+	help := m.theme.helpLines(width)
+	rows := m.helpRows()
+	end := min(m.helpTop+rows, len(help))
+	lines := help[min(m.helpTop, end):end]
+	return append(lines, make([]string, rows-len(lines))...)
+}
+
+// tabsLine shows the views and, at the right end, the key that opens the
+// key help.
 func (m Model) tabsLine() string {
 	tabs := make([]string, len(views))
 	for i, v := range views {
 		tabs[i] = m.theme.choice(v.key+" "+v.name, i == m.view)
 	}
-	return strings.Join(tabs, "  ")
+	line := strings.Join(tabs, choiceGap)
+	width, _ := m.size()
+	if ansi.StringWidth(line)+len(choiceGap)+ansi.StringWidth(helpHint) > width {
+		return line
+	}
+	return m.theme.rightHint(line, helpHint, width)
 }
 
 // filterLine shows the project filter and, at the right end, the key that
@@ -135,8 +159,13 @@ func (m Model) filterLine() string {
 		return th.choices(entries, active, width)
 	}
 	line := ansi.Truncate(th.choices(entries, active, room), room, ellipsis)
-	pad := strings.Repeat(" ", width-ansi.StringWidth(line)-ansi.StringWidth(addProjectHint))
-	return line + pad + th.muted.Render(addProjectHint)
+	return th.rightHint(line, addProjectHint, width)
+}
+
+// rightHint pads line so that hint, muted, ends at the right edge of width.
+func (th theme) rightHint(line, hint string, width int) string {
+	pad := strings.Repeat(" ", max(width-ansi.StringWidth(line)-ansi.StringWidth(hint), 0))
+	return line + pad + th.muted.Render(hint)
 }
 
 const (
@@ -188,9 +217,9 @@ func (th theme) choice(s string, active bool) string {
 	return th.muted.Render(s)
 }
 
-// hintsLine lists the keys of the current mode: a question, the form, or
-// the task list with the keys that apply to the selected task. The view
-// keys show in the tabs row, and N in the filter row.
+// hintsLine lists the keys of the current mode: a question, the form, the
+// key help, or the task list with the keys that apply to the selected
+// task. The view keys and ? show in the tabs row, and N in the filter row.
 func (m Model) hintsLine() string {
 	th := m.theme
 	if q := m.confirm; q.open() {
@@ -219,6 +248,13 @@ func (m Model) hintsLine() string {
 		}
 		keys = append(keys, "enter create", "esc cancel")
 		return th.muted.Render(name + " · " + strings.Join(keys, hintGap))
+	}
+	if m.help {
+		keys := []string{"esc close"}
+		if width, _ := m.size(); len(th.helpLines(width)) > m.helpRows() {
+			keys = append([]string{"↑↓ scroll"}, keys...)
+		}
+		return th.muted.Render("keys · " + strings.Join(keys, hintGap))
 	}
 	keys := []string{"←→ project", "↑↓ select", "n new"}
 	if t, ok := m.selectedTask(); ok {
