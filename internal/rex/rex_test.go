@@ -287,6 +287,87 @@ func TestFocusReportsAppRefusal(t *testing.T) {
 	}
 }
 
+// phone is the owner client in testdata/size.json.
+const phone = "client:01a26499-0e89-71b9-8fca-af7c29c4956b"
+
+// sizeCall is the call that reads the owner of pane.
+func sizeCall(pane string) []string {
+	return args("api", "call", "-s", pane, "block.method", `{"block_id":"`+pane+`","method":"size"}`)
+}
+
+func TestFocusAsksTheAppThatShowsTheCaller(t *testing.T) {
+	f := newFake(t)
+	f.c.Caller = "block:tui"
+	f.replyFixture(2, "size.json")
+	if err := f.c.Focus(ctx, Pane{Session: "session:m", Tab: "window:w", ID: "block:b"}); err != nil {
+		t.Fatal(err)
+	}
+	f.wantCalls(
+		args("window", "focus", "-s", "session:m", "window:w"),
+		sizeCall("block:tui"),
+		args("do", "session.select", "--timeout=5s", "--client="+phone, "session_id=session:m", "window_id=window:w"),
+	)
+}
+
+func TestFocusWithoutOwnerAsksTheOnlyApp(t *testing.T) {
+	f := newFake(t)
+	f.c.Caller = "block:tui"
+	f.reply(2, `{"columns":80,"rows":24,"cell_width_px":8,"cell_height_px":16,"owner":null,"desired":[]}`)
+	if err := f.c.Focus(ctx, Pane{Session: "session:m", Tab: "window:w", ID: "block:b"}); err != nil {
+		t.Fatal(err)
+	}
+	f.wantCalls(
+		args("window", "focus", "-s", "session:m", "window:w"),
+		sizeCall("block:tui"),
+		args("do", "session.select", "--timeout=5s", "session_id=session:m", "window_id=window:w"),
+	)
+}
+
+func TestFocusOwnerLookupFails(t *testing.T) {
+	f := newFake(t)
+	f.c.Caller = "block:tui"
+	f.fail(2, 3, "Error: block target \"block:tui\" not found\n")
+	pane := Pane{Session: "session:m", Tab: "window:w", ID: "block:b"}
+	if err := f.c.Focus(ctx, pane); err != nil {
+		t.Fatalf("one app connected: %v", err)
+	}
+	f.wantCalls(
+		args("window", "focus", "-s", "session:m", "window:w"),
+		sizeCall("block:tui"),
+		args("do", "session.select", "--timeout=5s", "session_id=session:m", "window_id=window:w"),
+	)
+
+	f = newFake(t)
+	f.c.Caller = "block:tui"
+	f.fail(2, 3, "Error: block target \"block:tui\" not found\n")
+	f.fail(3, 3, "Error: client target default is ambiguous: multiple app clients are connected\n")
+	err := f.c.Focus(ctx, pane)
+	want := `rex do session.select: client target default is ambiguous: multiple app clients are connected` +
+		` (find the app that shows maestro: rex api call: block target "block:tui" not found)`
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+}
+
+func TestOwner(t *testing.T) {
+	f := newFake(t)
+	f.replyFixture(1, "size.json")
+	got, err := f.c.Owner(ctx, "block:tui")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != phone {
+		t.Errorf("owner = %q, want %q", got, phone)
+	}
+	f.wantCalls(sizeCall("block:tui"))
+
+	f = newFake(t)
+	f.reply(1, "not json")
+	if _, err := f.c.Owner(ctx, "block:tui"); err == nil || !strings.Contains(err.Error(), "parse output") {
+		t.Errorf("bad output: err = %v", err)
+	}
+}
+
 func TestFocusStopsWhenTabIsGone(t *testing.T) {
 	f := newFake(t)
 	f.fail(1, 3, "Error: window target \"window:w\" not found\n")
@@ -461,6 +542,8 @@ func TestInvalidInputCallsNothing(t *testing.T) {
 		},
 		"split empty label": func(c *Client) error { _, err := c.Split(ctx, pane, "", cmd); return err },
 		"focus no tab":      func(c *Client) error { return c.Focus(ctx, Pane{Session: "session:m"}) },
+		"owner no pane":     func(c *Client) error { _, err := c.Owner(ctx, ""); return err },
+		"owner dash pane":   func(c *Client) error { _, err := c.Owner(ctx, "-A"); return err },
 		"close no session":  func(c *Client) error { return c.CloseTab(ctx, Pane{Tab: "window:w"}) },
 		"tabs no session":   func(c *Client) error { _, err := c.Tabs(ctx, ""); return err },
 		"tabs dash session": func(c *Client) error { _, err := c.Tabs(ctx, "-A"); return err },

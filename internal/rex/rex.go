@@ -30,6 +30,10 @@ const exitNotFound = 3
 // waits for a client action without a limit.
 const focusTimeout = "5s"
 
+// PaneEnv names the environment variable that holds the ID of the pane a
+// program runs in. Rex sets it in every pane.
+const PaneEnv = "REX_BLOCK"
+
 // Client runs the rex command. Its zero value runs "rex" from PATH. A Client
 // must not be copied after first use.
 type Client struct {
@@ -37,6 +41,11 @@ type Client struct {
 	Path string
 	// Env holds KEY=VALUE pairs added to the environment of every rex process.
 	Env []string
+	// Caller is the ID of the pane this program runs in, read from PaneEnv.
+	// Focus asks the Rex app that owns this pane to show the tab, so the
+	// tab opens on the device in use. Empty means the program runs outside
+	// Rex: Focus then asks the only connected Rex app.
+	Caller string
 
 	open sync.Mutex // one Open at a time, so a session is created only once
 }
@@ -217,10 +226,14 @@ func (c *Client) Open(ctx context.Context, session, label string, cmd Command) (
 	return v.Windows[0].pane(v.SessionID, "new")
 }
 
-// Focus makes the pane's tab the active tab of its session, then asks the Rex
-// app to show that session and tab. The second step is a client action: it
-// fails when the app has Remote Control off, or when several apps are
-// connected.
+// Focus makes the pane's tab the active tab of its session, then asks a Rex
+// app to show that session and tab. The app is the owner of the Caller pane:
+// the device that shows the caller, such as a phone, or the Rex app of
+// another computer. Without a Caller, or when its pane has no owner, the
+// app is the only one connected.
+//
+// The second step is a client action. It fails when the app has Remote
+// Control off, and, without an owner, when several apps are connected.
 func (c *Client) Focus(ctx context.Context, p Pane) error {
 	if err := p.checkTab(); err != nil {
 		return err
@@ -228,8 +241,52 @@ func (c *Client) Focus(ctx context.Context, p Pane) error {
 	if _, err := c.run(ctx, "window", "focus", "-s", p.Session, p.Tab); err != nil {
 		return err
 	}
-	_, err := c.run(ctx, "do", "session.select", "--timeout="+focusTimeout, "session_id="+p.Session, "window_id="+p.Tab)
+	args := []string{"do", "session.select", "--timeout=" + focusTimeout}
+	var ownerErr error
+	if c.Caller != "" {
+		var app string
+		app, ownerErr = c.Owner(ctx, c.Caller)
+		if app != "" {
+			args = append(args, "--client="+app)
+		}
+	}
+	args = append(args, "session_id="+p.Session, "window_id="+p.Tab)
+	_, err := c.run(ctx, args...)
+	if err != nil && ownerErr != nil {
+		return fmt.Errorf("%w (find the app that shows maestro: %v)", err, ownerErr)
+	}
 	return err
+}
+
+// Owner returns the ID of the client that owns pane, or "" when no client
+// does. The owner is the Rex app whose size the pane takes: an app takes
+// the pane when it shows it and its user works in it.
+func (c *Client) Owner(ctx context.Context, pane string) (string, error) {
+	if err := checkID("pane", pane); err != nil {
+		return "", err
+	}
+	call, err := json.Marshal(map[string]string{"block_id": pane, "method": "size"})
+	if err != nil {
+		return "", err
+	}
+	// -s takes a pane ID too and names the session that holds it.
+	out, err := c.run(ctx, "api", "call", "-s", pane, "block.method", string(call))
+	if err != nil {
+		return "", err
+	}
+	var v struct {
+		Owner *string `json:"owner"`
+	}
+	if err := decode(out, "block.method size", &v); err != nil {
+		return "", err
+	}
+	if v.Owner == nil {
+		return "", nil
+	}
+	if err := checkArg("owner client ID", *v.Owner); err != nil {
+		return "", err
+	}
+	return *v.Owner, nil
 }
 
 // Split opens a pane named label that runs cmd, on the right of anchor. Focus

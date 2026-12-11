@@ -163,7 +163,12 @@ func runTUI(stdin io.Reader, stdout io.Writer, getenv func(string) string) error
 	if err != nil {
 		return fmt.Errorf("find the maestro binary: %w", err)
 	}
-	launcher := &launch.Launcher{Store: s, Rex: &rex.Client{}, GH: &gh.Client{}, Maestro: exe, User: userName(getenv)}
+	launcher := &launch.Launcher{
+		Store: s,
+		// Inside Rex, focus goes to the app that shows the TUI.
+		Rex: &rex.Client{Caller: getenv(rex.PaneEnv)},
+		GH:  &gh.Client{}, Maestro: exe, User: userName(getenv),
+	}
 	m := tui.New(s, cfg, getenv("EDITOR"), launcher).WithUsage(&usage.Reader{}, usage.DefaultConfigDir(getenv))
 	return tui.Run(m, stdin, stdout)
 }
