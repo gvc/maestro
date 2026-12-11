@@ -143,9 +143,9 @@ func TestTabsRowMakesRoomForTheFilter(t *testing.T) {
 		width int
 		want  string
 	}{
-		{80, "1 Tasks  2 Backlog  3 Done  4 Stats   / extensions-platform-v2" + strings.Repeat(" ", 12) + "? keys"},
-		{63, "1 Tasks  2 Backlog  3 Done  4 Stats   / extensions-platform-v2"},
-		{50, "1 Tasks  2 Backlog  3 Done  4 Stats   / extension…"},
+		{80, viewTabs + "/ extensions-platform-v2" + strings.Repeat(" ", 8) + "? keys"},
+		{66, viewTabs + "/ extensions-platform-v2"},
+		{50, viewTabs + "/ exten…"},
 	}
 	for _, tt := range tests {
 		m := open(t, s, cfg, tt.width, 24)

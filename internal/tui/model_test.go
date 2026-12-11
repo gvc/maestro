@@ -147,10 +147,14 @@ func notOnScreen(t *testing.T, m Model, substr string) {
 	}
 }
 
+// viewTabs is the start of the tabs row: the views, each padded by a
+// space, then the gap before the project filter.
+const viewTabs = " 1 Tasks   2 Backlog   3 Done   4 Stats   "
+
 // tabsRow is the tabs line at width: the views, the project filter, then
 // the keys that add a project and open the key help at the right end.
 func tabsRow(filter string, width int) string {
-	line := "1 Tasks  2 Backlog  3 Done  4 Stats   / " + filter
+	line := viewTabs + "/ " + filter
 	hints := addProjectHint + "  " + helpHint
 	return line + strings.Repeat(" ", width-ansi.StringWidth(line)-len(hints)) + hints
 }
@@ -187,7 +191,7 @@ func TestTasksViewGroupsByStatus(t *testing.T) {
 	m := open(t, s, cfg, 80, 24)
 	lines := screen(m)
 
-	if !strings.HasPrefix(lines[0], "1 Tasks  2 Backlog") {
+	if !strings.HasPrefix(lines[0], viewTabs) {
 		t.Errorf("tabs line = %q", lines[0])
 	}
 	if !strings.HasPrefix(lines[1], "/ project") {
@@ -213,8 +217,8 @@ func TestBacklogView(t *testing.T) {
 		t.Errorf("selected line = %q, want MAE-3", sel)
 	}
 	notOnScreen(t, m, "MAE-1 ")
-	if raw := strings.Split(m.View().Content, "\n")[0]; !strings.Contains(raw, m.theme.accent.Render("2 Backlog")) {
-		t.Errorf("Backlog tab is not the accent color: %q", raw)
+	if raw := strings.Split(m.View().Content, "\n")[0]; !strings.Contains(raw, m.theme.tab.Render(" 2 Backlog ")) {
+		t.Errorf("Backlog tab is not the active tab: %q", raw)
 	}
 
 	m = press(t, m, "1")

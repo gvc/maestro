@@ -163,7 +163,7 @@ The tabs row shows the project filter after the views, as `/ all projects` or `/
 filter applies to every view, the Stats view included, and stays when you switch views.
 
 ```
-1 Tasks  2 Backlog  3 Done  4 Stats   / maestro            N new project  ? keys
+ 1 Tasks   2 Backlog   3 Done   4 Stats   / maestro        N new project  ? keys
 ```
 
 `/` opens a one-field form below the list. It offers all projects, then each project of
@@ -351,6 +351,15 @@ done, and the details show the time.
   also stays in the Tasks view, where its cleanup shows.
 - The view creates no tasks: `n` does nothing there.
 
+When a task becomes done while its row is on screen, a badge with its ID flies from the row to the
+`3 Done` tab in about half a second. The tab then lights up for about half a second more.
+
+- A task that becomes done out of sight lights up the tab without a flight: in another view,
+  scrolled off the list, or filtered out.
+- Keys work during the animation, and the list does not wait for it. The task leaves its group at
+  once.
+- Tasks that became done while the TUI was closed do not animate when it opens.
+
 ### Recovery
 
 The TUI stores nothing of its own. On start, and every 5 seconds after, it checks each launch
@@ -412,11 +421,17 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
 | Text, task titles | `ink` | `#cfe3d4` | `#33372a` |
 | IDs, dates, hints, inactive tabs | `muted` | `#7a9a86` | `#5b5f4c` |
 | Rule above the task details | `faint` | `#557461` | `#767961` |
-| Active tab, project filter and project | `green` | `#3fd49a` | `#1c6941` |
+| Project filter and project | `green` | `#3fd49a` | `#1c6941` |
 | Done, ready, merged | `moss` | `#a8d468` | `#416620` |
 | Working | `gold` | `#f2b84b` | `#77580a` |
 | Errors | `red` | `#ff4d5e` | `#ac2e39` |
 | Selected row background | `surface` | `#15221b` | `#ddd9c7` |
+| Active tab: background, text | tmux active window | `#1f4a33`, `#3dff6e` | `#1c6941`, `#e7e4d6` |
+| Done badge and lit Done tab: background, text | tmux session badge | `#3dff6e`, `#0c1410` | `#6fcf5a`, `#33372a` |
+
+The last two rows copy roles of Midori's UI map (`midori/MIDORI.md`). The tmux active window is
+`selection` and `neon` in the dark mode, `green` and `page` in the light mode. The tmux session
+badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mode.
 
 - The terminal keeps its own background, and the mode follows it. maestro asks the terminal for
   its background color at start and each time its window gets focus. A dark color selects the dark
@@ -425,8 +440,9 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
   needs a terminal that reports focus; in tmux, `set -g focus-events on`. Otherwise, restart
   maestro.
 - Colors are 24-bit. On a terminal with 256 or 16 colors, Bubble Tea uses the closest ones.
-- Each text color passes WCAG AA (4.5:1) on Midori's page and surface. Contrast on other
-  backgrounds is not checked.
+- Each text color passes WCAG AA (4.5:1) on Midori's page and surface. The tab text passes it on
+  the tab background (7.5:1 dark, 5.2:1 light), and the badge text on the badge background (14.0:1
+  dark, 6.2:1 light). Contrast on other backgrounds is not checked.
 - To change a color, change `midori.toml` first (see `midori/MIDORI.md`), then `style.go` and this
   table.
 
@@ -534,6 +550,12 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
 - The TUI sets Midori's hex colors instead of the 16 ANSI colors, so its colors do not depend on
   the terminal's palette. Its background stays the terminal's, so maestro picks the Midori mode
   that matches it.
+- The active tab copies Midori's tmux active window: a block of color around the padded name. The
+  tabs then read like the tmux window list, and the active one stands out from the hints row below.
+  Accent text alone, the earlier look, was easy to miss among the muted names.
+- The done animation draws over the finished screen. The list changes at once, keys keep working,
+  and the badge only shows where the task went. Its frame timer runs only while the animation
+  runs, so an idle TUI draws nothing new.
 - Focus goes to the Rex app that owns maestro's pane, so the tab opens on the device in use. Rex's
   default app works only while one app is connected, and the phone app makes two.
 - Each computer's maestro drives that computer's agents, through Rex. One maestro across

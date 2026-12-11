@@ -22,10 +22,19 @@ type palette struct {
 	moss    string // done, ready, merged
 	gold    string // working
 	red     string // errors
+	// tabBg and tabFg are the active tab, as Midori's tmux active window:
+	// selection and neon in the dark mode, green and page in the light
+	// mode.
+	tabBg, tabFg string
+	// badgeBg and badgeFg are a task that becomes done and the Done tab it
+	// lands on, as Midori's tmux session badge: neon and page in the dark
+	// mode, spring and ink in the light mode.
+	badgeBg, badgeFg string
 }
 
 // Every text color passes WCAG AA (4.5:1) on the Midori page and surface;
-// faint passes 3:1.
+// faint passes 3:1. The tab text passes it on the tab background, and the
+// badge text on the badge background.
 var (
 	// midoriDark is "Phosphor", Neo-Tokyo at night.
 	midoriDark = palette{
@@ -37,6 +46,10 @@ var (
 		moss:    "#a8d468",
 		gold:    "#f2b84b",
 		red:     "#ff4d5e",
+		tabBg:   "#1f4a33",
+		tabFg:   "#3dff6e",
+		badgeBg: "#3dff6e",
+		badgeFg: "#0c1410",
 	}
 	// midoriLight is "Meadow", the Shire in summer.
 	midoriLight = palette{
@@ -48,6 +61,10 @@ var (
 		moss:    "#416620",
 		gold:    "#77580a",
 		red:     "#ac2e39",
+		tabBg:   "#1c6941",
+		tabFg:   "#e7e4d6",
+		badgeBg: "#6fcf5a",
+		badgeFg: "#33372a",
 	}
 )
 
@@ -63,6 +80,10 @@ type theme struct {
 	danger  lipgloss.Style
 	done    lipgloss.Style
 	working lipgloss.Style
+	// tab is the active tab; badge a task that becomes done, on its way to
+	// the Done tab, and the Done tab when it lands.
+	tab   lipgloss.Style
+	badge lipgloss.Style
 	// surface is the background of the selected row.
 	surface color.Color
 }
@@ -74,6 +95,7 @@ func newTheme(dark bool) theme {
 		p = midoriDark
 	}
 	fg := func(hex string) lipgloss.Style { return lipgloss.NewStyle().Foreground(lipgloss.Color(hex)) }
+	chip := func(bg, text string) lipgloss.Style { return fg(text).Background(lipgloss.Color(bg)).Bold(true) }
 	return theme{
 		text:    fg(p.ink),
 		muted:   fg(p.muted),
@@ -83,6 +105,8 @@ func newTheme(dark bool) theme {
 		danger:  fg(p.red),
 		done:    fg(p.moss),
 		working: fg(p.gold),
+		tab:     chip(p.tabBg, p.tabFg),
+		badge:   chip(p.badgeBg, p.badgeFg),
 		surface: lipgloss.Color(p.surface),
 	}
 }

@@ -37,8 +37,8 @@ func TestDoneViewListsTheTasksDoneLately(t *testing.T) {
 	m = press(t, start(t, m, 80, 24), "3")
 	lines := screen(m)
 
-	if raw := strings.Split(m.View().Content, "\n")[0]; !strings.Contains(raw, m.theme.accent.Render("3 Done")) {
-		t.Errorf("Done tab is not the accent color: %q", raw)
+	if raw := strings.Split(m.View().Content, "\n")[0]; !strings.Contains(raw, m.theme.tab.Render(" 3 Done ")) {
+		t.Errorf("Done tab is not the active tab: %q", raw)
 	}
 	heading := indexOf(t, lines, "✓ Done 3")
 	mae4, mae6, wor2 := indexOf(t, lines, "MAE-4"), indexOf(t, lines, "MAE-6"), indexOf(t, lines, "WOR-2")

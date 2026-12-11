@@ -279,6 +279,10 @@ type Model struct {
 	// first line on screen.
 	help    bool
 	helpTop int
+	// flights are the done tasks on their way from their rows to the Done
+	// tab; landing counts down the frames that the Done tab stays lit.
+	flights []flight
+	landing int
 
 	view     int
 	filter   string // project name; empty shows every project
@@ -447,6 +451,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.gen < m.gen {
 			break // read before the last write finished
 		}
+		anim := m.animateDone(msg.tasks)
 		m.tasks, m.loadErr, m.loaded = msg.tasks, msg.err, true
 		m.agents = make(map[taskKey]store.Agent, len(msg.agents))
 		for _, a := range msg.agents {
@@ -465,7 +470,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return !launched // cleaned up: a new record starts afresh
 		})
 		m.reselect(m.selIndex)
-		cmd = tea.Batch(cmd, m.checkPRs(), m.checkAgents(), m.startCleanups(), m.readStats())
+		cmd = tea.Batch(cmd, m.checkPRs(), m.checkAgents(), m.startCleanups(), m.readStats(), anim)
+	case frameMsg:
+		cmd = m.advance()
 	case statsMsg:
 		m.stats.reports, m.stats.err = msg.reports, msg.err
 		m.stats.reading, m.stats.read = false, true
@@ -1599,7 +1606,7 @@ func (m *Model) clampScroll() {
 		m.offset = max(min(m.offset, len(m.statsLines(width))-h), 0)
 		return
 	}
-	sel, total := m.listLayout()
+	sel, total := m.listLine(m.selected)
 	if sel >= 0 {
 		top := sel
 		if sel > 0 && m.isFirstInGroup() {
@@ -1624,18 +1631,18 @@ func (m Model) isFirstInGroup() bool {
 	return false
 }
 
-// listLayout returns the list line (headings included) of the selected row,
-// -1 when none, and the number of list lines.
-func (m Model) listLayout() (selLine, total int) {
-	selLine = -1
+// listLine returns the list line (headings included) of task k's row, -1
+// when none, and the number of list lines.
+func (m Model) listLine(k taskKey) (line, total int) {
+	line = -1
 	for _, g := range m.groups() {
 		total++ // heading
 		for _, t := range g.tasks {
-			if keyOf(t) == m.selected {
-				selLine = total
+			if keyOf(t) == k {
+				line = total
 			}
 			total++
 		}
 	}
-	return selLine, total
+	return line, total
 }

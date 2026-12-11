@@ -26,7 +26,8 @@ var sgrSeq = regexp.MustCompile(`\x1b\[([0-9;]*)m`)
 func checkColors(t *testing.T, raw string, p palette) {
 	t.Helper()
 	allowed := map[string]bool{}
-	for _, hex := range []string{p.surface, p.ink, p.muted, p.faint, p.green, p.moss, p.gold, p.red} {
+	for _, hex := range []string{p.surface, p.ink, p.muted, p.faint, p.green, p.moss, p.gold, p.red,
+		p.tabBg, p.tabFg, p.badgeBg, p.badgeFg} {
 		allowed[sgr(38, hex)], allowed[sgr(48, hex)] = true, true
 	}
 	for _, m := range sgrSeq.FindAllStringSubmatch(raw, -1) {
