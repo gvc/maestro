@@ -2,6 +2,7 @@
 // over the task store, where the user creates, moves, edits, launches and
 // resumes tasks, merges their pull requests, and marks them done, and the
 // Stats view of the tokens and cost of each project's Claude Code sessions.
+// A task moves between statuses, and, before it launches, between projects.
 package tui
 
 import (
@@ -99,8 +100,8 @@ type loadedMsg struct {
 // or a cleanup.
 type wroteMsg struct {
 	err    error
-	create bool       // the write was the form's create
-	task   store.Task // the created task, for the task form
+	submit bool       // the write was the form's create or move
+	task   store.Task // the created or moved task, for the task and move forms
 	launch taskKey    // the launched task; zero for other actions
 	resume taskKey    // the task whose resume ran; zero for other actions
 	merged taskKey    // the task whose PR merge ran; zero for other actions
@@ -402,6 +403,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.openForm()
 		case "N":
 			m.form = form{kind: projectForm}
+		case "P":
+			m.openMoveForm()
 		case "e":
 			cmd = m.editSelected()
 		case "enter":
@@ -523,7 +526,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cleaning = without(m.cleaning, msg.cleaned)
 			m.setCleanup(msg.cleaned, msg.cleanErr)
 		}
-		if msg.create {
+		if msg.submit {
 			m.form.busy = false
 			switch {
 			case msg.err != nil:
@@ -563,6 +566,41 @@ func (m *Model) moveSelected() tea.Cmd {
 	}
 	s, id, to := m.store, t.ID, v.moveTo
 	return func() tea.Msg { return wroteMsg{err: s.SetStatus(id, to)} }
+}
+
+// openMoveForm opens the form that moves the selected task to another
+// project.
+func (m *Model) openMoveForm() {
+	t, ok := m.selectedTask()
+	if !ok {
+		return
+	}
+	if err := m.moveRefusal(t); err != nil {
+		m.actionErr = err
+		return
+	}
+	i := slices.IndexFunc(m.config, func(p store.Project) bool { return p.Name != t.Project })
+	m.form = newMoveForm(keyOf(t), i)
+}
+
+// moveRefusal says why task t cannot move to another project, or returns
+// nil when it can: it is todo or backlog, not launched, and another
+// project is configured. A launched task's worktree, branch and agent
+// belong to its ID, which the move changes.
+func (m Model) moveRefusal(t store.Task) error {
+	k := keyOf(t)
+	_, launched := m.launches[k]
+	switch {
+	case !launchable(t.Status):
+		return fmt.Errorf("%s is %s: only todo and backlog tasks change project", t.ID, lookOf(t.Status).word)
+	case slices.Contains(m.launching, k):
+		return fmt.Errorf("%s is launching", t.ID)
+	case launched:
+		return fmt.Errorf("%s is launched: only tasks not launched change project", t.ID)
+	case !slices.ContainsFunc(m.config, func(p store.Project) bool { return p.Name != t.Project }):
+		return errors.New("no other project in config.yml: N adds one")
+	}
+	return nil
 }
 
 // enterSelected focuses the agent tab of the selected task when it has a
@@ -1166,43 +1204,59 @@ func (m Model) formRows() []int {
 	return rows
 }
 
-// refilter chooses the task form's project again after its filter text
+// refilter chooses the form's project again after its filter text
 // changed: the best match, or, with no filter, the unfiltered choice.
 func (m *Model) refilter() {
 	f := &m.form
-	if f.kind != taskForm || !f.field().picker {
+	if !f.field().picker {
 		return
 	}
-	if f.value(taskProject) == "" {
+	if f.value(f.picker()) == "" {
 		f.project = f.unfiltered
 		return
 	}
 	f.project = -1
-	if matches := matchProjects(f.inputs[taskProject].value, m.config); len(matches) > 0 {
+	if matches := m.pickerMatches(); len(matches) > 0 {
 		f.project = matches[0]
 	}
 }
 
-// cycleProject moves the task form's project choice by delta among the
+// cycleProject moves the form's project choice by delta among the
 // projects that match its filter, wrapping around.
 func (m *Model) cycleProject(delta int) {
 	f := &m.form
-	matches := matchProjects(f.inputs[taskProject].value, m.config)
+	matches := m.pickerMatches()
 	if len(matches) == 0 {
 		return
 	}
 	i := max(slices.Index(matches, f.project), 0)
 	f.project = matches[(i+delta+len(matches))%len(matches)]
-	if f.value(taskProject) == "" {
+	if f.value(f.picker()) == "" {
 		f.unfiltered = f.project
 	}
 }
 
-// submitForm creates the task or project of the form in a command. The
-// form stays open, ignoring keys, until the create finishes.
+// pickerMatches returns the indexes in m.config of the projects that match
+// the filter text of the form's project field, best first. The move form
+// leaves out the task's own project.
+func (m Model) pickerMatches() []int {
+	f := m.form
+	matches := matchProjects(f.inputs[f.picker()].value, m.config)
+	if f.kind != moveForm {
+		return matches
+	}
+	return slices.DeleteFunc(matches, func(i int) bool { return m.config[i].Name == f.task.project })
+}
+
+// submitForm creates the task or project of the form, or moves its task,
+// in a command. The form stays open, ignoring keys, until the write
+// finishes.
 func (m *Model) submitForm() tea.Cmd {
-	if m.form.kind == projectForm {
+	switch m.form.kind {
+	case projectForm:
 		return m.submitProject()
+	case moveForm:
+		return m.submitMove()
 	}
 	f := &m.form
 	title := f.value(taskTitle)
@@ -1218,7 +1272,26 @@ func (m *Model) submitForm() tea.Cmd {
 	s, p, description, status := m.store, m.config[f.project], f.inputs[taskDescription].value, f.status
 	return func() tea.Msg {
 		t, err := s.Create(p, title, description, status)
-		return wroteMsg{err: err, create: true, task: t}
+		return wroteMsg{err: err, submit: true, task: t}
+	}
+}
+
+// submitMove moves the task of the move form to the chosen project in a
+// command. The task gets the ID of its new project.
+func (m *Model) submitMove() tea.Cmd {
+	f := &m.form
+	if f.project < 0 {
+		m.actionErr = fmt.Errorf("no project matches %q", f.value(moveProject))
+		return nil
+	}
+	f.busy = true
+	s, k, to := m.store, f.task, m.config[f.project]
+	return func() tea.Msg {
+		t, err := s.Move(k.project, k.id, to)
+		if err != nil {
+			err = fmt.Errorf("move %s: %w", k.id, err)
+		}
+		return wroteMsg{err: err, submit: true, task: t}
 	}
 }
 
@@ -1245,9 +1318,9 @@ func (m *Model) submitProject() tea.Cmd {
 	return func() tea.Msg {
 		cfg, err := s.AddProject(p)
 		if err != nil {
-			return wroteMsg{err: fmt.Errorf("add project %s: %w", p.Name, err), create: true}
+			return wroteMsg{err: fmt.Errorf("add project %s: %w", p.Name, err), submit: true}
 		}
-		return wroteMsg{create: true, project: p.Name, config: cfg.Projects}
+		return wroteMsg{submit: true, project: p.Name, config: cfg.Projects}
 	}
 }
 

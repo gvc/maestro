@@ -238,16 +238,24 @@ func (m Model) hintsLine() string {
 		return th.text.Render(clean(text)) + th.muted.Render(" · "+strings.Join([]string{yes, "n cancel"}, hintGap))
 	}
 	if f := m.form; f.open() {
-		name := "new " + lookOf(f.status).word + " task"
-		if f.kind == projectForm {
+		name, submit := "new "+lookOf(f.status).word+" task", "enter create"
+		switch f.kind {
+		case projectForm:
 			name = "new project"
+		case moveForm:
+			name, submit = "move "+f.task.id, "enter move"
 		}
-		keys := []string{"tab field", "←/→ cursor"}
+		var keys []string
+		if len(f.kind.fields()) > 1 {
+			keys = append(keys, "tab field")
+		}
 		if f.field().picker {
-			keys = []string{"tab field", "type filter", "←/→ project"}
+			keys = append(keys, "type filter", "←/→ project")
+		} else {
+			keys = append(keys, "←/→ cursor")
 		}
-		keys = append(keys, "enter create", "esc cancel")
-		return th.muted.Render(name + " · " + strings.Join(keys, hintGap))
+		keys = append(keys, submit, "esc cancel")
+		return th.muted.Render(clean(name) + " · " + strings.Join(keys, hintGap))
 	}
 	if m.help {
 		keys := []string{"esc close"}
@@ -292,6 +300,9 @@ func (m Model) hintsLine() string {
 		}
 		if v := views[m.view]; t.Status == v.moveFrom {
 			keys = append(keys, v.moveKey+" "+lookOf(v.moveTo).word)
+		}
+		if m.moveRefusal(t) == nil {
+			keys = append(keys, "P move")
 		}
 		keys = append(keys, "e edit")
 	}
@@ -499,7 +510,7 @@ func (m Model) formLines(width int) (lines []string, x, y int) {
 		}
 		label := th.text.Render(fit(mark, markerWidth)) + th.muted.Render(fit(fd.label, formLabelWidth))
 		if fd.picker {
-			value, cursor := m.pickerValue(focused, width)
+			value, cursor := m.pickerValue(i, focused, width)
 			if focused {
 				x, y = formValueCol+cursor, len(lines)
 			}
@@ -537,35 +548,35 @@ func (m Model) placeholder(i int) string {
 	return f.kind.fields()[i].placeholder
 }
 
-// pickerValue renders the task form's project field on a screen of the
+// pickerValue renders project field i of the form on a screen of the
 // given width. Focused, it shows the filter text, then the matching
 // projects with the choice in the accent color, and returns the cursor
 // column in the filter text. Otherwise it shows the choice alone.
-func (m Model) pickerValue(focused bool, width int) (value string, cursor int) {
+func (m Model) pickerValue(i int, focused bool, width int) (value string, cursor int) {
 	th := m.theme
 	f := m.form
-	in := f.inputs[taskProject]
+	in := f.inputs[i]
 	if !focused {
 		if f.project < 0 {
 			return th.text.Render(clean(in.value)) + th.danger.Render(" · no match"), 0
 		}
 		return th.accent.Render(clean(projectOption(m.config[f.project]))), 0
 	}
-	shown, cursor, _ := in.layout(fieldWidth(taskFields[taskProject], width))
+	shown, cursor, _ := in.layout(fieldWidth(f.kind.fields()[i], width))
 	value = th.text.Render(shown) + choiceGap
 	room := width - formValueCol - ansi.StringWidth(shown) - len(choiceGap)
-	matches := matchProjects(in.value, m.config)
+	matches := m.pickerMatches()
 	if len(matches) == 0 {
 		return value + th.muted.Render("no match"), cursor
 	}
 	options := make([]string, len(matches))
-	for i, j := range matches {
-		options[i] = projectOption(m.config[j])
+	for n, j := range matches {
+		options[n] = projectOption(m.config[j])
 	}
 	return value + th.choices(options, slices.Index(matches, f.project), room), cursor
 }
 
-// projectOption names a project in the task form: prefix, then name.
+// projectOption names a project in the project field: prefix, then name.
 func projectOption(p store.Project) string { return p.Prefix + " " + p.Name }
 
 // fit truncates s to width columns with an ellipsis, then pads it with

@@ -59,7 +59,7 @@ func TestKeyHelpCloses(t *testing.T) {
 
 func TestKeyHelpIgnoresOtherKeys(t *testing.T) {
 	s, cfg := fixture(t)
-	m := press(t, open(t, s, cfg, 80, 24), "?", "n", "N", "d", "m", "2", "right", "down", "enter", "?")
+	m := press(t, open(t, s, cfg, 80, 24), "?", "n", "N", "P", "d", "m", "2", "right", "down", "enter", "?")
 	if m.form.open() || m.confirm.open() || m.view != 0 || m.filter != "" {
 		t.Errorf("a key reached the list: form %v, question %v, view %d, filter %q",
 			m.form.open(), m.confirm.open(), m.view, m.filter)

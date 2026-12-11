@@ -33,6 +33,7 @@ var helpColumns = [][]helpSection{
 			{"d", "mark done, or clean up"},
 			{"b", "todo task to backlog"},
 			{"t", "backlog task to todo"},
+			{"P", "move to another project"},
 			{"e", "edit the task file"},
 			{"?", "show or hide the keys"},
 			{"q, ctrl+c", "quit"},
@@ -48,7 +49,7 @@ var helpColumns = [][]helpSection{
 			{"backspace", "delete a character"},
 			{"alt+backspace", "delete the word before"},
 			{"alt+delete", "delete the word after"},
-			{"enter", "create"},
+			{"enter", "create or move"},
 			{"esc", "cancel"},
 		}},
 		{"Project field", []keyHelp{
