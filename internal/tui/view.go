@@ -309,7 +309,7 @@ func (m Model) hintsLine() string {
 		case launched:
 			keys = append(keys, "enter focus")
 		case launchable(t.Status):
-			keys = append(keys, "enter launch")
+			keys = append(keys, "enter launch", "g grill")
 		}
 		if st, ok := m.prs[k]; ok && launched && st.found && !done {
 			if !stopped {
@@ -334,10 +334,31 @@ func (m Model) hintsLine() string {
 		keys = append(keys, "e edit")
 	}
 	keys = append(keys, "q quit")
-	return th.muted.Render(strings.Join(keys, hintGap))
+	width, _ := m.size()
+	return th.muted.Render(fitHints(keys, width))
 }
 
 const hintGap = "  "
+
+// hintDrops are the task list keys that the hints row leaves out, in this
+// order, when it is too narrow for every key. They are the keys a user
+// knows best, and the key help still lists them.
+var hintDrops = []string{"↑↓ select", "q quit", "/ project"}
+
+// fitHints joins keys with hintGap, leaving out the keys of hintDrops one
+// by one until the row fits width. A row that still does not fit is cut at
+// the screen edge.
+func fitHints(keys []string, width int) string {
+	row := strings.Join(keys, hintGap)
+	for _, drop := range hintDrops {
+		if ansi.StringWidth(row) <= width {
+			break
+		}
+		keys = slices.DeleteFunc(keys, func(k string) bool { return k == drop })
+		row = strings.Join(keys, hintGap)
+	}
+	return row
+}
 
 func (m Model) listLines(width int) []string {
 	th := m.theme

@@ -182,6 +182,9 @@ type Launcher interface {
 	// Launch gives a todo or backlog task its worktree, launch record and
 	// agent tab, then sets it in progress.
 	Launch(ctx context.Context, p store.Project, id string) (store.Launch, error)
+	// Grill launches a todo or backlog task as Launch does, with an agent
+	// that grills the user about the task before it builds.
+	Grill(ctx context.Context, p store.Project, id string) (store.Launch, error)
 	// Focus shows the agent tab of a launched task.
 	Focus(ctx context.Context, l store.Launch) error
 	// Check reports whether the agent of a launched task still runs and,
@@ -420,6 +423,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = m.editSelected()
 		case "enter":
 			cmd = m.enterSelected()
+		case "g":
+			cmd = m.grillSelected()
 		case "p":
 			cmd = m.openPRSelected()
 		case "m":
@@ -620,7 +625,14 @@ func (m Model) moveRefusal(t store.Task) error {
 // enterSelected focuses the agent tab of the selected task when it has a
 // launch record, resumes its agent when the agent stopped, and launches a
 // task that has no record.
-func (m *Model) enterSelected() tea.Cmd {
+func (m *Model) enterSelected() tea.Cmd { return m.startSelected(false) }
+
+// grillSelected launches the selected task, which has no launch record,
+// with an agent that grills the user before it builds.
+func (m *Model) grillSelected() tea.Cmd { return m.startSelected(true) }
+
+// startSelected does what enter does, or with grill what g does.
+func (m *Model) startSelected(grill bool) tea.Cmd {
 	t, ok := m.selectedTask()
 	if !ok {
 		return nil
@@ -644,6 +656,10 @@ func (m *Model) enterSelected() tea.Cmd {
 	}
 	launcher := m.launcher
 	if rec, ok := m.launches[k]; ok {
+		if grill {
+			m.actionErr = fmt.Errorf("%s is launched: g grills only at launch; ask its agent in its tab", t.ID)
+			return nil
+		}
 		if c, stopped := m.stopped(k); stopped {
 			if c.WorktreeMissing {
 				m.actionErr = fmt.Errorf("%s: its worktree is missing: %s", t.ID, rec.Worktree)
@@ -674,9 +690,13 @@ func (m *Model) enterSelected() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), launchTimeout)
 		defer cancel()
-		_, err := launcher.Launch(ctx, p, id)
+		start, verb := launcher.Launch, "launch"
+		if grill {
+			start, verb = launcher.Grill, "grill"
+		}
+		_, err := start(ctx, p, id)
 		if err != nil {
-			err = fmt.Errorf("launch %s: %w", id, err)
+			err = fmt.Errorf("%s %s: %w", verb, id, err)
 		}
 		return wroteMsg{err: err, launch: k}
 	}

@@ -68,6 +68,16 @@ func (l *Launcher) now() time.Time {
 // to open the tab, the record is removed and the worktree kept, so a new
 // launch reuses it.
 func (l *Launcher) Launch(ctx context.Context, p store.Project, id string) (store.Launch, error) {
+	return l.launch(ctx, p, id, false)
+}
+
+// Grill launches the task as Launch does, with GrillRules after the
+// prompt: its agent grills the user about the task before it builds.
+func (l *Launcher) Grill(ctx context.Context, p store.Project, id string) (store.Launch, error) {
+	return l.launch(ctx, p, id, true)
+}
+
+func (l *Launcher) launch(ctx context.Context, p store.Project, id string, grill bool) (store.Launch, error) {
 	t, err := l.Store.Get(id)
 	if err != nil {
 		return store.Launch{}, err
@@ -107,8 +117,12 @@ func (l *Launcher) Launch(ctx context.Context, p store.Project, id string) (stor
 		return store.Launch{}, err
 	}
 
+	prompt := Prompt(t, branch, l.Maestro)
+	if grill {
+		prompt += GrillRules(id, l.Maestro)
+	}
 	args := append([]string{claudePath, "--session-id", session}, agentArgs...)
-	args = append(args, Prompt(t, branch, l.Maestro))
+	args = append(args, prompt)
 	pane, err := l.Rex.Open(ctx, p.Name, TabLabel(id, t.Title), rex.Command{Args: args, Env: l.agentEnv(p), Dir: path})
 	if err != nil {
 		if rmErr := l.Store.RemoveLaunch(p.Name, id); rmErr != nil {

@@ -12,7 +12,7 @@ import (
 
 func setAgent(t *testing.T, s *store.Store, id string, state store.AgentState) {
 	t.Helper()
-	if err := s.SetAgent(id, state, "Test", "sess"); err != nil {
+	if err := s.SetAgent(id, state, "Test", "sess", false); err != nil {
 		t.Fatal(err)
 	}
 }

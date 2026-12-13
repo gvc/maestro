@@ -42,11 +42,28 @@ Work rules:
 - To show a page, a document or another artifact for review, use scena when the scena command is available: scena open <file>. Without scena, publish it as a Claude artifact. Markdown files meant to be committed are not for review: commit them.
 - To open a web page, use terminal-browser when the terminal-browser command is available: terminal-browser new-tab <url or file>. Without terminal-browser, use the default browser. With both commands, open the review with scena open --no-browser --json <file>, then open its launcher_url with terminal-browser new-tab.
 - Commits and the pull request must not show that maestro tracks this work. Keep the task ID and the maestro commands out of their titles, messages, description and comments: write "Fix the login redirect", not "Fix the login redirect (%[2]s)".
+- When you end your turn with a question for the user, run this first, so that maestro shows that you wait for an answer: %[3]s waiting %[2]s
 - When you finish a checklist item, tick it: %[3]s check %[2]s <item number>
 - When the pull request is open, comment a short summary with its link: %[3]s comment %[2]s "<summary and link>"
   (or pipe the text into %[3]s comment %[2]s)
 `, branch, t.ID, cli)
 	return b.String()
+}
+
+// GrillRules returns the rules, added after the launch prompt, that make
+// the agent of task id grill the user about the task before it builds.
+// maestro is the absolute path of the maestro binary.
+func GrillRules(id, maestro string) string {
+	return fmt.Sprintf(`
+Grilling rules: before you build, grill the user about this task until you both understand it the same way.
+- Change no file until the user confirms the record (below). Read the code and run commands that change nothing.
+- Find facts yourself, in the code and the environment. Ask the user only for decisions.
+- Map the decisions as a tree: each decision opens the decisions that depend on it. The open decisions whose prerequisites are settled are the frontier.
+- Ask in rounds, in plain text in this tab, not with AskUserQuestion. Each round asks the whole frontier: number each question, give your recommended answer, and word the question so that "yes" accepts it. Then run %[2]s waiting %[1]s and end your turn.
+- Each answer settles decisions and opens others. Ask the next round, until no decision is open.
+- Then show the record that you will write: a first line that sums up the task as agreed, then each decision as "question → answer", then the build steps. When the work should be several tasks, propose the split in the record; do not create tasks. Ask "Build on this?", run %[2]s waiting %[1]s and end your turn.
+- When the user says yes, comment the record: pipe it into %[2]s comment %[1]s. Then build, following the work rules. A reply with changes reopens the decisions it touches.
+`, id, shellWord(maestro))
 }
 
 // shellWord returns s as one shell word: unchanged when it holds only safe

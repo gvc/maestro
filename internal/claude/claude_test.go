@@ -50,6 +50,27 @@ func TestStateFor(t *testing.T) {
 	}
 }
 
+func TestStartsTurn(t *testing.T) {
+	for _, tt := range []struct {
+		p    Payload
+		want bool
+	}{
+		{Payload{Event: "UserPromptSubmit"}, true},
+		{Payload{Event: "SessionStart", Source: "startup"}, true},
+		{Payload{Event: "SessionStart", Source: "resume"}, true},
+		{Payload{Event: "SessionStart", Source: "clear"}, true},
+		{Payload{Event: "PreToolUse", ToolName: "Bash"}, false},
+		{Payload{Event: "PostToolUse", ToolName: "Bash"}, false},
+		{Payload{Event: "PermissionRequest", ToolName: "Bash"}, false},
+		{Payload{Event: "Stop"}, false},
+		{Payload{Event: "Notification", NotificationType: "idle_prompt"}, false},
+	} {
+		if got := StartsTurn(tt.p); got != tt.want {
+			t.Errorf("StartsTurn(%+v) = %v, want %v", tt.p, got, tt.want)
+		}
+	}
+}
+
 func TestPayloadFromJSON(t *testing.T) {
 	// A Notification payload as the Claude Code hooks reference shows it.
 	raw := `{"session_id":"abc123","transcript_path":"/u/.claude/projects/x/abc123.jsonl",
