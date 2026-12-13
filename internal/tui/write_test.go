@@ -96,6 +96,26 @@ func detail(m Model) []string {
 	return lines[len(lines)-detailRows:]
 }
 
+func TestFitHintsDropsKnownKeysFirst(t *testing.T) {
+	keys := []string{"/ project", "↑↓ select", "n new", "enter launch", "g grill", "e edit", "q quit"}
+	all := strings.Join(keys, hintGap)
+	for _, tt := range []struct {
+		width int
+		want  string
+	}{
+		{len(all) + 10, all},
+		{ansi.StringWidth(all), all},
+		{ansi.StringWidth(all) - 1, "/ project  n new  enter launch  g grill  e edit  q quit"},
+		{50, "/ project  n new  enter launch  g grill  e edit"},
+		{40, "n new  enter launch  g grill  e edit"},
+		{10, "n new  enter launch  g grill  e edit"}, // cut at the screen edge
+	} {
+		if got := fitHints(slices.Clone(keys), tt.width); got != tt.want {
+			t.Errorf("width %d: %q, want %q", tt.width, got, tt.want)
+		}
+	}
+}
+
 func TestHintsListTheKeysOfTheSelectedTask(t *testing.T) {
 	s, cfg := fixture(t)
 	m := open(t, s, cfg, 80, 24)
@@ -104,14 +124,14 @@ func TestHintsListTheKeysOfTheSelectedTask(t *testing.T) {
 	if got := screen(m)[1]; got != want {
 		t.Errorf("in progress hints =\n%q\nwant\n%q", got, want)
 	}
-	m = press(t, m, "down") // MAE-1, todo
-	want = nav + "enter launch  b backlog  P move  e edit  q quit"
+	m = press(t, m, "down") // MAE-1, todo: too many keys for 80 columns with ↑↓
+	want = "/ project  n new  enter launch  g grill  b backlog  P move  e edit  q quit"
 	if got := screen(m)[1]; got != want {
 		t.Errorf("todo hints =\n%q\nwant\n%q", got, want)
 	}
 	checkWidths(t, m, 80, 24)
 	m = press(t, m, "2")
-	want = nav + "enter launch  t todo  P move  e edit  q quit"
+	want = "/ project  n new  enter launch  g grill  t todo  P move  e edit  q quit"
 	if got := screen(m)[1]; got != want {
 		t.Errorf("Backlog hints =\n%q\nwant\n%q", got, want)
 	}

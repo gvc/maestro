@@ -84,6 +84,13 @@ func StateFor(p Payload) (store.AgentState, bool) {
 	return "", false
 }
 
+// StartsTurn reports whether a hook payload starts a turn of the agent:
+// the user sent a prompt, or a session started. A new turn answers the
+// question the agent asked with maestro waiting.
+func StartsTurn(p Payload) bool {
+	return p.Event == "UserPromptSubmit" || p.Event == "SessionStart"
+}
+
 // HookTimeout is the time, in seconds, that Claude Code gives each maestro
 // hook before it cancels it.
 const HookTimeout = 10

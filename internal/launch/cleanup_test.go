@@ -28,7 +28,7 @@ func doneTask(t *testing.T, e *env) (store.Launch, *testkit.GH, string) {
 	f := testkit.NewGH(t)
 	e.launcher.GH = &gh.Client{Path: f.Path}
 	commit(t, rec.Worktree, "fix.txt", "fixed\n")
-	if err := e.store.SetAgent(task.ID, store.AgentReady, "Stop", rec.SessionID); err != nil {
+	if err := e.store.SetAgent(task.ID, store.AgentReady, "Stop", rec.SessionID, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.store.SetStatus(task.ID, store.StatusDone); err != nil {

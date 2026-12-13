@@ -604,6 +604,75 @@ func TestTabLabel(t *testing.T) {
 	}
 }
 
+func TestGrillPutsTheGrillingRulesAfterThePrompt(t *testing.T) {
+	e := newEnv(t)
+	task := e.task(t, "Fix the login redirect", "Keep ?next= on redirect.", store.StatusBacklog)
+	rec, err := e.launcher.Grill(ctx, e.project, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := e.claude.Runs()
+	if len(runs) != 1 || len(runs[0].Args) == 0 {
+		t.Fatalf("claude runs = %+v", runs)
+	}
+	task, err = e.store.Get(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := runs[0].Args[len(runs[0].Args)-1]
+	want := Prompt(task, rec.Branch, maestroBin) + GrillRules(task.ID, maestroBin)
+	if prompt != want {
+		t.Errorf("prompt =\n%s\nwant\n%s", prompt, want)
+	}
+	if got := e.status(t, task.ID); got != store.StatusInProgress {
+		t.Errorf("status = %s, want in-progress", got)
+	}
+	if _, err := e.launcher.Grill(ctx, e.project, task.ID); err == nil || !strings.Contains(err.Error(), "only todo and backlog") {
+		t.Errorf("second Grill = %v, want a refusal", err)
+	}
+}
+
+func TestLaunchHasNoGrillingRules(t *testing.T) {
+	e := newEnv(t)
+	task := e.task(t, "Fix the login redirect", "", store.StatusTodo)
+	if _, err := e.launcher.Launch(ctx, e.project, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	runs := e.claude.Runs()
+	if len(runs) != 1 || strings.Contains(runs[0].Args[len(runs[0].Args)-1], "Grilling rules") {
+		t.Errorf("claude runs = %+v, want one prompt without grilling rules", runs)
+	}
+}
+
+func TestGrillRules(t *testing.T) {
+	got := GrillRules("MAE-12", "/opt/maestro tools/maestro")
+	if !strings.HasPrefix(got, "\nGrilling rules: before you build, grill the user") {
+		t.Errorf("GrillRules starts %q", got[:min(len(got), 60)])
+	}
+	for _, want := range []string{
+		"Change no file until the user confirms the record",
+		"Ask the user only for decisions",
+		"not with AskUserQuestion",
+		"give your recommended answer",
+		`word the question so that "yes" accepts it`,
+		"run '/opt/maestro tools/maestro' waiting MAE-12 and end your turn",
+		`each decision as "question → answer", then the build steps`,
+		"do not create tasks",
+		`Ask "Build on this?"`,
+		"pipe it into '/opt/maestro tools/maestro' comment MAE-12",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("GrillRules lacks %q:\n%s", want, got)
+		}
+	}
+	if !strings.HasSuffix(got, "\n") || strings.HasSuffix(got, "\n\n") {
+		t.Errorf("GrillRules should end in exactly one newline: %q", got[max(0, len(got)-20):])
+	}
+	if plain := GrillRules("MAE-1", "/usr/local/bin/maestro"); !strings.Contains(plain, "run /usr/local/bin/maestro waiting MAE-1 ") {
+		t.Errorf("unquoted path:\n%s", plain)
+	}
+}
+
 func TestPrompt(t *testing.T) {
 	data := "---\ntitle: Fix the login redirect\nstatus: todo\nproject: maestro\n---\n\nKeep ?next= on redirect.\n\n" +
 		"## Checklist\n\n- [ ] Reproduce\n- [x] Find the handler\n\n## Comments\n\n### 2026-12-08T10:00:00-03:00\n\nLook at auth/redirect.go.\n"
@@ -633,6 +702,7 @@ Work rules:
 - To show a page, a document or another artifact for review, use scena when the scena command is available: scena open <file>. Without scena, publish it as a Claude artifact. Markdown files meant to be committed are not for review: commit them.
 - To open a web page, use terminal-browser when the terminal-browser command is available: terminal-browser new-tab <url or file>. Without terminal-browser, use the default browser. With both commands, open the review with scena open --no-browser --json <file>, then open its launcher_url with terminal-browser new-tab.
 - Commits and the pull request must not show that maestro tracks this work. Keep the task ID and the maestro commands out of their titles, messages, description and comments: write "Fix the login redirect", not "Fix the login redirect (MAE-12)".
+- When you end your turn with a question for the user, run this first, so that maestro shows that you wait for an answer: '/opt/maestro tools/maestro' waiting MAE-12
 - When you finish a checklist item, tick it: '/opt/maestro tools/maestro' check MAE-12 <item number>
 - When the pull request is open, comment a short summary with its link: '/opt/maestro tools/maestro' comment MAE-12 "<summary and link>"
   (or pipe the text into '/opt/maestro tools/maestro' comment MAE-12)

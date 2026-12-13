@@ -21,7 +21,7 @@ func newAgentStore(t *testing.T) (*Store, Task) {
 
 func TestSetAgentWritesFile(t *testing.T) {
 	s, task := newAgentStore(t)
-	if err := s.SetAgent(task.ID, AgentWorking, "UserPromptSubmit", "sess-1"); err != nil {
+	if err := s.SetAgent(task.ID, AgentWorking, "UserPromptSubmit", "sess-1", false); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(s.Home, "agents", "maestro", task.ID+".json")
@@ -54,7 +54,7 @@ func TestSetAgentKeepsSinceWhileStateHolds(t *testing.T) {
 	set := func(state AgentState, event, session string, at time.Time) {
 		t.Helper()
 		s.Now = func() time.Time { return at }
-		if err := s.SetAgent(task.ID, state, event, session); err != nil {
+		if err := s.SetAgent(task.ID, state, event, session, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -81,15 +81,103 @@ func TestSetAgentKeepsSinceWhileStateHolds(t *testing.T) {
 	}
 }
 
-func TestSetAgentRefuses(t *testing.T) {
+func TestAskedTurnEndsWaitingUntilTheNextTurn(t *testing.T) {
 	s, task := newAgentStore(t)
-	if err := s.SetAgent(task.ID, "idle", "Stop", ""); err == nil {
-		t.Error("invalid state accepted")
+	set := func(state AgentState, event string, newTurn bool, at time.Time) {
+		t.Helper()
+		s.Now = func() time.Time { return at }
+		if err := s.SetAgent(task.ID, state, event, "sess-1", newTurn); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := s.SetAgent("MAE-99", AgentReady, "Stop", ""); !errors.Is(err, ErrNotFound) {
+	get := func() Agent {
+		t.Helper()
+		agents, err := s.Agents()
+		if err != nil || len(agents) != 1 {
+			t.Fatalf("Agents = %v, %v", agents, err)
+		}
+		return agents[0]
+	}
+	set(AgentWorking, "PreToolUse", false, fixedNow)
+	s.Now = func() time.Time { return fixedNow.Add(time.Second) }
+	if err := s.Ask(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if a := get(); a.State != AgentWorking || !a.Asked || !a.Since.Equal(fixedNow) || a.Event != "PreToolUse" {
+		t.Errorf("after Ask = %+v, want working since the tool call, asked", a)
+	}
+	if err := s.Ask(task.ID); err != nil {
+		t.Fatalf("second Ask = %v", err)
+	}
+	// The agent's own command ends, and the turn goes on.
+	set(AgentWorking, "PostToolUse", false, fixedNow.Add(2*time.Second))
+	if a := get(); a.State != AgentWorking || !a.Asked {
+		t.Errorf("after PostToolUse = %+v, want working, asked", a)
+	}
+	set(AgentReady, "Stop", false, fixedNow.Add(time.Minute))
+	if a := get(); a.State != AgentWaiting || !a.Asked || a.Event != "Stop" || !a.Since.Equal(fixedNow.Add(time.Minute)) {
+		t.Errorf("after Stop = %+v, want waiting since the stop, asked", a)
+	}
+	set(AgentReady, "Notification", false, fixedNow.Add(2*time.Minute))
+	if a := get(); a.State != AgentWaiting || !a.Since.Equal(fixedNow.Add(time.Minute)) {
+		t.Errorf("after idle_prompt = %+v, want waiting since the stop", a)
+	}
+	// The user answers.
+	set(AgentWorking, "UserPromptSubmit", true, fixedNow.Add(3*time.Minute))
+	if a := get(); a.State != AgentWorking || a.Asked {
+		t.Errorf("after the answer = %+v, want working, not asked", a)
+	}
+	set(AgentReady, "Stop", false, fixedNow.Add(4*time.Minute))
+	if a := get(); a.State != AgentReady {
+		t.Errorf("next Stop = %+v, want ready", a)
+	}
+}
+
+func TestNewTurnEndsTheQuestionInTheSameState(t *testing.T) {
+	s, task := newAgentStore(t)
+	if err := s.Ask(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The prompt starts a turn in the state the agent is in: only Asked
+	// changes, and Since stays.
+	if err := s.SetAgent(task.ID, AgentWorking, "UserPromptSubmit", "", true); err != nil {
+		t.Fatal(err)
+	}
+	agents, err := s.Agents()
+	if err != nil || len(agents) != 1 || agents[0].Asked || agents[0].State != AgentWorking {
+		t.Fatalf("Agents = %+v, %v", agents, err)
+	}
+}
+
+func TestAskWithoutAgentFile(t *testing.T) {
+	s, task := newAgentStore(t)
+	if err := s.Ask(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	agents, err := s.Agents()
+	if err != nil || len(agents) != 1 {
+		t.Fatalf("Agents = %v, %v", agents, err)
+	}
+	if a := agents[0]; a.State != AgentWorking || !a.Asked || !a.Since.Equal(fixedNow) {
+		t.Errorf("agent = %+v, want working since now, asked", a)
+	}
+	if err := s.Ask("MAE-99"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown task: err = %v", err)
 	}
-	if err := s.SetAgent("../x", AgentReady, "Stop", ""); !errors.Is(err, ErrInvalidID) {
+	if err := s.Ask("../x"); !errors.Is(err, ErrInvalidID) {
+		t.Errorf("bad ID: err = %v", err)
+	}
+}
+
+func TestSetAgentRefuses(t *testing.T) {
+	s, task := newAgentStore(t)
+	if err := s.SetAgent(task.ID, "idle", "Stop", "", false); err == nil {
+		t.Error("invalid state accepted")
+	}
+	if err := s.SetAgent("MAE-99", AgentReady, "Stop", "", false); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown task: err = %v", err)
+	}
+	if err := s.SetAgent("../x", AgentReady, "Stop", "", false); !errors.Is(err, ErrInvalidID) {
 		t.Errorf("bad ID: err = %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(s.Home, AgentsDir)); !errors.Is(err, os.ErrNotExist) {
@@ -106,7 +194,7 @@ func TestSetAgentReplacesBrokenFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAgent(task.ID, AgentWaiting, "PermissionRequest", "sess-1"); err != nil {
+	if err := s.SetAgent(task.ID, AgentWaiting, "PermissionRequest", "sess-1", false); err != nil {
 		t.Fatal(err)
 	}
 	if agents, err := s.Agents(); err != nil || len(agents) != 1 || agents[0].State != AgentWaiting {
@@ -121,10 +209,10 @@ func TestAgentsListsEveryProject(t *testing.T) {
 	}
 	a, _ := s.Create(Project{Name: "maestro", Repo: "/r", Prefix: "MAE"}, "A", "", StatusInProgress)
 	b, _ := s.Create(Project{Name: "other", Repo: "/r", Prefix: "OTH"}, "B", "", StatusInProgress)
-	if err := s.SetAgent(a.ID, AgentWorking, "PreToolUse", "s-a"); err != nil {
+	if err := s.SetAgent(a.ID, AgentWorking, "PreToolUse", "s-a", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAgent(b.ID, AgentReady, "Stop", "s-b"); err != nil {
+	if err := s.SetAgent(b.ID, AgentReady, "Stop", "s-b", false); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(s.Home, AgentsDir, "maestro")
@@ -172,7 +260,7 @@ func TestRemoveAgent(t *testing.T) {
 	if err := s.RemoveAgent("maestro", task.ID); err != nil {
 		t.Fatalf("remove missing file = %v", err)
 	}
-	if err := s.SetAgent(task.ID, AgentReady, "Stop", "sess-1"); err != nil {
+	if err := s.SetAgent(task.ID, AgentReady, "Stop", "sess-1", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RemoveAgent("maestro", task.ID); err != nil {

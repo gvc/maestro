@@ -18,7 +18,8 @@ The loop:
 
 The binary has two entry points. The TUI (`maestro` with no arguments) is where you create, launch
 and watch tasks, and where you see what their agents cost. The CLI (`maestro comment`, `check`,
-`done`, `hook`) is how agents and Claude Code hooks write back to a task. Both use the same files.
+`done`, `waiting`, `hook`) is how agents and Claude Code hooks write back to a task. Both use the
+same files.
 
 Each agent is a Claude Code process in a Rex tab, and `gh` finds and merges the pull requests. No
 maestro process runs while the TUI is closed. Agents keep running in Rex, and the TUI rebuilds its view
@@ -124,6 +125,7 @@ the file a new name.
 | `N` | anywhere | new project in `config.yml` (form: name, repo, prefix, Claude config dir, permission mode; keys as in the task form) |
 | `enter` | todo or backlog task | launch |
 | `enter` | launched task | focus its agent tab, or resume a stopped agent |
+| `g` | todo or backlog task | launch with an agent that grills you before it builds (see Grilling) |
 | `p` | launched task with a PR | open or focus the PR pane |
 | `m`, then `y` | open, non-draft PR | squash-merge the PR |
 | `d`, then `y` | in-progress task | mark done and close its tab |
@@ -135,8 +137,10 @@ the file a new name.
 | `?` | anywhere | show every key; `?`, `esc` or `q` closes the list |
 | `q`, `ctrl+c` | anywhere | quit |
 
-The hints row lists only the keys that apply to the selected task. `N` and `?` show at the right end
-of the tabs row. When the row is too narrow, `N` drops out first, then `?`.
+The hints row lists only the keys that apply to the selected task. When the row is too narrow,
+`↑↓ select` drops out first, then `q quit`, then `/ project`; at 80 columns a todo task's row has no
+`↑↓ select`. `N` and `?` show at the right end of the tabs row. When that row is too narrow, `N`
+drops out first, then `?`.
 
 `?` replaces the task list and the task details with every key, grouped by where it works: the
 task list, the forms, the project field and the merge or done question. The groups sit in two
@@ -212,12 +216,13 @@ maestro                          open the task list
 maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
 maestro check <ID> <N>           tick checklist item N of the task
 maestro done <ID>                mark the task done; the TUI then closes its tab and removes its worktree
+maestro waiting <ID>             show the task's agent as waiting for the user when its turn ends
 maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
 ```
 
 Exit codes: 0 success, 1 error (`maestro: <error>` on stderr), 2 usage error. `hook` never exits 2
 and never writes stdout: exit 2 would block Claude's prompt or tool call, and stdout of some hooks
-enters the agent's context.
+enters the agent's context. `waiting` writes no stdout either, since the agent runs it.
 
 ## How it works
 
@@ -278,8 +283,31 @@ The prompt carries the title, description, numbered checklist and comments, plus
 on this branch, open a PR only when asked for new work and at most one, answer anything else
 without a PR as an HTML page, show pages for review with scena (a Claude artifact without scena),
 open web pages with terminal-browser (the default browser without it), keep the task ID and maestro
-out of commits and the PR, tick items with `maestro check`, and comment the PR link with `maestro
-comment`.
+out of commits and the PR, run `maestro waiting` before ending a turn with a question for the user,
+tick items with `maestro check`, and comment the PR link with `maestro comment`. A launch with `g`
+adds the grilling rules (below).
+
+### Grilling
+
+`g` launches a todo or backlog task as `enter` does, with the grilling rules after the prompt. The
+agent grills you about the task in its tab before it changes any file, then builds in the same
+session, worktree and tab.
+
+1. The agent reads the code and finds facts itself. It asks you only for decisions.
+2. It maps the decisions as a tree and asks in rounds, in plain text in its tab. A round asks every
+   decision whose prerequisites are settled, numbered, each with a recommended answer worded so
+   that "yes" accepts it. It runs `maestro waiting` and ends its turn, so the task shows
+   `◆ waiting`.
+3. When no decision is open, it shows the record it will write: a first line that sums up the task
+   as agreed, each decision as "question → answer", then the build steps. A task that should be
+   several tasks gets a proposed split; the agent creates no tasks. It asks "Build on this?".
+4. On yes, it writes the record as a comment with `maestro comment` and builds. The details pane
+   shows the record's first line, and a later launch of the task gets the record in its prompt.
+   A reply with changes reopens the decisions they touch.
+
+The rules are fixed text in `internal/launch/prompt.go`, so they work in every project, whatever
+Claude config it uses, and no skill must be installed. junji's `plan` stays a separate tool: run it
+inside a task when the work needs phases. maestro does not read `.koi/`.
 
 ### Agent state
 
@@ -289,12 +317,19 @@ no settings file. The hook maps each event to a state:
 | State | Look | Events |
 |---|---|---|
 | working | gold `●` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `ElicitationResult` |
-| waiting | `◆` | `PreToolUse` of `AskUserQuestion`, `PermissionRequest`, `Elicitation`, `StopFailure` |
+| waiting | `◆` | `PreToolUse` of `AskUserQuestion`, `PermissionRequest`, `Elicitation`, `StopFailure`; `Stop` and `idle_prompt` after `maestro waiting` |
 | ready | moss `✓` | `SessionStart` (startup, resume, clear), `Stop`, `Notification` `idle_prompt` |
 | stopped | `■` | not a hook: the TUI found the agent's Rex pane gone |
 
 `idle_prompt` covers the case where the user interrupts the agent, because `Stop` does not fire
 then.
+
+An agent that ends its turn with a question in plain text fires `Stop`, which alone would show it
+ready. So the agent runs `maestro waiting <ID>` first. That sets `asked` in the agent file, and
+while it is set, `Stop` and `idle_prompt` record `waiting` instead of `ready`. The next turn clears
+it: `UserPromptSubmit`, or a `SessionStart`. Only a new turn clears it, so the `PostToolUse` of the
+agent's own command leaves it set. A task without an agent file gets one, working, with `asked`
+set.
 
 ### Pull requests
 
@@ -461,7 +496,11 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
 - An empty `.claude/worktrees/` folder stays in the repo (ignored).
 - `/clear` inside an agent starts a new Claude session; resume reopens the session in the record.
 - Resume does not close an old tab that still holds the PR pane.
-- The `waiting` state was not seen in the live run.
+- The `waiting` state was not seen in the live run, and neither was grilling.
+- The grilling record is a comment, and its build steps stay in it. They are not checklist items
+  yet, and the TUI does not show the checklist.
+- The details pane shows the first line of the last comment. The PR comment that comes after the
+  record hides the record's line there; `e` shows the whole file.
 - One maestro shows the tasks of one computer. There is no list of the tasks of all computers.
 - After `enter` on a phone, go back to maestro's tab by hand.
 - Focus has not yet been seen to work in an app other than the Mac app. On 2026-12-11 the iPhone
@@ -558,6 +597,22 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
   runs, so an idle TUI draws nothing new.
 - Focus goes to the Rex app that owns maestro's pane, so the tab opens on the device in use. Rex's
   default app works only while one app is connected, and the phone app makes two.
+- Grilling is the first phase of the task's one agent session, not a step of its own. The build
+  keeps what the agent learned about the code while grilling, and the record comment keeps the
+  result on disk for a later launch.
+- `g` chooses grilling at launch, when you can see how unclear the task is. Nothing is stored, so
+  hand edits stay safe.
+- The agent grills in its Rex tab, in plain text. A grilling pane in the TUI would need the agent
+  to wait for answers it does not get from its terminal, and maestro has no daemon to pass them.
+  `AskUserQuestion` allows at most 4 questions with 2 to 4 options each, too few for a round.
+- maestro carries its own grilling rules instead of calling a skill by name. Skills are installed
+  per Claude config, and projects can use different configs.
+- The record is a comment, not a new description or a new section. The format and the store stay
+  as they are, the description stays as you wrote it, and the prompt already carries comments.
+- One confirmation, "Build on this?", ends the grilling and starts the build. There is no second
+  stop.
+- `maestro waiting` is the agent's own signal that its turn ends on a question. A guess from the
+  transcript would break easily, and every agent, grilling or not, runs it before such a turn.
 - Each computer's maestro drives that computer's agents, through Rex. One maestro across
   computers would need the store, the hooks and git on every computer to reach each other, and
   maestro has no daemon to do that.

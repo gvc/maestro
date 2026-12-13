@@ -47,6 +47,9 @@ type Agent struct {
 	SessionID string `json:"session_id,omitempty"`
 	// Since is when the agent entered the state.
 	Since time.Time `json:"since"`
+	// Asked is set by Ask: the agent's turn ends with a question for the
+	// user. It holds until the next turn starts (see SetAgent).
+	Asked bool `json:"asked,omitempty"`
 }
 
 // AgentPath returns the path of the agent file of task id in project. The
@@ -55,10 +58,14 @@ func (s *Store) AgentPath(project, id string) string {
 	return filepath.Join(s.Home, AgentsDir, project, id+".json")
 }
 
-// SetAgent records the agent state of the task. The file is rewritten only
-// when the state or the session changes, so Since keeps the time the agent
-// entered the state.
-func (s *Store) SetAgent(id string, state AgentState, event, sessionID string) error {
+// SetAgent records the agent state of the task. newTurn tells that the
+// report starts a turn of the agent, such as a prompt of the user, which
+// answers the question the agent asked with Ask. Until then, a ready agent
+// is recorded as waiting: its turn ended on a question for the user.
+//
+// The file is rewritten only when the state, the session or the question
+// changes, so Since keeps the time the agent entered the state.
+func (s *Store) SetAgent(id string, state AgentState, event, sessionID string, newTurn bool) error {
 	if !state.Valid() {
 		return fmt.Errorf("invalid agent state %q", state)
 	}
@@ -74,10 +81,45 @@ func (s *Store) SetAgent(id string, state AgentState, event, sessionID string) e
 
 	// A missing or broken file is (re)written: the new state is the truth.
 	path := s.AgentPath(project, id)
-	if old, err := readRecord[Agent](path); err == nil && old.State == state && old.SessionID == sessionID {
+	old, err := readRecord[Agent](path)
+	asked := err == nil && old.Asked && !newTurn
+	if asked && state == AgentReady {
+		state = AgentWaiting
+	}
+	if err == nil && old.State == state && old.SessionID == sessionID {
+		if old.Asked == asked {
+			return nil
+		}
+		old.Asked = asked
+		return writeRecord(path, old)
+	}
+	return writeRecord(path, Agent{State: state, Event: event, SessionID: sessionID, Since: s.now(), Asked: asked})
+}
+
+// Ask records that the agent of task id ends its turn with a question for
+// the user: when the turn ends, SetAgent records the agent as waiting
+// instead of ready. The agent runs a command to ask, so a task without an
+// agent file gets one in the working state.
+func (s *Store) Ask(id string) error {
+	_, project, err := s.Find(id)
+	if err != nil {
+		return err
+	}
+	unlock, err := s.lockRecords(AgentsDir, project)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	path := s.AgentPath(project, id)
+	a, err := readRecord[Agent](path)
+	if err != nil {
+		a = Agent{State: AgentWorking, Since: s.now()}
+	} else if a.Asked {
 		return nil
 	}
-	return writeRecord(path, Agent{State: state, Event: event, SessionID: sessionID, Since: s.now()})
+	a.Asked = true
+	return writeRecord(path, a)
 }
 
 // RemoveAgent deletes the agent file of task id in project. A missing file

@@ -27,6 +27,7 @@ const usageText = `usage:
   maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
   maestro check <ID> <N>           tick checklist item N of the task
   maestro done <ID>                mark the task done; the TUI then closes its tab and removes its worktree
+  maestro waiting <ID>             show the task's agent as waiting for the user when its turn ends
   maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
 `
 
@@ -109,6 +110,15 @@ func run(args []string, stdin io.Reader, stdout io.Writer, getenv func(string) s
 			return err
 		}
 		return s.SetStatus(rest[0], store.StatusDone)
+	case "waiting":
+		if len(rest) != 1 {
+			return usageError{"waiting needs exactly one task ID"}
+		}
+		s, err := openStore(getenv)
+		if err != nil {
+			return err
+		}
+		return s.Ask(rest[0])
 	case "hook":
 		return runHook(rest, stdin, getenv)
 	default:
@@ -144,7 +154,7 @@ func runHook(args []string, stdin io.Reader, getenv func(string) string) error {
 	if err != nil {
 		return err
 	}
-	return s.SetAgent(args[0], state, p.Event, p.SessionID)
+	return s.SetAgent(args[0], state, p.Event, p.SessionID, claude.StartsTurn(p))
 }
 
 // runTUI opens the TUI on stdin and stdout. A missing config.yml is

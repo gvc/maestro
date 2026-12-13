@@ -209,7 +209,7 @@ func TestErrors(t *testing.T) {
 func TestHelp(t *testing.T) {
 	e := newEnv(t)
 	code, out, _ := e.run("", "--help")
-	if code != 0 || !strings.Contains(out, "maestro comment <ID>") {
+	if code != 0 || !strings.Contains(out, "maestro comment <ID>") || !strings.Contains(out, "maestro waiting <ID>") {
 		t.Fatalf("exit %d, stdout %q", code, out)
 	}
 }
@@ -336,6 +336,51 @@ func TestHookWritesAgentState(t *testing.T) {
 	}
 	if agents, _ := e.store.Agents(); len(agents) != 1 || agents[0].State != store.AgentWorking {
 		t.Fatalf("after prompt: %+v", agents)
+	}
+}
+
+func TestWaitingMakesTheTurnEndWaiting(t *testing.T) {
+	e := newEnv(t)
+	task := e.create(t, "maestro", "MAE", "Task")
+	state := func(step string) store.AgentState {
+		t.Helper()
+		agents, err := e.store.Agents()
+		if err != nil || len(agents) != 1 {
+			t.Fatalf("%s: Agents = %+v, %v", step, agents, err)
+		}
+		return agents[0].State
+	}
+	hook := func(payload string) {
+		t.Helper()
+		if code, out, errOut := e.run(payload, "hook", task.ID); code != 0 || out != "" || errOut != "" {
+			t.Fatalf("%s: exit %d, stdout %q, stderr %q", payload, code, out, errOut)
+		}
+	}
+	hook(`{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash"}`)
+	if code, out, errOut := e.run("", "waiting", task.ID); code != 0 || out != "" || errOut != "" {
+		t.Fatalf("waiting: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	hook(`{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Bash"}`)
+	hook(stopPayload)
+	if got := state("Stop"); got != store.AgentWaiting {
+		t.Errorf("after waiting and Stop: %s, want waiting", got)
+	}
+	hook(`{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"yes"}`)
+	if got := state("UserPromptSubmit"); got != store.AgentWorking {
+		t.Errorf("after the answer: %s, want working", got)
+	}
+	hook(stopPayload)
+	if got := state("second Stop"); got != store.AgentReady {
+		t.Errorf("after the next turn: %s, want ready", got)
+	}
+
+	for _, args := range [][]string{{"waiting"}, {"waiting", task.ID, "MAE-2"}} {
+		if code, _, errOut := e.run("", args...); code != 2 || !strings.Contains(errOut, "usage:") {
+			t.Errorf("%q: exit %d, stderr %q; want a usage error", args, code, errOut)
+		}
+	}
+	if code, _, errOut := e.run("", "waiting", "MAE-99"); code != 1 || !strings.HasPrefix(errOut, "maestro: ") {
+		t.Errorf("unknown task: exit %d, stderr %q", code, errOut)
 	}
 }
 

@@ -29,6 +29,7 @@ var helpColumns = [][]helpSection{
 			{"n", "new task"},
 			{"N", "new project"},
 			{"enter", "launch, focus or resume"},
+			{"g", "launch, grill first"},
 			{"p", "open the PR pane"},
 			{"m", "merge the PR"},
 			{"d", "mark done, or clean up"},

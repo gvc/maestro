@@ -23,6 +23,7 @@ import (
 type fakeLauncher struct {
 	store    *store.Store
 	launched []string
+	grilled  []string
 	focused  []string
 	err      error
 
@@ -116,6 +117,15 @@ func (f *fakeLauncher) Merge(_ context.Context, l store.Launch, pr gh.PR) error 
 
 func (f *fakeLauncher) Launch(_ context.Context, p store.Project, id string) (store.Launch, error) {
 	f.launched = append(f.launched, p.Name+"/"+id)
+	return f.start(p, id)
+}
+
+func (f *fakeLauncher) Grill(_ context.Context, p store.Project, id string) (store.Launch, error) {
+	f.grilled = append(f.grilled, p.Name+"/"+id)
+	return f.start(p, id)
+}
+
+func (f *fakeLauncher) start(p store.Project, id string) (store.Launch, error) {
 	if f.err != nil {
 		return store.Launch{}, f.err
 	}
@@ -191,6 +201,54 @@ func TestEnterLaunchesFromBacklog(t *testing.T) {
 	}
 	if got := screen(m)[2]; got != "No tasks" {
 		t.Errorf("Backlog after launch: first list line = %q", got)
+	}
+}
+
+func TestGLaunchesWithGrilling(t *testing.T) {
+	s, cfg := fixture(t)
+	f := &fakeLauncher{store: s}
+	m := press(t, openWithLauncher(t, s, cfg, f), "down") // MAE-1, todo
+	if got := screen(m)[1]; !strings.Contains(got, "enter launch  g grill") {
+		t.Errorf("todo hints = %q, want enter launch and g grill", got)
+	}
+	m = pressRun(t, m, "g")
+	if !reflect.DeepEqual(f.grilled, []string{"maestro/MAE-1"}) || len(f.launched) != 0 {
+		t.Fatalf("grilled %q, launched %q", f.grilled, f.launched)
+	}
+	indexOf(t, screen(m), "◐ In progress 2")
+	if got := screen(m)[1]; !strings.Contains(got, "enter focus") || strings.Contains(got, "g grill") {
+		t.Errorf("hints after grill = %q", got)
+	}
+
+	// A launched task: g refuses, enter still focuses.
+	m = press(t, m, "g")
+	if e := errLine(m); e != "error: MAE-1 is launched: g grills only at launch; ask its agent in its tab" {
+		t.Errorf("g on a launched task: error line = %q", e)
+	}
+	if len(f.grilled) != 1 || len(f.focused) != 0 {
+		t.Errorf("grilled %q, focused %q", f.grilled, f.focused)
+	}
+
+	// From the backlog.
+	m = pressRun(t, press(t, m, "2"), "g")
+	if !reflect.DeepEqual(f.grilled, []string{"maestro/MAE-1", "maestro/MAE-3"}) {
+		t.Fatalf("grilled = %q", f.grilled)
+	}
+
+	// An in-progress task without a record does not launch.
+	s, cfg = fixture(t)
+	m = press(t, openWithLauncher(t, s, cfg, &fakeLauncher{store: s}), "g") // MAE-2
+	if e := errLine(m); e != "error: MAE-2 is in progress: only todo and backlog tasks launch" {
+		t.Errorf("in progress: error line = %q", e)
+	}
+}
+
+func TestGrillErrorNamesGrill(t *testing.T) {
+	s, cfg := fixture(t)
+	f := &fakeLauncher{store: s, err: errors.New("rex new: server not running")}
+	m := pressRun(t, press(t, openWithLauncher(t, s, cfg, f), "down"), "g")
+	if e := errLine(m); e != "error: grill MAE-1: rex new: server not running" {
+		t.Errorf("error line = %q", e)
 	}
 }
 
