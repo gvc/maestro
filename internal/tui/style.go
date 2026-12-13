@@ -26,7 +26,7 @@ type palette struct {
 	// selection and neon in the dark mode, green and page in the light
 	// mode.
 	tabBg, tabFg string
-	// badgeBg and badgeFg are a task that becomes done and the Done tab it
+	// badgeBg and badgeFg are a flying task badge and the tab or row it
 	// lands on, as Midori's tmux session badge: neon and page in the dark
 	// mode, spring and ink in the light mode.
 	badgeBg, badgeFg string
@@ -80,8 +80,8 @@ type theme struct {
 	danger  lipgloss.Style
 	done    lipgloss.Style
 	working lipgloss.Style
-	// tab is the active tab; badge a task that becomes done, on its way to
-	// the Done tab, and the Done tab when it lands.
+	// tab is the active tab, and a lit tab or row as it fades; badge a task
+	// on its way to a tab or its row, and the tab or row when it lands.
 	tab   lipgloss.Style
 	badge lipgloss.Style
 	// surface is the background of the selected row.

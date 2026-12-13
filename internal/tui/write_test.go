@@ -26,8 +26,15 @@ func settle(t *testing.T, m Model, cmd tea.Cmd) Model {
 // run runs cmd, the commands of a batch, and the commands that follow
 // each message, until none is left. With timer false, a refresh-timer read
 // fails the test; with timer true, a timer that fires is dropped. The
-// first frame of the done animation plays the rest of it at once.
+// first frame of an animation plays the rest of it at once.
 func run(t *testing.T, m Model, cmd tea.Cmd, timer bool) Model {
+	t.Helper()
+	return runCmds(t, m, cmd, timer, true)
+}
+
+// runCmds is run. With play false, the frame timer is dropped, so an
+// animation stays at its first frame.
+func runCmds(t *testing.T, m Model, cmd tea.Cmd, timer, play bool) Model {
 	t.Helper()
 	queue := []tea.Cmd{cmd}
 	for range 100 {
@@ -49,8 +56,8 @@ func run(t *testing.T, m Model, cmd tea.Cmd, timer bool) Model {
 				continue
 			}
 		case frameMsg:
-			// The done animation plays to its end at once.
-			for m.animating() {
+			// The animation plays to its end at once.
+			for play && m.animating() {
 				m, _ = update(t, m, msg)
 			}
 			continue
@@ -705,9 +712,13 @@ func TestStaleLoadAfterWriteIsDropped(t *testing.T) {
 		t.Error("a dropped timer read did not schedule the next tick")
 	}
 	m, next = update(t, m, reload())
-	if next != nil {
-		t.Error("the read after a write scheduled a tick")
+	if next == nil {
+		t.Fatal("the read after the move started no frame timer")
 	}
+	if msg := next(); msg != (frameMsg{}) {
+		t.Errorf("the read after a write scheduled %T, want the frame timer alone", msg)
+	}
+	m = finish(t, m) // MAE-1 flies to the Backlog tab
 	notOnScreen(t, m, "MAE-1")
 
 	// A stale read that arrives first is replaced by the fresh one.
@@ -718,6 +729,7 @@ func TestStaleLoadAfterWriteIsDropped(t *testing.T) {
 	m, reload = update(t, m, write())
 	m, _ = update(t, m, reload())
 	m, _ = update(t, m, stale)
+	m = finish(t, m) // MAE-1 flies to the Tasks tab
 	if got := screen(m); strings.Contains(strings.Join(got, "\n"), "MAE-1 ") {
 		t.Errorf("stale read brought MAE-1 back to the backlog:\n%s", strings.Join(got, "\n"))
 	}

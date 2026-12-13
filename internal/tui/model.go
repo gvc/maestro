@@ -282,10 +282,12 @@ type Model struct {
 	// first line on screen.
 	help    bool
 	helpTop int
-	// flights are the done tasks on their way from their rows to the Done
-	// tab; landing counts down the frames that the Done tab stays lit.
+	// flights are the badges on their way to a tab or a row; lights the
+	// tabs and rows lit after a landing; created the task the form
+	// created, until a read shows it and its flight starts.
 	flights []flight
-	landing int
+	lights  []light
+	created creation
 
 	view     int
 	filter   string // project name; empty shows every project
@@ -333,6 +335,7 @@ func Run(m Model, in io.Reader, out io.Writer) error {
 		tea.WithInput(in),
 		tea.WithOutput(out),
 		tea.WithWindowSize(defaultWidth, defaultHeight), // a terminal output overrides it
+		tea.WithFPS(fps),
 	).Run()
 	return err
 }
@@ -456,7 +459,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.gen < m.gen {
 			break // read before the last write finished
 		}
-		anim := m.animateDone(msg.tasks)
+		anim := m.animate(msg.tasks)
 		m.tasks, m.loadErr, m.loaded = msg.tasks, msg.err, true
 		m.agents = make(map[taskKey]store.Agent, len(msg.agents))
 		for _, a := range msg.agents {
@@ -520,6 +523,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		cmd = tea.Batch(cmds...)
 	case wroteMsg:
+		var anim tea.Cmd
 		m.gen++
 		if msg.err != nil {
 			m.actionErr = msg.err
@@ -558,6 +562,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.offset = 0
 				m.stats.at = time.Time{}
 			default:
+				if m.form.kind == taskForm {
+					// The badge leaves the form's title line once a read
+					// shows the task. A refresh read may have shown it
+					// already.
+					m.created = creation{key: keyOf(msg.task), from: m.formLine()}
+					anim = m.animate(m.tasks)
+				}
 				m.form = form{}
 				m.selected = keyOf(msg.task)
 				if m.filter != "" && m.filter != msg.task.Project {
@@ -565,7 +576,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
-		cmd = loadTasks(m.store, m.gen, false)
+		cmd = tea.Batch(loadTasks(m.store, m.gen, false), anim)
 	}
 	m.clampScroll()
 	return m, cmd

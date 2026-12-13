@@ -454,7 +454,7 @@ func TestRefreshWhenSelectedTaskLeaves(t *testing.T) {
 	if err := s.SetStatus("MAE-2", store.StatusBacklog); err != nil {
 		t.Fatal(err)
 	}
-	m = refresh(t, m)
+	m = finish(t, refresh(t, m)) // MAE-2 flies to the Backlog tab
 	if sel := selectedLine(t, m); !strings.Contains(sel, "MAE-3") {
 		t.Errorf("selected = %q, want MAE-3 at the same index", sel)
 	}
