@@ -386,14 +386,33 @@ done, and the details show the time.
   also stays in the Tasks view, where its cleanup shows.
 - The view creates no tasks: `n` does nothing there.
 
-When a task becomes done while its row is on screen, a badge with its ID flies from the row to the
-`3 Done` tab in about half a second. The tab then lights up for about half a second more.
+A task that becomes done flies to the `3 Done` tab (see Animations).
 
-- A task that becomes done out of sight lights up the tab without a flight: in another view,
-  scrolled off the list, or filtered out.
+### Animations
+
+The animations run at 60 frames a second.
+
+When a task moves to another tab while its row is on screen, a badge flies from the row to that tab
+in half a second. The tab then lights up for 0.6 s and fades back. The badge shows the glyph of the
+task's new status and its ID, as `○ MAE-7`.
+
+| The task becomes | Its badge flies to | By |
+|---|---|---|
+| todo, from backlog | `1 Tasks` | `t`, or a hand edit |
+| in progress, from backlog | `1 Tasks` | `enter` or `g` on a backlog task |
+| backlog, from todo | `2 Backlog` | `b`, or a hand edit |
+| done | `3 Done` | a merge, `d` `y`, or `maestro done` |
+
+- A task that moves out of sight lights up its tab without a flight: in another view, scrolled off
+  the list, or filtered out.
+- A task that stays in its tab does not animate, as a todo task launched from the Tasks view.
 - Keys work during the animation, and the list does not wait for it. The task leaves its group at
   once.
-- Tasks that became done while the TUI was closed do not animate when it opens.
+- Tasks that moved while the TUI was closed do not animate when it opens.
+
+A task created with `n` flies from the form's title line to its row, in the Tasks view or the
+Backlog view. The flight takes 0.25 s. The row then lights up for 0.3 s and fades back to the
+selected row. A task file written outside the TUI shows up at the next refresh without an animation.
 
 ### Recovery
 
@@ -462,7 +481,7 @@ that file, so `internal/tui/style.go` holds copies of the colors it uses:
 | Errors | `red` | `#ff4d5e` | `#ac2e39` |
 | Selected row background | `surface` | `#15221b` | `#ddd9c7` |
 | Active tab: background, text | tmux active window | `#1f4a33`, `#3dff6e` | `#1c6941`, `#e7e4d6` |
-| Done badge and lit Done tab: background, text | tmux session badge | `#3dff6e`, `#0c1410` | `#6fcf5a`, `#33372a` |
+| Flying badge, lit tab and lit row: background, text | tmux session badge | `#3dff6e`, `#0c1410` | `#6fcf5a`, `#33372a` |
 
 The last two rows copy roles of Midori's UI map (`midori/MIDORI.md`). The tmux active window is
 `selection` and `neon` in the dark mode, `green` and `page` in the light mode. The tmux session
@@ -592,9 +611,15 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
 - The active tab copies Midori's tmux active window: a block of color around the padded name. The
   tabs then read like the tmux window list, and the active one stands out from the hints row below.
   Accent text alone, the earlier look, was easy to miss among the muted names.
-- The done animation draws over the finished screen. The list changes at once, keys keep working,
-  and the badge only shows where the task went. Its frame timer runs only while the animation
-  runs, so an idle TUI draws nothing new.
+- The animations draw over the finished screen. The list changes at once, keys keep working, and
+  the badge only shows where the task went. The frame timer runs only while an animation runs, so
+  an idle TUI draws nothing new.
+- The animations run at 60 frames a second, Bubble Tea's default rate, which maestro sets for its
+  renderer too. At that rate a badge moves about one cell a frame at its fastest. A higher rate
+  would mostly redraw the same cells, since a badge cannot stand between two cells. Frames fall on
+  the clock's 1/60 s boundaries, so a slow frame does not delay the ones after it.
+- A new task flies twice as fast as a task that changes tab. You create tasks often, and a
+  half-second flight each time would tire.
 - Focus goes to the Rex app that owns maestro's pane, so the tab opens on the device in use. Rex's
   default app works only while one app is connected, and the phone app makes two.
 - Grilling is the first phase of the task's one agent session, not a step of its own. The build

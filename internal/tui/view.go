@@ -160,15 +160,15 @@ func (th theme) rightHint(line, hint string, width int) string {
 }
 
 // tab renders the label of view i, padded like a tmux window: in the tab
-// look when active, muted otherwise. While a done task lands on the Done
-// tab, that tab takes the badge look, then the tab look as it fades.
+// look when active, muted otherwise. While a task lands on the tab, the
+// tab takes the badge look, then the tab look as it fades.
 func (m Model) tab(i int) string {
 	th := m.theme
 	label := tabLabel(views[i])
-	switch {
-	case i == doneView && m.landing > landingFade:
-		return th.badge.Render(label)
-	case i == m.view, i == doneView && m.landing > 0:
+	if lit, ok := m.litStyle(tabTarget(i)); ok {
+		return lit.Render(label)
+	}
+	if i == m.view {
 		return th.tab.Render(label)
 	}
 	return th.muted.Render(label)
@@ -385,7 +385,12 @@ func (m Model) listLines(width int) []string {
 			if kept {
 				date = t.Done
 			}
-			lines = append(lines, th.row(t, m.agentState(keyOf(t)), date, cols, keyOf(t) == m.selected))
+			row := th.row(t, m.agentState(keyOf(t)), date, cols, keyOf(t) == m.selected)
+			if lit, ok := m.litStyle(rowTarget(keyOf(t))); ok {
+				// A new task's row, lit after its badge landed.
+				row = lit.Render(ansi.Strip(row))
+			}
+			lines = append(lines, row)
 		}
 	}
 	return lines
