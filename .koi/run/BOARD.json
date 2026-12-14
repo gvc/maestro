@@ -52,8 +52,8 @@
     {
       "id": "P8",
       "title": "Usage reader and price table",
-      "status": "todo",
-      "description": "depends_on: P0. Goal: `src/usage/` reports tokens and cost as Go. Port `internal/usage/usage.go` (transcripts under `<config>/projects/`, first `cwd` decides the project, subagent transcripts, dedupe by message + request, incremental reads, default config dir) and `price.go` (2026-11 list prices, cache write tiers, fast mode ×2, web searches, unpriced models). Tests: port `usage_test.go` (10), `price_test.go` (2). Acceptance: bar green; 12 ledger lines leave pending; costs equal Go's to the cent on the test transcripts."
+      "status": "done",
+      "description": "Usage reader and price table ported; 12 ledger lines done (152 pending); all gates green."
     },
     {
       "id": "P9",
