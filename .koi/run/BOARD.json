@@ -22,8 +22,8 @@
     {
       "id": "P3",
       "title": "Store: config, launch records, agent files, moves",
-      "status": "todo",
-      "description": "depends_on: P2. Goal: the rest of `src/store/`. `config.go` already landed in P2 (`src/store/config.rs`); check it against `config_test.go`. Port `project.go` (`AddProject` appends text to `config.yml` and re-reads it), `launch.go` + `record.go` (JSON records, field names and layout byte-identical to Go's encoder), `agent.go` (states, `SetAgent`, `Ask`, turn rules), `move.go` (two-folder lock in path order, new ID, write new before removing old). Tests: port `agent_test.go` (9), `config_test.go` (4), `project_test.go` (5), `launch_test.go` (7; `TestSetChecked` landed in P2), `move_test.go` (3). Acceptance: bar green; 28 ledger lines leave pending; a JSON record written by Rust equals the Go one for the same input (test with a fixture string)."
+      "status": "done",
+      "description": "src/store/ complete: Go-identical JSON launch records and agent files (write and read rules), set_agent/ask turn rules, move_task, add_project with a column scanner; parse_config reads the first document. 28 Go tests ported (pending 293 → 265); Go differential tables pin records, JSON times and 69 configs × 3 add_project outcomes. Gaps in NOTES. Gate: all five sensors exit 0."
     },
     {
       "id": "P4",

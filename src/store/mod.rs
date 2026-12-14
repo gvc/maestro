@@ -1,9 +1,14 @@
-//! Reads and writes maestro's configuration and task files under the maestro home directory
-//! (`~/.maestro` by default).
+//! Reads and writes maestro's configuration, task files, launch records and agent files under the
+//! maestro home directory (`~/.maestro` by default).
 
+mod agent;
 mod config;
 mod edit;
 mod home;
+mod launch;
+mod moves;
+mod project;
+mod record;
 mod task;
 mod yaml;
 
@@ -19,10 +24,12 @@ use std::sync::Arc;
 
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
+pub use agent::{AGENTS_DIR, Agent, AgentState};
 pub use config::{
     CONFIG_FILE, Config, DEFAULT_KEEP_DONE_DAYS, Project, default_prefix, load_config, parse_config,
 };
 pub use home::{HOME_ENV, home};
+pub use launch::{Cleanup, LAUNCHES_DIR, Launch, PrPane, RexPane};
 pub use task::{ChecklistItem, Comment, Status, Task, parse, valid_id};
 
 use crate::error::{Error, ErrorKind, Result, quote};
@@ -41,7 +48,8 @@ pub struct Store {
     pub home: PathBuf,
     /// The user's home directory: a leading `~` in a `config.yml` path stands for it.
     pub user_home: String,
-    /// Dates new tasks and comments. `None` means the system clock in the local time zone.
+    /// Dates new tasks, comments and agent states. `None` means the system clock in the local time
+    /// zone.
     pub now: Option<Clock>,
 }
 

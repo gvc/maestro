@@ -58,10 +58,11 @@ fresh window inherits. Examples of what belongs here:_
   `civil::date(..).at(..)`, `Offset::constant(h)`. Times are `ZonedDateTime` in a fixed offset.
   `crate::gotime::{parse_rfc3339, format_rfc3339}` match Go `time.Parse` / `Format` with
   `time.RFC3339` (lenient: 1-digit hour, `,` fraction, `+24:60`). jiff's range ends
-  9999-12-30T22:00Z; a later time parses as `None`. RFC 3339 with nanoseconds (JSON) is not
-  ported yet.
+  9999-12-30T22:00Z; a later time parses as `None`. JSON times: `gotime::format_json` /
+  `parse_json` (Go `Time.MarshalJSON` / `UnmarshalJSON`, RFC 3339 with trimmed nanoseconds);
+  `None` is Go's zero time (`0001-01-01T00:00:00Z`), so record times are `Option<ZonedDateTime>`.
 - Errors: `crate::error::Error` (message = Go's text) with `ErrorKind` `InvalidId`, `NotFound`,
-  `Ambiguous`, `NotExist`, `Other` for Go's `errors.Is`. `Error::path(op, path, &io)` gives Go's
+  `Ambiguous`, `Launched`, `NotExist`, `Other` for Go's `errors.Is`. `Error::path(op, path, &io)` gives Go's
   `*PathError` text (`open <path>: no such file or directory`), `Error::rename` the `*LinkError`,
   `.wrap(ctx)` is `fmt.Errorf("<ctx>: %w")`, `Error::join` is `errors.Join`. `error::quote` is
   `%q` (gap: unassigned code points print raw). `crate::filepath::{clean, join}` are Go's
@@ -79,3 +80,29 @@ fresh window inherits. Examples of what belongs here:_
   prints Go's output for a corpus; the Rust unit test pins it. Generate the Rust table with a
   script and write non-ASCII as `\u{…}`: the editor tools turn a 4-digit `\uXXXX` in written
   text into the raw character.
+- Records (P3): `store::record` writes JSON as Go 1.27.5 (`marshal_indent`: serde_json pretty
+  output, then `<` `>` `&` U+2028 U+2029 escaped) and reads it as Go's `json.Unmarshal` into a
+  struct (`GoStruct` trait + `Fill` seed: exact or `EqualFold` key, null keeps the field, later
+  key wins, nested object merges). A new record struct implements `Serialize` (derive, Go field
+  order, `skip_serializing_if` for `omitempty` / `omitzero`) and `GoStruct`. Go 1.27.5 builds
+  `encoding/json` on v2 (`GOEXPERIMENT=jsonv2` default); its output is still v1's.
+- Record gaps (pinned in `src/store/tests/differential.rs`): read errors match Go's text only for
+  truncated input (`unexpected end of JSON input`); other syntax and type errors carry
+  serde_json's text. Rust refuses a lone `\ud800` escape (Go reads U+FFFD) and the number `-0`
+  (Go reads 0). A bad time reads `parsing time "<s>" as "2006-01-02T15:04:05Z07:00"` without Go's
+  detail after it.
+- Store names (P3): Go `Move` is `Store::move_task` (`move` is a keyword), `PRPane` is `PrPane`,
+  `AgentState` is an enum with `Other(String)` (default `Other("")`, Go's zero state).
+  `launches()` / `agents()` return `(Vec<_>, Option<Error>)` like `list()`. `add_project` takes
+  the `Project` by value.
+- `parse_config` reads the first YAML document only and a null document as an empty config, as
+  Go's `yaml.Decoder`. Gap: the fork accepts `%YAML 1.2`; go-yaml refuses it.
+- `add_project`'s `config_indent` cannot read go-yaml node columns; `project.rs` `Scanner` finds
+  the first project key and its first key in the text (comments, `---`, quoted keys, anchors and
+  tags, flow `{`, `? `). 69 configs × 3 projects pin it to Go's outcome.
+- `gotime::format_rfc3339` now takes an offset's sign after dropping its seconds, as Go (`-30s`
+  prints `+00:00`).
+- Differential program: copy `internal/store/*.go` (not tests) into a scratch module
+  `godiff/store` (`go.mod` requires `go.yaml.in/yaml/v3 v3.0.6`, `go.sum` lines from the repo,
+  `GOFLAGS=-mod=mod GOPROXY=off`), add a `main` that prints Rust tables, paste them into the
+  test file.

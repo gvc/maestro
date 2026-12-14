@@ -1,6 +1,12 @@
-//! Ports of the Go tests of `internal/store`, one file per Go test file.
+//! Ports of the Go tests of `internal/store`, one file per Go test file, and the tables that pin
+//! the store's output to Go's.
 
+mod agent;
+mod config;
+mod differential;
 mod launch;
+mod moves;
+mod project;
 mod store;
 mod task;
 
@@ -8,12 +14,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use jiff::ZonedDateTime;
 use jiff::civil::date;
 use jiff::tz::{Offset, TimeZone};
+use jiff::{SignedDuration, ZonedDateTime};
 use tempfile::TempDir;
 
-use super::{PROJECTS_DIR, Project, Store};
+use super::{Clock, PROJECTS_DIR, Project, Store};
 
 /// 2026-12-08 18:30 at -03:00, the clock of every store test.
 fn fixed_now() -> ZonedDateTime {
@@ -45,6 +51,18 @@ fn put_fixture(s: &Store, project: &str, id: &str, fixture: &str) -> PathBuf {
     let path = dir.join(format!("{id}.md"));
     fs::write(&path, data).unwrap();
     path
+}
+
+/// Returns a clock that always says `t`.
+fn clock_at(t: ZonedDateTime) -> Clock {
+    Arc::new(move || t.clone())
+}
+
+/// Returns [`fixed_now`] plus `seconds`.
+fn fixed_now_plus(seconds: i64) -> ZonedDateTime {
+    fixed_now()
+        .checked_add(SignedDuration::from_secs(seconds))
+        .unwrap()
 }
 
 fn read_file(path: &Path) -> Vec<u8> {
