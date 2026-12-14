@@ -1,7 +1,3 @@
-internal/cli TestNoArgsOpensTUI
-internal/cli TestNoArgsInRexShowsMiseIcon
-internal/cli TestNoArgsOutsideRexReportsNothing
-internal/cli TestNoArgsBadConfig
 internal/tui TestAgentStateInRows
 internal/tui TestAgentStateInDetail
 internal/tui TestBrokenAgentFileShowsError
@@ -123,8 +119,6 @@ internal/tui TestStatsWithoutNumbers
 internal/tui TestFormatCount
 internal/tui TestFormatCost
 internal/tui TestStatsColorsComeFromThePalette
-internal/tui TestThemeFollowsTerminalBackground
-internal/tui TestBackgroundColorRequests
 internal/tui TestFitHintsDropsKnownKeysFirst
 internal/tui TestHintsListTheKeysOfTheSelectedTask
 internal/tui TestCreateTaskFromForm

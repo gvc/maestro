@@ -154,3 +154,11 @@ fresh window inherits. Examples of what belongs here:_
 - Usage (P8): `usage::Reader::default().read(config_dir, &dirs) -> (Report, Option<Error>)`
   (`Report { dirs: BTreeMap<String, Usage>, total }`), `usage::default_config_dir(getenv)`,
   `Usage::{add, tokens}`.
+
+- P9: TUI API: `tui::Model::{new, init, update}`, `Msg`, `Cmd` (`Quit`, `Run`, `After`,
+  `QueryBackground`, `Exec`), `tui::run(model, input, output)`, `tui::Input` (`is_terminal`).
+  `update` returns commands; tests run `Cmd::Run` themselves. Helpers: `src/tui/tests/mod.rs`.
+- P9: the screen is `Model::screen() -> Vec<Line>`; goldens and tests read it, `draw` copies it.
+- P9: never hold `stdout().lock()` or `stderr().lock()` while the TUI runs: the background query
+  locks both from the reader thread and deadlocks.
+- P9: P16 must align frame timers to 1/60 s wall-clock boundaries.

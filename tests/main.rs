@@ -172,10 +172,17 @@ fn binary_runs_the_command_line() {
         "maestro: hook payload: EOF\n"
     );
 
-    let out = run(&[], home);
-    assert_eq!(out.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
-        "maestro: the TUI is not ported yet\n"
-    );
+    // With no arguments the TUI reads keys from the pipe: q quits.
+    let mut child = Command::new(maestro_binary())
+        .env_clear()
+        .env("MAESTRO_HOME", home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"q").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
 }

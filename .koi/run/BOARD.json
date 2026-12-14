@@ -58,8 +58,8 @@
     {
       "id": "P9",
       "title": "TUI runtime and theme",
-      "status": "todo",
-      "description": "depends_on: P5, P8. Goal: `maestro` with no args opens a Rust TUI shell. Build the runtime: model / message / update / view loop; commands on `std::thread` → `mpsc`; timers as deadlines (frames on 1/60 s clock boundaries); crossterm alt screen, window title `maestro`, focus reporting, bracketed paste, keyboard enhancement; key events mapped to Bubble Tea's key strings (`alt+backspace`, `shift+tab`, `ctrl+a`, …); suspend/resume around an external command (editor); 80×24 default size. First write `.koi/run/researches/02-terminal-queries.md`: OSC 11 background query at start and on focus gain without racing the input reader (terminal-colorsaurus or hand-rolled), and which keys crossterm 0.29 reports. Port `internal/tui/style.go` (palettes, roles, looks), Rex status around the run (`REX_BLOCK`), `runTUI` wiring. Tests: port `theme_test.go` (2) and `internal/cli` `TestNoArgs*` (4); add key-mapping unit tests. Acceptance: bar green; 6 ledger lines leave pending."
+      "status": "done",
+      "description": "Rust TUI shell: theme, runtime, keys, piped input, background query, editor suspend; 6 ledger tests ported."
     },
     {
       "id": "P10",

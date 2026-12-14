@@ -1,12 +1,16 @@
 //! The maestro command line: with no arguments it opens the TUI; agents use its commands to write
 //! back to their task.
 
+use std::ffi::CStr;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::claude::{self, Payload};
 use crate::error::{Error, ErrorKind, Result, quote};
-use crate::store::{self, Status, Store, valid_id};
+use crate::launch::Launcher;
+use crate::store::{self, Config, Status, Store, valid_id};
+use crate::{gh, rex, tui};
 
 /// The usage text, printed by `maestro help` and after a usage error.
 pub const USAGE_TEXT: &str = "usage:
@@ -41,7 +45,7 @@ impl From<Error> for Failure {
 /// exit code. `getenv` returns an empty string for a variable that is not set.
 pub fn main(
     args: &[&str],
-    stdin: impl Read,
+    stdin: impl tui::Input,
     stdout: impl Write,
     mut stderr: impl Write,
     getenv: impl Fn(&str) -> String,
@@ -62,13 +66,12 @@ pub fn main(
 
 fn run(
     args: &[&str],
-    mut stdin: impl Read,
+    mut stdin: impl tui::Input,
     mut stdout: impl Write,
     getenv: &impl Fn(&str) -> String,
 ) -> Result<(), Failure> {
     let Some((&cmd, rest)) = args.split_first() else {
-        // The TUI arrives with the TUI phases of the port.
-        return Err(Error::other("the TUI is not ported yet").into());
+        return Ok(run_tui(stdin, &mut stdout, getenv)?);
     };
     match cmd {
         "help" | "-h" | "--help" => {
@@ -170,6 +173,64 @@ fn run_hook(args: &[&str], mut stdin: impl Read, getenv: &impl Fn(&str) -> Strin
 fn is_eof(err: &Error) -> bool {
     let msg = err.to_string();
     msg == "EOF" || msg == "unexpected EOF"
+}
+
+/// The app name the TUI reports to Rex, which shows its icon for that name on the TUI's pane. Rex
+/// has no maestro icon, so the pane borrows mise's.
+const REX_ICON: &str = "mise";
+
+/// Opens the TUI on stdin and stdout. A missing config.yml is allowed: the TUI then lists the
+/// projects found on disk, and adding a project creates the file.
+fn run_tui(
+    stdin: impl tui::Input,
+    stdout: &mut dyn Write,
+    getenv: &impl Fn(&str) -> String,
+) -> Result<()> {
+    let store = open_store(getenv)?;
+    let cfg = match store::load_config(&store.home, &store.user_home) {
+        Ok(cfg) => cfg,
+        Err(err) if err.kind() == ErrorKind::NotExist => Config::default(),
+        Err(err) => return Err(err),
+    };
+    let exe = std::env::current_exe()
+        .map_err(|e| Error::other(format!("find the maestro binary: {e}")))?;
+    let pane = getenv(rex::PANE_ENV);
+    // Inside Rex, focus goes to the app that shows the TUI.
+    let client = rex::Client {
+        caller: pane.clone(),
+        ..rex::Client::default()
+    };
+    let mut launcher = Launcher::new(store.clone(), client, exe.to_string_lossy());
+    launcher.gh = Some(gh::Client::default());
+    launcher.user = user_name(getenv);
+    let editor = getenv("EDITOR");
+    let model = tui::Model::new(store, cfg, &editor, Some(Arc::new(launcher)));
+    if pane.is_empty() {
+        return tui::run(model, stdin, stdout);
+    }
+    rex::report_app(stdout, REX_ICON)?;
+    let ran = tui::run(model, stdin, stdout);
+    let _ = rex::clear_status(stdout);
+    ran
+}
+
+/// The login name that starts branch names: `$USER`, else the current user's.
+fn user_name(getenv: &impl Fn(&str) -> String) -> String {
+    let name = getenv("USER");
+    if !name.is_empty() {
+        return name;
+    }
+    // SAFETY: getpwuid returns null or a record whose name is a NUL-terminated string. The name is
+    // copied before any other call could reuse the record, and nothing else calls it.
+    unsafe {
+        let record = libc::getpwuid(libc::getuid());
+        if record.is_null() {
+            return String::new();
+        }
+        CStr::from_ptr((*record).pw_name)
+            .to_string_lossy()
+            .into_owned()
+    }
 }
 
 fn open_store(getenv: &impl Fn(&str) -> String) -> Result<Store> {
