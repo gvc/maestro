@@ -376,8 +376,8 @@ func TestTruncationAt80Columns(t *testing.T) {
 	if ansi.StringWidth(row) != 80 {
 		t.Errorf("row is %d columns, want 80: %q", ansi.StringWidth(row), row)
 	}
-	// The blank agent column (9) sits between the project and the date.
-	re := regexp.MustCompile(`^  MAE-1    Refactor the session handling code … {2}maestro {18}Dec 08$`)
+	// The blank agent column (11) sits between the project and the date.
+	re := regexp.MustCompile(`^  MAE-1    Refactor the session handling cod… {2}maestro {20}Dec 08$`)
 	if !re.MatchString(row) {
 		t.Errorf("row columns = %q", row)
 	}
@@ -398,10 +398,10 @@ func TestNarrowTerminalDropsColumns(t *testing.T) {
 	if strings.Contains(row, "maestro") || strings.Contains(row, "Dec 08") {
 		t.Errorf("24 columns kept the project or date column: %q", row)
 	}
-	m = open(t, s, cfg, 40, 12)
-	checkWidths(t, m, 40, 12)
+	m = open(t, s, cfg, 42, 12)
+	checkWidths(t, m, 42, 12)
 	if row := selectedLine(t, m); strings.Contains(row, "maestro") || !strings.Contains(row, "Dec 08") {
-		t.Errorf("40 columns: want date without project: %q", row)
+		t.Errorf("42 columns: want date without project: %q", row)
 	}
 }
 

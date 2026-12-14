@@ -19,7 +19,7 @@ const (
 	markerWidth  = 2
 	idWidth      = 8
 	projectWidth = 12
-	agentWidth   = 9 // "● working", "◆ waiting"
+	agentWidth   = 11 // "● working", "⠋ launching"
 	dateWidth    = 6
 	colGap       = 2
 	minTitle     = 10
@@ -385,7 +385,7 @@ func (m Model) listLines(width int) []string {
 			if kept {
 				date = t.Done
 			}
-			row := th.row(t, m.agentState(keyOf(t)), date, cols, keyOf(t) == m.selected)
+			row := th.row(t, m.agentShown(keyOf(t)), date, cols, keyOf(t) == m.selected)
 			if lit, ok := m.litStyle(rowTarget(keyOf(t))); ok {
 				// A new task's row, lit after its badge landed.
 				row = lit.Render(ansi.Strip(row))
@@ -396,10 +396,10 @@ func (m Model) listLines(width int) []string {
 	return lines
 }
 
-// row renders one task, its agent state (empty when none) and date in
+// row renders one task, its agent look (none without a glyph) and date in
 // fixed columns. The selected row has the theme's surface background on
 // every cell and a bold title.
-func (th theme) row(t store.Task, a store.AgentState, date time.Time, cols columns, selected bool) string {
+func (th theme) row(t store.Task, agent statusLook, date time.Time, cols columns, selected bool) string {
 	cell := func(s string, width int, style lipgloss.Style) string {
 		if selected {
 			style = style.Background(th.surface)
@@ -420,11 +420,10 @@ func (th theme) row(t store.Task, a store.AgentState, date time.Time, cols colum
 	}
 	if cols.agent > 0 {
 		b.WriteString(gap)
-		if a == "" {
+		if agent.glyph == "" {
 			b.WriteString(cell("", cols.agent, th.text))
 		} else {
-			look := agentLook(a)
-			b.WriteString(cell(look.glyph, 1, th.style(look.role)) + cell(" "+look.word, cols.agent-1, th.text))
+			b.WriteString(cell(agent.glyph, 1, th.style(agent.role)) + cell(" "+agent.word, cols.agent-1, th.text))
 		}
 	}
 	if cols.date > 0 {
@@ -452,8 +451,7 @@ func (m Model) detailLines() []string {
 		meta += th.muted.Render(" " + formatTime(t.Done, dateLong))
 	}
 	meta += sep + th.muted.Render(clean(t.Project))
-	if a := m.agentState(keyOf(t)); a != "" {
-		look := agentLook(a)
+	if look := m.agentShown(keyOf(t)); look.glyph != "" {
 		meta += sep + th.style(look.role).Render(look.glyph) + th.text.Render(" "+clean(look.word))
 	}
 
