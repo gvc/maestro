@@ -34,8 +34,8 @@
     {
       "id": "P5",
       "title": "Test kit, Rex client and gh client",
-      "status": "todo",
-      "description": "depends_on: P4. Goal: Rust test kit with the Go shell-script fakes, plus Rex and gh clients. Port `internal/testkit/testkit.go` (fake rex / claude / gh scripts, call logs, replies, failures, temp git repos) as a test-only module, `internal/rex/rex.go` (sessions, tabs, open, focus, owner, split, close tab, argument checks, JSON decode, errors), `internal/rex/status.go` (OSC 7501 report and clear), `internal/gh/gh.go` (PR for branch, merge with head check). Fixtures from `tests/fixtures/`. Tests: port `testkit_test.go` (1), `rex_test.go` (24), `status_test.go` (3), `gh_test.go` (5). Acceptance: bar green; 33 ledger lines leave pending; no test runs real rex, claude or gh."
+      "status": "done",
+      "description": "Rex and gh clients, exec deadline helper and test kit ported; 33 ledger lines done (210 pending); all gates green."
     },
     {
       "id": "P6",

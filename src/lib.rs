@@ -6,6 +6,12 @@
 pub mod claude;
 pub mod cli;
 pub mod error;
+pub mod exec;
 mod filepath;
+pub mod gh;
+mod gojson;
 mod gotime;
+pub mod rex;
 pub mod store;
+#[cfg(test)]
+mod testkit;
