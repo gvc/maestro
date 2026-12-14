@@ -16,3 +16,4 @@ pub mod rex;
 pub mod store;
 #[cfg(test)]
 mod testkit;
+pub mod usage;

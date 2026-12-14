@@ -150,15 +150,3 @@ internal/tui TestStaleLoadAfterWriteIsDropped
 internal/tui TestEditorRoundTrip
 internal/tui TestEditorFailureShowsError
 internal/tui TestEditorDefaultsToVi
-internal/usage TestCallCost
-internal/usage TestReadListsUnpricedModels
-internal/usage TestReadSumsSessionsByFolder
-internal/usage TestReadCountsNestedFoldersForTheDeeper
-internal/usage TestReadCountsCopiedCallsOnce
-internal/usage TestReadSkipsLinesWithoutCalls
-internal/usage TestReadFollowsGrowingTranscripts
-internal/usage TestReadReadsSkippedTranscriptsWhenAsked
-internal/usage TestReadResolvesSymbolicLinks
-internal/usage TestReadMissingConfigFolder
-internal/usage TestDefaultConfigDir
-internal/usage TestUsageAdd
