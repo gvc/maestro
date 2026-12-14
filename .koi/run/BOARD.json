@@ -70,8 +70,8 @@
     {
       "id": "P11",
       "title": "Task form, text input, moves and editor",
-      "status": "todo",
-      "description": "depends_on: P10. Goal: the new-task form and list writes behave like Go. Port `internal/tui/input.go` (graphemes, cursor, word moves and deletes, wrap at 80, scroll with `…`), `fuzzy.go`, `form.go`, the task form in `model.go` / `view.go` (fields, focus, preselected project, picker, submit), `b` / `t` moves, `e` editor round trip (`$EDITOR`, `vi` default), paste into the form. Tests: port `input_test.go` (7), `fuzzy_test.go` (2), `write_test.go` (25). Remove the task-form golden states from pending. Acceptance: bar green; 34 ledger lines leave pending."
+      "status": "done",
+      "description": "34 input, fuzzy and write tests ported; task-form screens match."
     },
     {
       "id": "P12",

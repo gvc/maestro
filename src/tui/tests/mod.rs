@@ -1,10 +1,12 @@
 //! Helpers for the TUI tests, as `internal/tui/model_test.go` has them.
 
 mod golden;
+mod input;
 mod keys;
 mod launch;
 mod list;
 mod theme;
+mod write;
 
 use jiff::ZonedDateTime;
 use jiff::civil::date;
@@ -158,7 +160,6 @@ pub(super) fn run(m: &mut Model, cmds: Vec<Cmd>, timer: bool) {
 }
 
 /// Presses one key and runs what it starts.
-#[allow(dead_code)] // For the write tests.
 pub(super) fn press_run(m: &mut Model, k: &str) {
     let cmds = m.update(key(k));
     run(m, cmds, false);

@@ -92,8 +92,25 @@ fn error(size: (u16, u16)) -> State {
     state
 }
 
+fn task_form(size: (u16, u16)) -> State {
+    let mut state = plain_fixture(size, &[]);
+    press(&mut state.1, &["n"]);
+    type_text(
+        &mut state.1,
+        "Port the task store to Rust and keep every file it writes the same as the Go store writes it",
+    );
+    press(&mut state.1, &["tab", "tab"]);
+    type_text(
+        &mut state.1,
+        "Read the Go store first. Task files keep their front matter keys in the same order, \
+         comments keep their time stamps with the local offset, and a hand-written file still parses. \
+         Run the old and the new binary on one home and compare the files.",
+    );
+    state
+}
+
 /// The states, by name. A state whose golden file is pending has no builder yet.
-const STATES: [(&str, Build); 7] = [
+const STATES: [(&str, Build); 8] = [
     ("tasks", tasks),
     ("backlog", backlog),
     ("done", done),
@@ -101,6 +118,7 @@ const STATES: [(&str, Build); 7] = [
     ("filter", filter),
     ("empty", empty),
     ("error", error),
+    ("task-form", task_form),
 ];
 
 /// The screen as a golden file holds it: no styles, no spaces at the ends of lines.
