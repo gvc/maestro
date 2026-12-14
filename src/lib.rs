@@ -1,0 +1,4 @@
+//! maestro is a terminal command center for coding agents.
+//!
+//! This crate is the Rust port of the Go binary at commit `c0de052`. Its modules mirror the Go
+//! packages under `internal/` and arrive one phase at a time.

@@ -7,3 +7,5 @@
 # Agent session handles (session ids) stay on this machine; never commit them.
 .koi/run/live-session.json*
 .koi/run/session-reuse/**/live.json*
+# Rust build output.
+target/
