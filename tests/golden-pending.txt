@@ -1,8 +1,4 @@
 stats
-project-form
-move-form
-filter-form
-help
 agents
 stopped
 pr
