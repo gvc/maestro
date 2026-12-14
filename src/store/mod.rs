@@ -29,6 +29,7 @@ pub use config::{
     CONFIG_FILE, Config, DEFAULT_KEEP_DONE_DAYS, Project, default_prefix, load_config, parse_config,
 };
 pub use home::{HOME_ENV, home};
+pub(crate) use launch::launched_error;
 pub use launch::{Cleanup, LAUNCHES_DIR, Launch, PrPane, RexPane};
 pub use task::{ChecklistItem, Comment, Status, Task, parse, valid_id};
 

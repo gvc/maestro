@@ -143,3 +143,9 @@ fresh window inherits. Examples of what belongs here:_
   module-level `allow(dead_code)` once the launcher and TUI tests use all of it.
 - Other programs' JSON is read with `crate::gojson::decode` and `or_default` fields. Gaps: exact
   key match only, `serde_json` text for syntax and type errors.
+- Launcher (P6): `Launcher::new(store, rex, maestro)`, then set `gh`, `claude`, `user`,
+  `git_env`, `now`. Methods take `Deadline` first: `launch`, `grill`, `focus`, `pr`
+  (`Result<Option<Pr>>`), `open_pr`, `merge`. `exec::output_with_wait_delay` is Go's `WaitDelay`.
+  Test env: `src/launch/tests/mod.rs` (`Env`, `commit`, `strings`).
+- Crate added outside the locked list: `libc` 0.2, only for `setsid` in remote git (std's
+  `CommandExt::setsid` is unstable on 1.100). `uuid` 1 (`v4`) is from the list.

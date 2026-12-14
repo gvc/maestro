@@ -84,3 +84,19 @@ fn look_in_finds_executables_only() {
         "exec: \"hosts\": executable file not found in $PATH"
     );
 }
+
+#[test]
+fn output_stops_waiting_for_a_held_pipe() {
+    let started = Instant::now();
+    let err = output_with_wait_delay(
+        &mut sh("sleep 30 & echo started"),
+        Deadline::NONE,
+        Duration::from_millis(200),
+    )
+    .unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert_eq!(
+        err.to_string(),
+        "exec: WaitDelay expired before I/O complete"
+    );
+}
