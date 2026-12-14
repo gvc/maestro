@@ -1,8 +1,10 @@
-//! Ports of `internal/cli/cli_test.go`, except the four `TestNoArgs*` tests, which need the TUI.
+//! Ports of `internal/cli/cli_test.go`.
 
 mod differential;
+mod tui;
 
 use std::fs;
+use std::io::Cursor;
 use std::path::Path;
 use std::thread;
 
@@ -41,9 +43,13 @@ impl Env {
     /// Runs the command line with `args` and `stdin`; returns the exit code, stdout and stderr.
     fn run(&self, stdin: &str, args: &[&str]) -> (i32, String, String) {
         let (mut out, mut err_out) = (Vec::new(), Vec::new());
-        let code = main(args, stdin.as_bytes(), &mut out, &mut err_out, |k| {
-            self.getenv(k)
-        });
+        let code = main(
+            args,
+            Cursor::new(stdin.to_owned()),
+            &mut out,
+            &mut err_out,
+            |k| self.getenv(k),
+        );
         (
             code,
             String::from_utf8(out).unwrap(),

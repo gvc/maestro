@@ -638,10 +638,16 @@ fn command_line_matches_go() {
 
     for c in CLI {
         let (mut out, mut err_out) = (Vec::new(), Vec::new());
-        let code = main(c.args, c.stdin, &mut out, &mut err_out, |k| match c.env {
-            "none" => String::new(),
-            _ => e.getenv(k),
-        });
+        let code = main(
+            c.args,
+            std::io::Cursor::new(c.stdin),
+            &mut out,
+            &mut err_out,
+            |k| match c.env {
+                "none" => String::new(),
+                _ => e.getenv(k),
+            },
+        );
         let out = String::from_utf8(out).unwrap().replace(&e.home, "<home>");
         let err_out = String::from_utf8(err_out)
             .unwrap()

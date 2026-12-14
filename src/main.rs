@@ -10,13 +10,8 @@ fn main() {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let code = maestro::cli::main(
-        &args,
-        io::stdin().lock(),
-        io::stdout().lock(),
-        io::stderr().lock(),
-        getenv,
-    );
+    // The streams stay unlocked: the TUI's background color query locks them from another thread.
+    let code = maestro::cli::main(&args, io::stdin(), io::stdout(), io::stderr(), getenv);
     process::exit(code);
 }
 
