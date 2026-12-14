@@ -8,7 +8,10 @@ use std::sync::Arc;
 use tempfile::TempDir;
 
 use super::launch::Fake;
+use super::recover::{record, set_agent};
 use super::*;
+use crate::launch::Check;
+use crate::store::Cleanup;
 
 const SIZES: [(u16, u16); 3] = [(80, 24), (60, 20), (120, 40)];
 
@@ -134,8 +137,56 @@ fn help(size: (u16, u16)) -> State {
     state
 }
 
+/// The fixture with an agent in each state: MAE-2 working, MAE-1 waiting, WOR-1 ready, MAE-5
+/// stopped with 2 uncommitted files, and MAE-6 todo. The fake reports every other agent running.
+fn agents_fixture(size: (u16, u16)) -> State {
+    let (dir, s, cfg) = fixture();
+    create(
+        &s,
+        &maestro(),
+        "Resume the stopped agent",
+        Status::InProgress,
+    ); // MAE-5
+    create(&s, &maestro(), "Grill the plan", Status::Todo); // MAE-6
+    set_agent(&s, "MAE-2", "working");
+    set_agent(&s, "MAE-1", "waiting");
+    set_agent(&s, "WOR-1", "ready");
+    record(&s, "MAE-5", 5, Cleanup::default());
+    let f = Arc::new(Fake::new(&s));
+    let stopped = Check {
+        changes: 2,
+        ..Check::default()
+    };
+    f.calls().stopped.insert("maestro/MAE-5".into(), stopped);
+    begin(dir, &s, cfg, Some(f), size)
+}
+
+fn select(state: &mut State, id: &str) {
+    for _ in 0..10 {
+        if selected_line(&state.1).contains(&format!("{id} ")) {
+            return;
+        }
+        keys(state, &["down"]);
+    }
+    panic!("{id} is not in the list");
+}
+
+/// Down to MAE-6 and enter, with the launch not returned yet.
+fn agents(size: (u16, u16)) -> State {
+    let mut state = agents_fixture(size);
+    select(&mut state, "MAE-6");
+    state.1.update(key("enter"));
+    state
+}
+
+fn stopped(size: (u16, u16)) -> State {
+    let mut state = agents_fixture(size);
+    select(&mut state, "MAE-5");
+    state
+}
+
 /// The states, by name. A state whose golden file is pending has no builder yet.
-const STATES: [(&str, Build); 12] = [
+const STATES: [(&str, Build); 14] = [
     ("tasks", tasks),
     ("backlog", backlog),
     ("done", done),
@@ -148,6 +199,8 @@ const STATES: [(&str, Build); 12] = [
     ("move-form", move_form),
     ("filter-form", filter_form),
     ("help", help),
+    ("agents", agents),
+    ("stopped", stopped),
 ];
 
 /// The screen as a golden file holds it: no styles, no spaces at the ends of lines.

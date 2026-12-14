@@ -175,3 +175,6 @@ fresh window inherits. Examples of what belongs here:_
 
 - P12: `test_key_help_from_the_stats_view` opens Stats with no usage reader; P15 gives it the fake
   reader, as Go's `openStats` does.
+
+- P13: TUI test helpers for P14: `tests/launch.rs` has `Fake`, `PrModel`, `open_pr`, `new_pr_fixture`,
+  `pr12`; `tests/recover.rs` has `record`, `set_agent`; `tests/agent.rs` has `colored`.
