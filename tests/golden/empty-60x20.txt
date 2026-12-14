@@ -1,0 +1,20 @@
+ 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects
+/ project  ↑↓ select  n new  q quit
+No tasks
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+
+
+
+

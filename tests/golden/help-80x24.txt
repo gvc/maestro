@@ -1,0 +1,24 @@
+ 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects   N new project  ? keys
+keys · esc close
+Task list                               Forms
+  1 2 3 4    Tasks Backlog Done Stats     tab, ↓         next field
+  /          filter by project            shift+tab, ↑   previous field
+  esc        show all projects            ← →            move the cursor
+  ↑ ↓, k j   select a task, or scroll     alt+← alt+→    move by word
+  n          new task                     ctrl+a ctrl+e  jump to the start, end
+  N          new project                  backspace      delete a character
+  enter      launch, focus or resume      alt+backspace  delete the word before
+  g          launch, grill first          alt+delete     delete the word after
+  p          open the PR pane             enter          create, move or apply
+  m          merge the PR                 esc            cancel
+  d          mark done, or clean up
+  b          todo task to backlog       Project field
+  t          backlog task to todo         type           filter the projects
+  P          move to another project      ← →            pick a project
+  e          edit the task file
+  ?          show or hide the keys      Merge or done question
+  q, ctrl+c  quit                         y              yes
+                                          any other key  cancel
+
+
+

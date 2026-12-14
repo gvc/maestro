@@ -1,0 +1,20 @@
+ 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects
+/ project  ↑↓ select  e edit  q quit
+✓ Done 1
+› MAE-4    Ship v0         maestro                    Dec 08
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+Ship v0
+MAE-4 · ✓ done Dec 08 18:30 · maestro
+Not launched
+No comments
