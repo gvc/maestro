@@ -10,8 +10,8 @@
     {
       "id": "P1",
       "title": "Golden screens captured from Go",
-      "status": "todo",
-      "description": "depends_on: P0. Goal: plain-text golden screens of the Go TUI. Add `internal/tui/golden_test.go` (the only Go change of the port): builds named fixture states with the existing test helpers (`fixture`, `open`, `press`, fixed time) and writes `tests/golden/<state>-<W>x<H>.txt` at 80×24, 60×20, 120×40 when `MAESTRO_GOLDEN_UPDATE=1`, compares otherwise. States cover: each view (Tasks, Backlog, Done, Stats with a fake usage report), selection scrolled past the first screen, project filter on, each form open (task with wrapped fields, project, move, filter), key help, error row, merge question, agent states (working, waiting, ready, stopped, launching spinner) and PR / cleanup work lines, no tasks. Each state is written in Go so Rust can rebuild it the same way; document each state's recipe in the test. Create `tests/golden-pending.txt` listing every golden state. Read: `internal/tui/*_test.go` helpers, `.koi/run/DESIGN.md`. Acceptance: `go test ./internal/tui -run Golden` passes without the env var; bar green."
+      "status": "done",
+      "description": "`internal/tui/golden_test.go` (`TestGolden`) renders 19 documented states at 80×24, 60×20, 120×40 into 57 plain-text files in `tests/golden/` (trailing spaces trimmed); `tests/golden-pending.txt` lists the 19 states. Stable across TZ and repeat runs; bar green."
     },
     {
       "id": "P2",

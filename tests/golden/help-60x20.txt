@@ -1,0 +1,20 @@
+ 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects
+keys · ↑↓ scroll  esc close
+Task list
+  1 2 3 4    Tasks Backlog Done Stats
+  /          filter by project
+  esc        show all projects
+  ↑ ↓, k j   select a task, or scroll
+  n          new task
+  N          new project
+  enter      launch, focus or resume
+  g          launch, grill first
+  p          open the PR pane
+  m          merge the PR
+  d          mark done, or clean up
+  b          todo task to backlog
+  t          backlog task to todo
+  P          move to another project
+  e          edit the task file
+  ?          show or hide the keys
+  q, ctrl+c  quit

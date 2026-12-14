@@ -1,0 +1,20 @@
+ 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects
+merge PR #12 with squash? · y merge  n cancel
+◐ In progress 1
+› MAE-2    Fix the login…  maestro                    Dec 08
+○ Todo 2
+  MAE-1    Write the REA…  maestro                    Dec 08
+  WOR-1    Clean the inb…  workbench                  Dec 08
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+Fix the login redirect
+MAE-2 · ◐ in progress · maestro
+PR #12 · ○ open · https://github.com/o/r/pull/12
+No comments

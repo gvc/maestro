@@ -1,0 +1,40 @@
+ 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects                                           N new project  ? keys
+/ project  ↑↓ select  n new  b backlog  e edit  q quit
+◐ In progress 2
+  MAE-2    Fix the login redirect                                                      maestro       ● working    Dec 08
+  MAE-5    Resume the stopped agent                                                    maestro       ■ stopped    Dec 08
+○ Todo 3
+  MAE-1    Write the README                                                            maestro       ◆ waiting    Dec 08
+› MAE-6    Grill the plan                                                              maestro       ⠋ launching  Dec 08
+  WOR-1    Clean the inbox                                                             workbench     ✓ ready      Dec 08
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Grill the plan
+MAE-6 · ○ todo · maestro · ⠋ launching
+Not launched
+No comments

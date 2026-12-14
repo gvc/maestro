@@ -33,3 +33,18 @@ fresh window inherits. Examples of what belongs here:_
   bar).
 - `.koi/yokai.yml` (modified) and `.koi/sensors/` (untracked) are the user's Yokai setup and stay
   uncommitted; do not stage them with a phase.
+- Golden files (`tests/golden/<state>-<W>x<H>.txt`): the screen with styles stripped and the
+  trailing spaces of each line removed, exactly H lines, each ended by `\n`. The Rust golden test
+  builds each line from the `TestBackend` cell symbols (skipping the trailing cell of a wide
+  glyph) and trims trailing spaces the same way. Plain text only: colors and the cursor are for
+  the ported tests.
+- `tests/golden-pending.txt` holds state names (`tasks`, `task-form`, …), one per line; a name
+  covers its three sizes. Phase mapping of the 19 states: P10 list screens `tasks`, `backlog`,
+  `done`, `scrolled`, `filter`, `empty`, `error`; P11 `task-form`; P12 `project-form`,
+  `move-form`, `filter-form`, `help`; P13 `agents`, `stopped`; P14 `pr`, `merge`,
+  `cleanup-kept`, `cleanup-failed`; P15 `stats`. A phase may take a state earlier when its
+  screen already renders.
+- Each state's recipe is the doc comment of its builder in `internal/tui/golden_test.go`. All
+  states run with the clock at `fixedNow` = 2026-12-08 18:30 -03:00; the store writes times with
+  that offset and the TUI prints them in the zone they were written, so the screens do not depend
+  on `TZ`. Regenerate only from Go: `MAESTRO_GOLDEN_UPDATE=1 go test ./internal/tui -run Golden`.
