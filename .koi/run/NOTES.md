@@ -48,3 +48,34 @@ fresh window inherits. Examples of what belongs here:_
   states run with the clock at `fixedNow` = 2026-12-08 18:30 -03:00; the store writes times with
   that offset and the TUI prints them in the zone they were written, so the screens do not depend
   on `TZ`. Regenerate only from Go: `MAESTRO_GOLDEN_UPDATE=1 go test ./internal/tui -run Golden`.
+- YAML crate: `serde_norway` 0.9.42 (`.koi/run/researches/01-yaml-fork.md`; `serde_yaml_ng`
+  sits on `unsafe-libyaml`, RUSTSEC-2024-0449). Used for reading only. Writing a YAML value goes
+  through `store::yaml::scalar`, a port of go-yaml v3.0.6 `Marshal(string)` (plain / single /
+  double quotes, Go's escapes). Read a value that may be null as `Option<T>` (or the `or_zero`
+  helper in `config.rs`): go-yaml gives the zero value, serde a literal `~`. Parse error text after
+  `front matter: ` is the fork's, not go-yaml's: the one message that differs.
+- jiff 1.x names: `jiff::ZonedDateTime` (no `Zoned`), `DateTime::to_zoned_datetime`,
+  `civil::date(..).at(..)`, `Offset::constant(h)`. Times are `ZonedDateTime` in a fixed offset.
+  `crate::gotime::{parse_rfc3339, format_rfc3339}` match Go `time.Parse` / `Format` with
+  `time.RFC3339` (lenient: 1-digit hour, `,` fraction, `+24:60`). jiff's range ends
+  9999-12-30T22:00Z; a later time parses as `None`. RFC 3339 with nanoseconds (JSON) is not
+  ported yet.
+- Errors: `crate::error::Error` (message = Go's text) with `ErrorKind` `InvalidId`, `NotFound`,
+  `Ambiguous`, `NotExist`, `Other` for Go's `errors.Is`. `Error::path(op, path, &io)` gives Go's
+  `*PathError` text (`open <path>: no such file or directory`), `Error::rename` the `*LinkError`,
+  `.wrap(ctx)` is `fmt.Errorf("<ctx>: %w")`, `Error::join` is `errors.Join`. `error::quote` is
+  `%q` (gap: unassigned code points print raw). `crate::filepath::{clean, join}` are Go's
+  `filepath` on text paths.
+- Store shape: `Store { home: PathBuf, user_home: String, now: Option<Clock> }`, `Clock =
+  Arc<dyn Fn() -> ZonedDateTime + Send + Sync>`, `Store: Clone`. `list()` returns
+  `(Vec<Task>, Option<Error>)` (Go returned both). `Status` is an enum with `Other(String)`.
+  Task bodies are bytes; text fields use lossy UTF-8. `config.go` landed in P2 (`load_config`,
+  `parse_config`, `default_prefix`, `expand_home`, `Project::keep_done` as `SignedDuration`).
+- Ported test names: snake_case of the full Go name, `Test` included (`TestHome` → `test_home`).
+  Store tests sit in `src/store/tests/<go test file>.rs`; helpers (`new_test_store` returns
+  `(TempDir, Store)`, `put_fixture`, `fixed_now`, `replace_once`) in `src/store/tests/mod.rs`.
+- Go differential tables: a scratch Go module outside the repo (`require go.yaml.in/yaml/v3
+  v3.0.6`, its `go.sum` line copied from the repo, built with `GOFLAGS=-mod=mod GOPROXY=off`)
+  prints Go's output for a corpus; the Rust unit test pins it. Generate the Rust table with a
+  script and write non-ASCII as `\u{…}`: the editor tools turn a 4-digit `\uXXXX` in written
+  text into the raw character.

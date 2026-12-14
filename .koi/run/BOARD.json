@@ -16,14 +16,14 @@
     {
       "id": "P2",
       "title": "Store: task files, IDs and locked writes",
-      "status": "todo",
-      "description": "depends_on: P0. Goal: `src/store/` reads and edits task files exactly as Go. Port `internal/store/store.go`, `task.go`, `edit.go`, `home.go`: parse front matter + body (description, checklist, comments, fences), render new tasks, byte edits of `status:`/`done:`/checkboxes, comment append, ID rules and next ID, `Find`/`List`/`Create`/`SetStatus`/`SetChecked`/`AddComment`, flock on `.lock` (std `File::lock`) + temp file + rename, `MAESTRO_HOME`. First write `.koi/run/researches/01-yaml-fork.md` and pick `serde_yaml_ng` or `serde_norway` (record in NOTES). Times RFC 3339 with local offset (jiff). Tests: port `internal/store/store_test.go` (16), `task_test.go` (6); use `tests/fixtures/hand-written.md`. Acceptance: bar green; 22 ledger lines leave pending."
+      "status": "done",
+      "description": "src/store/ parses and byte-edits task files like Go (serde_norway reads; go-yaml quoting, RFC 3339 and %q ported and pinned by Go-generated tables); config.go ported too. 23 Go tests ported (pending 293); gate green."
     },
     {
       "id": "P3",
       "title": "Store: config, launch records, agent files, moves",
       "status": "todo",
-      "description": "depends_on: P2. Goal: the rest of `src/store/`. Port `internal/store/config.go` (unknown keys rejected, `~/` expansion, default prefix, keep_done_days), `project.go` (`AddProject` appends text to `config.yml` and re-reads it), `launch.go` + `record.go` (JSON records, field names and layout byte-identical to Go's encoder), `agent.go` (states, `SetAgent`, `Ask`, turn rules), `move.go` (two-folder lock in path order, new ID, write new before removing old). Tests: port `agent_test.go` (9), `config_test.go` (4), `project_test.go` (5), `launch_test.go` (8), `move_test.go` (3). Acceptance: bar green; 29 ledger lines leave pending; a JSON record written by Rust equals the Go one for the same input (test with a fixture string)."
+      "description": "depends_on: P2. Goal: the rest of `src/store/`. `config.go` already landed in P2 (`src/store/config.rs`); check it against `config_test.go`. Port `project.go` (`AddProject` appends text to `config.yml` and re-reads it), `launch.go` + `record.go` (JSON records, field names and layout byte-identical to Go's encoder), `agent.go` (states, `SetAgent`, `Ask`, turn rules), `move.go` (two-folder lock in path order, new ID, write new before removing old). Tests: port `agent_test.go` (9), `config_test.go` (4), `project_test.go` (5), `launch_test.go` (7; `TestSetChecked` landed in P2), `move_test.go` (3). Acceptance: bar green; 28 ledger lines leave pending; a JSON record written by Rust equals the Go one for the same input (test with a fixture string)."
     },
     {
       "id": "P4",

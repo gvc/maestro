@@ -1,0 +1,295 @@
+//! Task files: their statuses, IDs and parsing.
+
+use std::fmt;
+
+use jiff::ZonedDateTime;
+use serde::Deserialize;
+
+use crate::error::{Error, Result};
+use crate::gotime::parse_rfc3339;
+
+/// Where a task is: backlog, todo, in progress or done.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Status {
+    Backlog,
+    Todo,
+    InProgress,
+    Done,
+    /// A status outside the four above, kept as the file wrote it.
+    Other(String),
+}
+
+impl Status {
+    /// Every valid status in workflow order.
+    pub const ALL: [Status; 4] = [
+        Status::Backlog,
+        Status::Todo,
+        Status::InProgress,
+        Status::Done,
+    ];
+
+    /// Returns the status a task file writes as `s`.
+    pub fn parse(s: &str) -> Status {
+        match s {
+            "backlog" => Status::Backlog,
+            "todo" => Status::Todo,
+            "in-progress" => Status::InProgress,
+            "done" => Status::Done,
+            _ => Status::Other(s.to_owned()),
+        }
+    }
+
+    /// Returns the status as a task file writes it.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Status::Backlog => "backlog",
+            Status::Todo => "todo",
+            Status::InProgress => "in-progress",
+            Status::Done => "done",
+            Status::Other(s) => s,
+        }
+    }
+
+    /// Reports whether the status is one of [`Status::ALL`].
+    pub fn valid(&self) -> bool {
+        !matches!(self, Status::Other(_))
+    }
+}
+
+impl fmt::Display for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// One `- [ ]` line of a task's checklist.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChecklistItem {
+    pub text: String,
+    pub done: bool,
+}
+
+/// One entry of a task's comments section.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Comment {
+    pub time: ZonedDateTime,
+    pub text: String,
+}
+
+/// A parsed task file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    pub status: Status,
+    pub project: String,
+    pub created: Option<ZonedDateTime>,
+    /// When the task became done, from the done key. For a done task without that key, written
+    /// before maestro kept it, the store reads its file's modification time instead. `None` for
+    /// other tasks.
+    pub done: Option<ZonedDateTime>,
+    pub description: String,
+    pub checklist: Vec<ChecklistItem>,
+    pub comments: Vec<Comment>,
+    /// The file content the task was parsed from.
+    pub raw: Vec<u8>,
+}
+
+/// Section headings of a task body.
+pub(crate) const CHECKLIST_HEADING: &str = "## Checklist";
+pub(crate) const COMMENTS_HEADING: &str = "## Comments";
+
+/// Reports whether `id` has the form PREFIX-N, as in MAE-12 (Go `^([A-Z][A-Z0-9]*)-([1-9][0-9]*)$`).
+pub fn valid_id(id: &str) -> bool {
+    split_id(id).is_some()
+}
+
+/// Splits a valid ID into its prefix and its number's digits.
+pub(crate) fn split_id(id: &str) -> Option<(&str, &str)> {
+    let (prefix, number) = id.split_once('-')?;
+    let prefix_ok = prefix
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_uppercase)
+        && prefix
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+    let number_ok = matches!(number.as_bytes().first(), Some(b'1'..=b'9'))
+        && number.bytes().all(|b| b.is_ascii_digit());
+    (prefix_ok && number_ok).then_some((prefix, number))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FrontMatter {
+    title: Option<String>,
+    status: Option<String>,
+    project: Option<String>,
+    created: Option<String>,
+    done: Option<String>,
+}
+
+/// Parses the content of the task file for `id`. The front matter holds title, status, project,
+/// created and, for a done task, done; other keys are ignored. The body holds the description,
+/// then a "## Checklist" section, then "## Comments", which runs to the end of the file. A status
+/// outside [`Status::ALL`] is kept as written.
+pub fn parse(id: &str, data: &[u8]) -> Result<Task> {
+    let (fm_start, fm_end, body_start) =
+        split_front_matter(data).map_err(|e| e.wrap(format_args!("task {id}")))?;
+    let fm = front_matter(&data[fm_start..fm_end])
+        .map_err(|e| e.wrap(format_args!("task {id}: front matter")))?;
+    let status = Status::parse(fm.status.as_deref().unwrap_or_default());
+    let created = fm.created.as_deref().and_then(parse_rfc3339);
+    let done = match status {
+        Status::Done => fm.done.as_deref().and_then(parse_rfc3339),
+        _ => None,
+    };
+    let mut task = Task {
+        id: id.to_owned(),
+        title: fm.title.unwrap_or_default(),
+        status,
+        project: fm.project.unwrap_or_default(),
+        created,
+        done,
+        description: String::new(),
+        checklist: Vec::new(),
+        comments: Vec::new(),
+        raw: data.to_vec(),
+    };
+    parse_body(&mut task, &data[body_start..]);
+    Ok(task)
+}
+
+fn front_matter(yaml: &[u8]) -> Result<FrontMatter> {
+    let text = std::str::from_utf8(yaml).map_err(|e| Error::other(e.to_string()))?;
+    serde_norway::from_str(text).map_err(|e| Error::other(e.to_string()))
+}
+
+/// Returns the byte offsets of the front matter content (start, end) and of the body. The file
+/// must start with a "---" line and the front matter must end with another "---" line.
+pub(crate) fn split_front_matter(data: &[u8]) -> Result<(usize, usize, usize)> {
+    const DELIM: &[u8] = b"---";
+    if !data.starts_with(b"---\n") {
+        return Err(Error::other("file must start with a --- line"));
+    }
+    let fm_start = DELIM.len() + 1;
+    let mut off = fm_start;
+    while off < data.len() {
+        let (line, next) = match data[off..].iter().position(|&b| b == b'\n') {
+            Some(end) => (&data[off..off + end], off + end + 1),
+            None => (&data[off..], data.len()),
+        };
+        if line == DELIM {
+            return Ok((fm_start, off, next));
+        }
+        off = next;
+    }
+    Err(Error::other("front matter has no closing --- line"))
+}
+
+/// Calls `f` for each line of `body` with whether the line is outside a fenced code block. It
+/// stops when `f` returns false.
+pub(crate) fn body_lines<'a>(body: &'a [u8], mut f: impl FnMut(&'a [u8], bool) -> bool) {
+    let mut in_fence = false;
+    for line in body.split(|&b| b == b'\n') {
+        let start = line.iter().position(|&b| b != b' ').unwrap_or(line.len());
+        let trimmed = &line[start..];
+        let is_fence = trimmed.starts_with(b"```") || trimmed.starts_with(b"~~~");
+        if is_fence {
+            in_fence = !in_fence;
+        }
+        if !f(line, !in_fence && !is_fence) {
+            return;
+        }
+    }
+}
+
+/// Returns `line` as text with Go's `strings.TrimSpace`. Invalid UTF-8 reads as U+FFFD.
+pub(crate) fn trimmed(line: &[u8]) -> String {
+    String::from_utf8_lossy(line).trim().to_owned()
+}
+
+/// Matches a checklist line (Go `^\s*[-*] \[([ xX])\] (.*)$`) and returns the offset of the
+/// character between the brackets and the item's text.
+pub(crate) fn check_item(line: &[u8]) -> Option<(usize, &[u8])> {
+    let indent = line
+        .iter()
+        .take_while(|b| matches!(b, b'\t' | b'\n' | b'\x0c' | b'\r' | b' '))
+        .count();
+    match &line[indent..] {
+        [
+            b'-' | b'*',
+            b' ',
+            b'[',
+            b' ' | b'x' | b'X',
+            b']',
+            b' ',
+            text @ ..,
+        ] => Some((indent + 3, text)),
+        _ => None,
+    }
+}
+
+fn parse_body(task: &mut Task, body: &[u8]) {
+    enum Section {
+        Description,
+        Checklist,
+        Other,
+        Comments,
+    }
+    let mut section = Section::Description;
+    let mut description: Vec<&[u8]> = Vec::new();
+    let mut current: Option<(ZonedDateTime, Vec<&[u8]>)> = None;
+    let comments = &mut task.comments;
+    let mut flush = |current: &mut Option<(ZonedDateTime, Vec<&[u8]>)>| {
+        if let Some((time, lines)) = current.take() {
+            comments.push(Comment {
+                time,
+                text: trimmed(&lines.join(&b'\n')),
+            });
+        }
+    };
+    body_lines(body, |line, outside| {
+        if let Section::Comments = section {
+            if let Some(time) = comment_header(line, outside) {
+                flush(&mut current);
+                current = Some((time, Vec::new()));
+            } else if let Some((_, lines)) = &mut current {
+                lines.push(line);
+            }
+            return true;
+        }
+        if outside && line.starts_with(b"## ") {
+            section = match trimmed(line).as_str() {
+                COMMENTS_HEADING => Section::Comments,
+                CHECKLIST_HEADING => Section::Checklist,
+                _ => Section::Other,
+            };
+            return true;
+        }
+        match section {
+            Section::Description => description.push(line),
+            Section::Checklist if outside => {
+                if let Some((mark, text)) = check_item(line) {
+                    task.checklist.push(ChecklistItem {
+                        text: String::from_utf8_lossy(text).into_owned(),
+                        done: line[mark] != b' ',
+                    });
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+    flush(&mut current);
+    task.description = trimmed(&description.join(&b'\n'));
+}
+
+/// Parses a "### <RFC 3339 time>" line that starts a comment.
+fn comment_header(line: &[u8], outside_fence: bool) -> Option<ZonedDateTime> {
+    if !outside_fence {
+        return None;
+    }
+    let rest = line.strip_prefix(b"### ")?;
+    parse_rfc3339(&trimmed(rest))
+}
