@@ -1,0 +1,67 @@
+//! Ports of the Go tests of `internal/store`, one file per Go test file.
+
+mod launch;
+mod store;
+mod task;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use jiff::ZonedDateTime;
+use jiff::civil::date;
+use jiff::tz::{Offset, TimeZone};
+use tempfile::TempDir;
+
+use super::{PROJECTS_DIR, Project, Store};
+
+/// 2026-12-08 18:30 at -03:00, the clock of every store test.
+fn fixed_now() -> ZonedDateTime {
+    date(2026, 12, 8)
+        .at(18, 30, 0, 0)
+        .to_zoned_datetime(TimeZone::fixed(Offset::constant(-3)))
+        .unwrap()
+}
+
+/// Returns a store in a new temporary home, its clock at [`fixed_now`]. The home lives as long
+/// as the returned directory.
+fn new_test_store() -> (TempDir, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Store::new(dir.path());
+    s.now = Some(Arc::new(fixed_now));
+    (dir, s)
+}
+
+/// Copies a fixture file into the store as the task `id`.
+fn put_fixture(s: &Store, project: &str, id: &str, fixture: &str) -> PathBuf {
+    let data = fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(fixture),
+    )
+    .unwrap();
+    let dir = s.home.join(PROJECTS_DIR).join(project);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{id}.md"));
+    fs::write(&path, data).unwrap();
+    path
+}
+
+fn read_file(path: &Path) -> Vec<u8> {
+    fs::read(path).unwrap()
+}
+
+fn maestro_project() -> Project {
+    Project {
+        name: "maestro".into(),
+        repo: "/repo".into(),
+        prefix: "MAE".into(),
+        ..Project::default()
+    }
+}
+
+/// Returns `s` with the first `from` replaced by `to`, as Go's `bytes.Replace(s, from, to, 1)`.
+fn replace_once(s: &[u8], from: &str, to: &str) -> Vec<u8> {
+    let text = String::from_utf8(s.to_vec()).unwrap();
+    text.replacen(from, to, 1).into_bytes()
+}
