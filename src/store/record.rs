@@ -70,7 +70,7 @@ impl<'de, T: GoStruct> Visitor<'de> for Fill<'_, T> {
 
 /// Returns the field `key` names: the one with that exact name, else the one equal to it under
 /// Go's `strings.EqualFold`.
-fn field_index(fields: &[&str], key: &str) -> Option<usize> {
+pub(crate) fn field_index(fields: &[&str], key: &str) -> Option<usize> {
     fields
         .iter()
         .position(|f| *f == key)
@@ -135,9 +135,25 @@ pub(super) fn write_time<S: Serializer>(
 
 /// Returns `v` as Go's `json.MarshalIndent(v, "", "  ")` writes it.
 pub(super) fn marshal_indent<T: Serialize>(v: &T) -> Result<String> {
-    let json = serde_json::to_string_pretty(v).map_err(|e| Error::other(e.to_string()))?;
-    // serde_json leaves these raw. They can only be inside strings, where Go escapes them.
-    let mut out = String::with_capacity(json.len());
+    serde_json::to_string_pretty(v)
+        .map(escape_html)
+        .map_err(|e| Error::other(e.to_string()))
+}
+
+/// Returns `v` as Go's `json.Marshal` writes it.
+pub(crate) fn marshal<T: Serialize>(v: &T) -> Result<String> {
+    serde_json::to_string(v)
+        .map(escape_html)
+        .map_err(|e| Error::other(e.to_string()))
+}
+
+/// Escapes in `json` the characters Go's encoder escapes and `serde_json` leaves raw: `<`, `>`,
+/// `&`, U+2028 and U+2029. They can only be inside strings.
+fn escape_html(json: String) -> String {
+    if !json.contains(['<', '>', '&', '\u{2028}', '\u{2029}']) {
+        return json;
+    }
+    let mut out = String::with_capacity(json.len() + 16);
     for c in json.chars() {
         match c {
             '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => {
@@ -146,7 +162,59 @@ pub(super) fn marshal_indent<T: Serialize>(v: &T) -> Result<String> {
             _ => out.push(c),
         }
     }
-    Ok(out)
+    out
+}
+
+/// Returns JSON text `data` as Go's decoder reads it, for `serde_json` to parse: each byte that
+/// is not part of valid UTF-8 becomes U+FFFD, and a `\u` escape of a UTF-16 surrogate that is
+/// not half of a pair becomes `\ufffd`. Go decodes both to U+FFFD; `serde_json` refuses them.
+pub(crate) fn go_json_text(data: &[u8]) -> String {
+    let mut text = String::with_capacity(data.len());
+    for chunk in data.utf8_chunks() {
+        text.push_str(chunk.valid());
+        for _ in chunk.invalid() {
+            text.push(char::REPLACEMENT_CHARACTER);
+        }
+    }
+    if !text.contains("\\u") {
+        return text;
+    }
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let (mut in_string, mut start, mut i) = (false, 0, 0);
+    while i < b.len() {
+        match b[i] {
+            b'"' => in_string = !in_string,
+            b'\\' if in_string => {
+                let unit = surrogate(&b[i..]);
+                if unit.is_some_and(|u| u < 0xdc00)
+                    && surrogate(&b[i + 6..]).is_some_and(|u| u >= 0xdc00)
+                {
+                    i += 12;
+                    continue;
+                }
+                if unit.is_some() {
+                    out.push_str(&text[start..i]);
+                    out.push_str("\\ufffd");
+                    i += 6;
+                    start = i;
+                    continue;
+                }
+                i += 1; // the escaped byte cannot end the string
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out.push_str(&text[start..]);
+    out
+}
+
+/// Returns the UTF-16 surrogate that `b` starts with as a `\uXXXX` escape, if it does.
+fn surrogate(b: &[u8]) -> Option<u16> {
+    let hex = b.strip_prefix(b"\\u")?.get(..4)?;
+    let unit = u16::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?;
+    (0xd800..0xe000).contains(&unit).then_some(unit)
 }
 
 /// Parses `data` as Go's `json.Unmarshal` fills a struct.

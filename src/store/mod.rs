@@ -8,7 +8,7 @@ mod home;
 mod launch;
 mod moves;
 mod project;
-mod record;
+pub(crate) mod record;
 mod task;
 mod yaml;
 

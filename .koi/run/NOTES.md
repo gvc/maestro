@@ -106,3 +106,27 @@ fresh window inherits. Examples of what belongs here:_
   `godiff/store` (`go.mod` requires `go.yaml.in/yaml/v3 v3.0.6`, `go.sum` lines from the repo,
   `GOFLAGS=-mod=mod GOPROXY=off`), add a `main` that prints Rust tables, paste them into the
   test file.
+- CLI (P4): `maestro::cli::main(args: &[&str], stdin, stdout, stderr, getenv) -> i32` is Go's
+  `cli.Main`; `src/main.rs` passes the process's own (args and env read lossily: non-UTF-8 is a
+  gap). No arguments prints `maestro: the TUI is not ported yet` and exits 1 until the TUI phase
+  wires `run_tui` there (then port the four `TestNoArgs*` tests). `USAGE_TEXT` is `pub` for the
+  binary test.
+- Hook payloads: `claude::Payload::from_json` reads the first JSON value as Go's
+  `json.NewDecoder(..).Decode`. Two passes: `IgnoredAny` checks syntax first (Go reads the whole
+  value before filling), then a visitor fills the fields with Go's type-error text. Error texts
+  match Go for `EOF`, `unexpected EOF` and `json: cannot unmarshal …`; syntax errors carry
+  serde_json's text (gap). serde_json's 128-level nesting limit refuses payloads Go reads (gap).
+- `store::record::go_json_text` turns each invalid UTF-8 byte into U+FFFD and a lone surrogate
+  escape into `�` before serde_json parses, as Go decodes them. Only payloads use it; the
+  P3 record reader could adopt it to close its `\ud800` gap.
+- `store::record` is `pub(crate)`: `marshal` (Go `json.Marshal`, compact, HTML escapes),
+  `field_index` (exact or `EqualFold` key) and `go_json_text` are crate-visible.
+- `claude::settings(maestro, home, id) -> Result<String>` is byte-equal to Go's
+  `claude.Settings` (pinned for 9 path sets; `BTreeMap` gives Go's sorted keys). The launcher
+  (P6) passes it to `claude --settings`.
+- Binary tests live in `tests/main.rs` and run `env!("CARGO_BIN_EXE_maestro")`; it carries the
+  `cmd/maestro TestMain` marker. SIGPIPE gap: Go dies of the signal on a closed stdout, Rust
+  reports `maestro: write /dev/stdout: broken pipe` and exits 1.
+- Differential program (P4): a copy of the whole Go tree (`go.mod`, `go.sum`, `cmd/`,
+  `internal/`) in the scratchpad with a `cmd/godiff` main can import `internal/` packages
+  directly (`GOFLAGS=-mod=mod GOPROXY=off go build`). Easier than copying single packages.

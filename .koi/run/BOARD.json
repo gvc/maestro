@@ -28,8 +28,8 @@
     {
       "id": "P4",
       "title": "Hook and CLI commands",
-      "status": "todo",
-      "description": "depends_on: P3. Goal: Rust `maestro comment|check|done|waiting|hook|help` behave byte-for-byte like Go. Port `internal/claude/claude.go` (payload → state, `StartsTurn`, `--settings` hooks JSON for 11 events), `internal/cli/cli.go` except `runTUI` (no args prints an error for now), `cmd/maestro/main.go`. Usage text, `maestro: <error>` on stderr, exit codes 0/1/2; `hook` never exits 2 and never writes stdout. Tests: port `internal/claude/claude_test.go` (8), `internal/cli/cli_test.go` except the four `TestNoArgs*` (12), `cmd/maestro/main_test.go` (2, builds the binary and runs generated hooks). Acceptance: bar green; 22 ledger lines leave pending; hooks JSON from Rust equals Go's for the same input."
+      "status": "done",
+      "description": "Rust maestro comment/check/done/waiting/hook/help match Go (exit codes, stdout, stderr; hook never exits 2 or writes stdout); claude::settings is byte-equal to Go and hook payloads read as Go's json.Decoder. 22 Go tests ported (pending 243); Go tables pin 9 settings, 57 payloads, 74 CLI runs. Gaps: JSON syntax error text, SIGPIPE, non-UTF-8 args. Gate green."
     },
     {
       "id": "P5",
