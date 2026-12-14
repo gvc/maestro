@@ -172,3 +172,6 @@ fresh window inherits. Examples of what belongs here:_
 
 - P11: P16 must extend `test_stale_load_after_write_is_dropped`: Go also expects the read after a
   write to start the frame timer alone.
+
+- P12: `test_key_help_from_the_stats_view` opens Stats with no usage reader; P15 gives it the fake
+  reader, as Go's `openStats` does.

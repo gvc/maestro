@@ -6,15 +6,15 @@ use super::text::{fit, line_width, span, width};
 use super::theme::Theme;
 
 /// One line of the key help: the keys and what they do.
-type Key = (&'static str, &'static str);
+pub(super) type Key = (&'static str, &'static str);
 
 /// A titled group of keys.
-type Section = (&'static str, &'static [Key]);
+pub(super) type Section = (&'static str, &'static [Key]);
 
 /// Every key of the TUI, column by column. The columns sit side by side when the screen is wide
 /// enough, and one under the other otherwise. Keep it in step with `Model::update`, the form keys
 /// and the keys table in `docs/maestro.md`.
-static COLUMNS: [&[Section]; 2] = [
+pub(super) static COLUMNS: [&[Section]; 2] = [
     &[(
         "Task list",
         &[

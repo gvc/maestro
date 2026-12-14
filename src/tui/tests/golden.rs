@@ -109,8 +109,33 @@ fn task_form(size: (u16, u16)) -> State {
     state
 }
 
+fn project_form(size: (u16, u16)) -> State {
+    let mut state = plain_fixture(size, &["N"]);
+    type_text(&mut state.1, "new-app");
+    state
+}
+
+fn move_form(size: (u16, u16)) -> State {
+    let mut state = plain_fixture(size, &[]);
+    press(&mut state.1, &["down", "P"]);
+    state
+}
+
+fn filter_form(size: (u16, u16)) -> State {
+    let mut state = plain_fixture(size, &[]);
+    press(&mut state.1, &["/"]);
+    type_text(&mut state.1, "wor");
+    state
+}
+
+fn help(size: (u16, u16)) -> State {
+    let mut state = plain_fixture(size, &[]);
+    press(&mut state.1, &["?"]);
+    state
+}
+
 /// The states, by name. A state whose golden file is pending has no builder yet.
-const STATES: [(&str, Build); 8] = [
+const STATES: [(&str, Build); 12] = [
     ("tasks", tasks),
     ("backlog", backlog),
     ("done", done),
@@ -119,6 +144,10 @@ const STATES: [(&str, Build); 8] = [
     ("empty", empty),
     ("error", error),
     ("task-form", task_form),
+    ("project-form", project_form),
+    ("move-form", move_form),
+    ("filter-form", filter_form),
+    ("help", help),
 ];
 
 /// The screen as a golden file holds it: no styles, no spaces at the ends of lines.

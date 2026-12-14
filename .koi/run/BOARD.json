@@ -76,8 +76,8 @@
     {
       "id": "P12",
       "title": "Project, move and filter forms, key help",
-      "status": "todo",
-      "description": "depends_on: P11. Goal: `N`, `P`, `/` and `?` behave like Go. Port the project form and `AddProject` submit, the move form (`P`, refusals, selection follows, filter follows), the project filter form (preview, `enter` with no match errors, `esc` restores) and `esc` outside a form, `internal/tui/help.go` (sections, one or two columns, scroll, keys inert while open). Tests: port `project_test.go` (8), `move_test.go` (5), `filter_test.go` (1), `help_test.go` (7). Remove the matching golden states from pending. Acceptance: bar green; 21 ledger lines leave pending."
+      "status": "done",
+      "description": "21 project, move, filter and help tests ported; their golden screens match."
     },
     {
       "id": "P13",

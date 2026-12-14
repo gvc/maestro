@@ -12,7 +12,7 @@ use crate::tui::form::{
 use crate::tui::theme::MIDORI_DARK;
 use crate::tui::view::{HINT_GAP, fit_hints};
 
-fn task_files(s: &Store) -> Vec<PathBuf> {
+pub(super) fn task_files(s: &Store) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for dir in fs::read_dir(s.home.join("projects")).unwrap() {
         for file in fs::read_dir(dir.unwrap().path()).unwrap() {
@@ -27,7 +27,7 @@ fn task_files(s: &Store) -> Vec<PathBuf> {
 }
 
 /// Where the terminal cursor shows, in columns of a field's text and screen lines.
-fn cursor_is(m: &Model, x: usize, y: usize) {
+pub(super) fn cursor_is(m: &Model, x: usize, y: usize) {
     let want = Some(((FORM_VALUE_COL + x) as u16, y as u16));
     assert_eq!(m.render().1, want, "cursor");
 }
@@ -40,7 +40,7 @@ fn description(m: &Model) -> &str {
     &m.form.inputs[TASK_DESCRIPTION].value
 }
 
-fn chosen(m: &Model) -> &str {
+pub(super) fn chosen(m: &Model) -> &str {
     &m.config[m.form.project.unwrap()].name
 }
 

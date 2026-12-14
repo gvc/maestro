@@ -1,10 +1,13 @@
 //! Helpers for the TUI tests, as `internal/tui/model_test.go` has them.
 
 mod golden;
+mod help;
 mod input;
 mod keys;
 mod launch;
 mod list;
+mod moves;
+mod project;
 mod theme;
 mod write;
 
