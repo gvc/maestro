@@ -1,11 +1,4 @@
-tasks
-backlog
-done
 stats
-scrolled
-filter
-empty
-error
 task-form
 project-form
 move-form

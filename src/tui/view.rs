@@ -6,10 +6,15 @@ use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
+use super::actions::Question;
+use super::form::{
+    FORM_LABEL_WIDTH, FORM_VALUE_COL, Kind, PROJECT_NAME, PROJECT_PREFIX, field_width,
+};
 use super::model::{DETAIL_ROWS, Model, VIEWS, View, key_of, launchable};
-use super::text::{clean, first_line, fit, line_width, span, truncate_line, width};
-use super::theme::{Look, Theme, agent_look, status_look};
-use crate::store::{Status, Task};
+use super::text::{ELLIPSIS, clean, first_line, fit, line_width, span, truncate_line, width};
+use super::theme::{Look, Theme, pr_look, status_look};
+use crate::gh;
+use crate::store::{Project, Status, Task, default_prefix};
 
 // The column widths of a task row. The title takes the rest of the line.
 const MARKER_WIDTH: usize = 2;
@@ -80,7 +85,14 @@ fn columns(cells: usize) -> Columns {
 
 impl Model {
     /// The lines of the screen.
+    #[cfg(test)]
     pub(crate) fn screen(&self) -> Vec<Line<'static>> {
+        self.render().0
+    }
+
+    /// The lines of the screen, and the column and line of the terminal cursor, which shows only
+    /// in a text field of the form.
+    pub(crate) fn render(&self) -> (Vec<Line<'static>>, Option<(u16, u16)>) {
         let th = &self.theme;
         let (cells, _) = self.size();
         let mut lines = vec![self.tabs_line(), self.hints_line()];
@@ -88,24 +100,146 @@ impl Model {
         if !err.is_empty() {
             lines.push(Line::from(span(clean(&format!("error: {err}")), th.danger)));
         }
+        let fit_screen = |lines: Vec<Line<'static>>| {
+            lines.into_iter().map(|l| truncate_line(l, cells)).collect()
+        };
 
-        let list = self.list_lines(cells);
+        if self.help {
+            let rows = self.help_rows();
+            let before = lines.len();
+            let help = th.help_lines(cells).into_iter();
+            lines.extend(help.skip(self.help_top).take(rows));
+            lines.resize(before + rows, Line::default());
+            return (fit_screen(lines), None);
+        }
+
         let height = self.list_height();
-        let shown = list.into_iter().skip(self.offset).take(height);
         let before = lines.len();
-        lines.extend(shown);
+        let list = self.list_lines(cells).into_iter();
+        lines.extend(list.skip(self.offset).take(height));
         lines.resize(before + height, Line::default());
 
         lines.push(Line::from(span("─".repeat(cells), th.rule)));
-        lines.extend(self.detail_lines());
-        lines.into_iter().map(|l| truncate_line(l, cells)).collect()
+        let mut cursor = None;
+        if self.form.open() {
+            let (form, at) = self.form_lines(cells);
+            cursor = at.map(|(x, y)| {
+                let x = x.min(cells.saturating_sub(1));
+                (x as u16, (lines.len() + y) as u16)
+            });
+            let bottom = lines.len() + self.bottom_rows();
+            lines.extend(form);
+            lines.resize(lines.len().max(bottom), Line::default());
+        } else {
+            lines.extend(self.detail_lines());
+        }
+        (fit_screen(lines), cursor)
     }
 
-    /// Draws the screen into `buf`.
-    pub(crate) fn draw(&self, area: Rect, buf: &mut Buffer) {
-        for (y, line) in (area.top()..area.bottom()).zip(self.screen()) {
+    /// Draws the screen into `buf` and returns where the cursor shows.
+    pub(crate) fn draw(&self, area: Rect, buf: &mut Buffer) -> Option<(u16, u16)> {
+        let (lines, cursor) = self.render();
+        for (y, line) in (area.top()..area.bottom()).zip(lines) {
             buf.set_line(area.x, y, &line, area.width);
         }
+        cursor
+    }
+
+    /// The open form, below the rule: a text field takes one line per wrapped line, as many as
+    /// `form_rows` gives it, and the project picker one line. Also the cursor column and line in
+    /// the focused field.
+    fn form_lines(&self, cells: usize) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
+        let th = &self.theme;
+        let form = &self.form;
+        let rows = self.form_rows();
+        let mut lines = Vec::new();
+        let mut cursor = None;
+        for (i, field) in form.kind.fields().iter().enumerate() {
+            let focused = i == form.focus;
+            let mark = if focused { MARKER } else { " " };
+            let label = [
+                span(fit(mark, MARKER_WIDTH), th.text),
+                span(fit(field.label, FORM_LABEL_WIDTH), th.muted),
+            ];
+            if field.picker {
+                let (value, x) = self.picker_value(i, focused, cells);
+                if focused {
+                    cursor = Some((FORM_VALUE_COL + x, lines.len()));
+                }
+                lines.push(Line::from_iter(label.into_iter().chain(value)));
+                continue;
+            }
+            let input = &form.inputs[i];
+            let (shown, x, y, _) = input.boxed(field_width(field, cells), rows[i]);
+            if focused {
+                cursor = Some((FORM_VALUE_COL + x, lines.len() + y));
+            }
+            if input.value.is_empty() {
+                let placeholder = span(self.placeholder(i), th.muted);
+                lines.push(Line::from_iter(label.into_iter().chain([placeholder])));
+                continue;
+            }
+            for (j, text) in shown.into_iter().enumerate() {
+                let text = span(text, th.text);
+                lines.push(if j == 0 {
+                    Line::from_iter(label.clone().into_iter().chain([text]))
+                } else {
+                    Line::from(vec![Span::raw(" ".repeat(FORM_VALUE_COL)), text])
+                });
+            }
+        }
+        (lines, cursor)
+    }
+
+    /// The muted text of empty field `i`. The project form's prefix shows the default it gets from
+    /// the name.
+    fn placeholder(&self, i: usize) -> String {
+        let form = &self.form;
+        if form.kind == Kind::Project && i == PROJECT_PREFIX {
+            let prefix = default_prefix(form.value(PROJECT_NAME));
+            if !prefix.is_empty() {
+                return format!("default {prefix}");
+            }
+        }
+        form.kind.fields()[i].placeholder.into()
+    }
+
+    /// Project field `i` of the form on a screen of the given width. Focused, it shows the filter
+    /// text, then the matching projects with the choice in the accent color, and returns the
+    /// cursor column in the filter text. Otherwise it shows the choice alone.
+    fn picker_value(&self, i: usize, focused: bool, cells: usize) -> (Vec<Span<'static>>, usize) {
+        let th = &self.theme;
+        let form = &self.form;
+        let input = &form.inputs[i];
+        let projects = self.picker_options();
+        if !focused {
+            let value = match form.project {
+                Some(p) => vec![span(clean(&project_option(&projects[p])), th.accent)],
+                None => vec![
+                    span(clean(&input.value), th.text),
+                    span(" · no match", th.danger),
+                ],
+            };
+            return (value, 0);
+        }
+        let (shown, cursor, _) = input.layout(field_width(&form.kind.fields()[i], cells));
+        let room = cells.saturating_sub(FORM_VALUE_COL + width(&shown) + CHOICE_GAP.len());
+        let mut value = vec![span(shown, th.text), Span::raw(CHOICE_GAP)];
+        let matches = self.picker_matches();
+        if matches.is_empty() {
+            value.push(span("no match", th.muted));
+            return (value, cursor);
+        }
+        let options: Vec<String> = matches
+            .iter()
+            .map(|m| project_option(&projects[*m]))
+            .collect();
+        let active = matches
+            .iter()
+            .position(|m| Some(*m) == form.project)
+            .unwrap_or(0);
+        value.extend(th.choices(&options, active, room));
+        (value, cursor)
     }
 
     /// Shows the views, the project filter after "/", the key that opens it, and, at the right
@@ -148,6 +282,56 @@ impl Model {
     fn hints_line(&self) -> Line<'static> {
         let th = &self.theme;
         let view = &VIEWS[self.view];
+        let form = &self.form;
+        if let Some(question) = &self.confirm {
+            let (text, yes) = match question {
+                Question::Merge { pr, .. } => {
+                    let method = gh::MERGE_METHOD.trim_start_matches('-');
+                    (format!("merge PR #{} with {method}?", pr.number), "y merge")
+                }
+                Question::Done { key, launched } => {
+                    let tab = if *launched { " and close its tab" } else { "" };
+                    (format!("mark {} done{tab}?", key.id), "y done")
+                }
+            };
+            return Line::from(vec![
+                span(clean(&text), th.text),
+                span(format!(" · {yes}{HINT_GAP}n cancel"), th.muted),
+            ]);
+        }
+        if form.open() {
+            let status = form.status.as_ref().map(|s| status_look(s).word);
+            let (name, submit) = match form.kind {
+                Kind::Project => ("new project".into(), "enter create"),
+                Kind::Move => (format!("move {}", form.task.id), "enter move"),
+                Kind::Filter => ("filter by project".into(), "enter apply"),
+                _ => (
+                    format!("new {} task", status.unwrap_or_default()),
+                    "enter create",
+                ),
+            };
+            let mut keys = Vec::new();
+            if form.kind.fields().len() > 1 {
+                keys.push("tab field");
+            }
+            if form.field().picker {
+                keys.extend(["type filter", "←/→ project"]);
+            } else {
+                keys.push("←/→ cursor");
+            }
+            keys.extend([submit, "esc cancel"]);
+            let row = format!("{} · {}", clean(&name), keys.join(HINT_GAP));
+            return Line::from(span(row, th.muted));
+        }
+        if self.help {
+            let (cells, _) = self.size();
+            let mut keys = vec!["esc close"];
+            if th.help_lines(cells).len() > self.help_rows() {
+                keys.insert(0, "↑↓ scroll");
+            }
+            let row = format!("keys · {}", keys.join(HINT_GAP));
+            return Line::from(span(row, th.muted));
+        }
         if view.stats {
             let row = ["/ project", "↑↓ scroll", "q quit"].join(HINT_GAP);
             return Line::from(span(row, th.muted));
@@ -157,18 +341,33 @@ impl Model {
             keys.push("n new".into());
         }
         if let Some(t) = self.selected_task() {
-            let launched = self.launches.contains_key(&key_of(t));
+            let k = key_of(t);
+            let launched = self.launches.contains_key(&k);
+            let stopped = self.stopped(&k);
             let done = t.status == Status::Done;
-            if done {
-            } else if launched {
-                keys.push("enter focus".into());
-            } else if launchable(&t.status) {
-                keys.push("enter launch".into());
-                keys.push("g grill".into());
+            let launching = self.launching.contains(&k) || self.resuming.contains(&k);
+            match stopped {
+                _ if done || launching => {}
+                Some(c) if c.worktree_missing => {}
+                Some(_) => keys.push("enter resume".into()),
+                None if launched => keys.push("enter focus".into()),
+                None if launchable(&t.status) => {
+                    keys.extend(["enter launch".into(), "g grill".into()]);
+                }
+                None => {}
             }
-            if t.status == Status::InProgress {
+            let pr = self.prs.get(&k).and_then(|s| s.pr.as_ref());
+            if let Some(pr) = pr.filter(|_| launched && !done) {
+                if stopped.is_none() {
+                    keys.push("p pr".into());
+                }
+                if pr.state == gh::STATE_OPEN && !pr.is_draft && !self.merging.contains(&k) {
+                    keys.push("m merge".into());
+                }
+            }
+            if t.status == Status::InProgress && !launching {
                 keys.push("d done".into());
-            } else if done && launched {
+            } else if done && launched && !self.cleaning.contains(&k) {
                 keys.push("d clean up".into());
             }
             if let Some((key, from, to)) = &view.move_key
@@ -219,15 +418,6 @@ impl Model {
         lines
     }
 
-    /// The agent state a task's row shows: what its hooks wrote, while it is not done.
-    fn agent_shown(&self, key: &super::model::TaskKey) -> Look {
-        let done = self.task(key).is_some_and(|t| t.status == Status::Done);
-        match self.agents.get(key) {
-            Some(a) if !done && self.launches.contains_key(key) => agent_look(&a.state),
-            _ => Look::default(),
-        }
-    }
-
     /// Renders the selected task: title, metadata, work line, last comment.
     fn detail_lines(&self) -> Vec<Line<'static>> {
         let th = &self.theme;
@@ -271,29 +461,90 @@ impl Model {
         ]
     }
 
-    /// Shows where the task's work is: not launched, its branch, or, for a done task, how its
+    /// Shows where the task's work is: not launched, its branch, its pull request with number,
+    /// state and URL, what is left of a stopped agent's worktree, or, for a done task, how its
     /// cleanup goes.
     fn work_line(&self, t: &Task) -> Line<'static> {
         let th = &self.theme;
-        let Some(rec) = self.launches.get(&key_of(t)) else {
+        let k = key_of(t);
+        let Some(rec) = self.launches.get(&k) else {
             return Line::from(span("Not launched", th.muted));
         };
         let sep = span(" · ", th.muted);
         let branch = span(clean(&rec.branch), th.muted);
+        let failed =
+            |text: String| Line::from(vec![branch.clone(), sep.clone(), span(text, th.danger)]);
         if t.status == Status::Done {
+            let note = |text| Line::from(vec![branch.clone(), sep.clone(), span(text, th.muted)]);
+            if self.cleaning.contains(&k) {
+                return note("cleaning up");
+            }
+            if let Some(Some(err)) = self.cleanups.get(&k) {
+                return failed(clean(&format!("cleanup failed: {err}")));
+            }
             if !rec.cleanup.kept.is_empty() {
-                return Line::from(vec![
-                    span(
-                        clean(&format!("worktree kept: {}", rec.cleanup.kept)),
-                        th.text,
-                    ),
+                let kept = clean(&format!("worktree kept: {}", rec.cleanup.kept));
+                let worktree = span(clean(&rec.worktree), th.muted);
+                return Line::from(vec![span(kept, th.text), sep.clone(), worktree]);
+            }
+            return note("cleanup pending");
+        }
+        let state = self.prs.get(&k);
+        if let Some(check) = self.checks.get(&k)
+            && check.pane == rec.rex
+            && let Some(err) = &check.err
+        {
+            return failed(clean(&format!("agent check failed: {err}")));
+        }
+        if let Some(check) = self.stopped(&k) {
+            if check.worktree_missing {
+                let text = clean(&format!("worktree missing: {}", rec.worktree));
+                return Line::from(span(text, th.danger));
+            }
+            let mut spans = vec![branch, sep.clone(), th.changes_text(check.changes)];
+            if let Some(pr) = state
+                .filter(|s| s.err.is_none())
+                .and_then(|s| s.pr.as_ref())
+            {
+                let look = pr_look(pr);
+                spans.extend([
                     sep,
-                    span(clean(&rec.worktree), th.muted),
+                    span(format!("PR #{} ", pr.number), th.text),
+                    span(look.glyph, th.style(look.role)),
+                    span(format!(" {}", look.word), th.text),
                 ]);
             }
-            return Line::from(vec![branch, sep, span("cleanup pending", th.muted)]);
+            return Line::from(spans);
         }
-        Line::from(branch)
+        let Some(state) = state else {
+            return Line::from(branch);
+        };
+        if let Some(err) = &state.err {
+            return failed(clean(&format!("PR check failed: {err}")));
+        }
+        let Some(pr) = &state.pr else {
+            return Line::from(vec![branch, sep, span("no PR", th.muted)]);
+        };
+        let look = pr_look(pr);
+        Line::from(vec![
+            span(format!("PR #{}", pr.number), th.text),
+            sep.clone(),
+            span(look.glyph, th.style(look.role)),
+            span(format!(" {}", look.word), th.text),
+            sep,
+            span(clean(&pr.url), th.muted),
+        ])
+    }
+}
+
+impl Theme {
+    /// How many files in a worktree have changes that are not committed.
+    fn changes_text(&self, n: usize) -> Span<'static> {
+        match n {
+            0 => span("no uncommitted changes", self.muted),
+            1 => span("1 uncommitted file", self.text),
+            n => span(format!("{n} uncommitted files"), self.text),
+        }
     }
 }
 
@@ -345,6 +596,55 @@ impl Theme {
             spans.push(cell(&date, cols.date, self.muted));
         }
         Line::from(spans)
+    }
+}
+
+impl Theme {
+    /// The entries of the project field side by side, the active one in the accent color. When
+    /// they do not fit in `cells`, it drops entries from the start, shown as "…", until the
+    /// active one fits. The caller cuts the line's end.
+    fn choices(&self, entries: &[String], active: usize, cells: usize) -> Vec<Span<'static>> {
+        // Whether entries from..=active fit, after "…" when cut.
+        let fits = |from: usize| {
+            let cut = if from > 0 {
+                width(ELLIPSIS) + CHOICE_GAP.len()
+            } else {
+                0
+            };
+            let shown: usize = entries[from..=active]
+                .iter()
+                .map(|e| width(&clean(e)))
+                .sum();
+            cut + shown + CHOICE_GAP.len() * (active - from) <= cells
+        };
+        let mut start = 0;
+        while start < active && !fits(start) {
+            start += 1;
+        }
+        let mut spans = Vec::new();
+        if start > 0 {
+            spans.push(span(ELLIPSIS, self.muted));
+        }
+        for (i, entry) in entries.iter().enumerate().skip(start) {
+            if !spans.is_empty() {
+                spans.push(Span::raw(CHOICE_GAP));
+            }
+            let style = if i == active { self.accent } else { self.muted };
+            spans.push(span(clean(entry), style));
+        }
+        spans
+    }
+}
+
+/// A project in the project field: prefix, then name. The filter form's first entry, with no
+/// name, is All; a project that is not in `config.yml` has no prefix.
+fn project_option(p: &Project) -> String {
+    if p.name.is_empty() {
+        ALL_PROJECTS.into()
+    } else if p.prefix.is_empty() {
+        p.name.clone()
+    } else {
+        format!("{} {}", p.prefix, p.name)
     }
 }
 

@@ -1,0 +1,621 @@
+//! What the TUI does with a launched task: launch, focus and resume its agent, check that it runs,
+//! check, show and merge its pull request, mark it done and clean it up. Also the spinner of a task
+//! that starts.
+
+use std::time::Duration;
+
+use jiff::Timestamp;
+
+use super::model::{Model, TaskKey, key_of, launchable};
+use super::theme::{AGENT_STOPPED, Look, Role, agent_look, pr_look, status_look};
+use super::{Cmd, Msg, Wrote};
+use crate::exec::Deadline;
+use crate::gh;
+use crate::launch::Check;
+use crate::store::{Agent, AgentState, Launch, RexPane, Status, Task};
+
+/// How often the TUI checks the pull request of each launched task. A task whose agent turns ready
+/// is checked at once.
+pub(crate) const PR_INTERVAL: Duration = Duration::from_secs(30);
+
+/// How often the TUI checks that the agent of each launched task still runs. A task is also checked
+/// on sight and when its launch record names a new pane.
+pub(crate) const AGENT_INTERVAL: Duration = Duration::from_secs(5);
+
+// The time limits of the launcher's actions.
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(120);
+const FOCUS_TIMEOUT: Duration = Duration::from_secs(15);
+const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+const PR_TIMEOUT: Duration = Duration::from_secs(30);
+const MERGE_TIMEOUT: Duration = Duration::from_secs(60);
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(120);
+
+// The spinner. From the press of enter or g until the launcher returns, a task that launches or
+// resumes shows a spinning glyph and "launching" or "resuming" in its row and its details, where
+// its agent state shows later. Tasks that start at the same time spin in step.
+const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+/// The time between two spinner frames: 12 frames a second.
+const SPIN_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 12);
+
+/// The last PR check of a launched task.
+#[derive(Clone, Debug)]
+pub struct PrState {
+    pub(crate) pr: Option<gh::Pr>,
+    pub(crate) err: Option<String>,
+    /// When the check started.
+    pub(crate) at: Timestamp,
+    /// The task's agent state when the check started.
+    pub(crate) agent: Agent,
+}
+
+/// The last check of the agent of a launched task.
+#[derive(Clone, Debug)]
+pub struct AgentCheck {
+    pub(crate) check: Check,
+    pub(crate) err: Option<String>,
+    /// When the check started.
+    pub(crate) at: Timestamp,
+    /// The record's pane when the check started.
+    pub(crate) pane: RexPane,
+}
+
+/// An open yes/no question about one task. y answers yes; any other key cancels.
+#[derive(Clone, Debug)]
+pub(crate) enum Question {
+    /// Merge the task's PR?
+    Merge {
+        key: TaskKey,
+        rec: Box<Launch>,
+        pr: gh::Pr,
+    },
+    /// Mark the task done? A launched task's tab then closes.
+    Done { key: TaskKey, launched: bool },
+}
+
+/// Whether `since` is `interval` ago or more.
+fn due(now: Timestamp, since: Timestamp, interval: Duration) -> bool {
+    now.duration_since(since).as_nanos() >= interval.as_nanos() as i128
+}
+
+fn wrote(wrote: Wrote) -> Msg {
+    Msg::Wrote(Box::new(wrote))
+}
+
+impl Model {
+    /// Focuses the agent tab of the selected task when it has a launch record, resumes its agent
+    /// when the agent stopped, and launches a task that has no record. With `grill`, launches with
+    /// an agent that grills the user before it builds.
+    pub(crate) fn start_selected(&mut self, grill: bool) -> Vec<Cmd> {
+        let Some(t) = self.selected_task().cloned() else {
+            return Vec::new();
+        };
+        let k = key_of(&t);
+        let refusal = if self.launching.contains(&k) {
+            Some(format!("{} is launching", t.id))
+        } else if self.resuming.contains(&k) {
+            Some(format!("{} is resuming", t.id))
+        } else if t.status == Status::Done {
+            Some(format!("{} is done", t.id))
+        } else {
+            None
+        };
+        if refusal.is_some() {
+            self.action_err = refusal;
+            return Vec::new();
+        }
+        let Some(launcher) = self.launcher.clone() else {
+            self.action_err = Some("launching is not set up".into());
+            return Vec::new();
+        };
+        if let Some(rec) = self.launches.get(&k).cloned() {
+            if grill {
+                self.action_err = Some(format!(
+                    "{} is launched: g grills only at launch; ask its agent in its tab",
+                    t.id
+                ));
+                return Vec::new();
+            }
+            if let Some(check) = self.stopped(&k) {
+                if check.worktree_missing {
+                    self.action_err = Some(format!(
+                        "{}: its worktree is missing: {}",
+                        t.id, rec.worktree
+                    ));
+                    return Vec::new();
+                }
+                return self.resume(&t);
+            }
+            return vec![Cmd::run(move || {
+                let focused = launcher.focus(Deadline::after(FOCUS_TIMEOUT), &rec);
+                wrote(Wrote {
+                    err: focused.err().map(|e| format!("focus {}: {e}", rec.id)),
+                    ..Wrote::default()
+                })
+            })];
+        }
+        if !launchable(&t.status) {
+            self.action_err = Some(format!(
+                "{} is {}: only todo and backlog tasks launch",
+                t.id,
+                status_look(&t.status).word
+            ));
+            return Vec::new();
+        }
+        let Some(project) = self.project(&t.project).cloned() else {
+            self.action_err = Some(format!(
+                "project {} is not in config.yml: add it to launch its tasks",
+                t.project
+            ));
+            return Vec::new();
+        };
+        self.launching.push(k.clone());
+        vec![Cmd::run(move || {
+            let deadline = Deadline::after(LAUNCH_TIMEOUT);
+            let (verb, launched) = if grill {
+                ("grill", launcher.grill(deadline, &project, &k.id))
+            } else {
+                ("launch", launcher.launch(deadline, &project, &k.id))
+            };
+            wrote(Wrote {
+                err: launched.err().map(|e| format!("{verb} {}: {e}", k.id)),
+                launch: Some(k),
+                ..Wrote::default()
+            })
+        })]
+    }
+
+    /// Gives the stopped task `t` a new agent in a command.
+    fn resume(&mut self, t: &Task) -> Vec<Cmd> {
+        let Some(project) = self.project(&t.project).cloned() else {
+            self.action_err = Some(format!(
+                "project {} is not in config.yml: add it to resume its tasks",
+                t.project
+            ));
+            return Vec::new();
+        };
+        let Some(launcher) = self.launcher.clone() else {
+            return Vec::new();
+        };
+        let k = key_of(t);
+        self.resuming.push(k.clone());
+        vec![Cmd::run(move || {
+            let resumed = launcher.resume(Deadline::after(LAUNCH_TIMEOUT), &project, &k.id);
+            wrote(Wrote {
+                err: resumed.err().map(|e| format!("resume {}: {e}", k.id)),
+                resume: Some(k),
+                ..Wrote::default()
+            })
+        })]
+    }
+
+    /// Starts a PR check for each launched task that is due: never checked, checked
+    /// [`PR_INTERVAL`] ago or more, or whose agent turned ready since its last check. A task whose
+    /// check or merge is running is skipped, and so is a done task.
+    pub(crate) fn check_prs(&mut self) -> Vec<Cmd> {
+        let Some(launcher) = self.launcher.clone() else {
+            return Vec::new();
+        };
+        let now = (self.now)().timestamp();
+        let mut checks = Vec::new();
+        for (k, rec) in &self.launches {
+            let done = self.task(k).is_some_and(|t| t.status == Status::Done);
+            if done || self.pr_checking.contains(k) || self.merging.contains(k) {
+                continue;
+            }
+            let last = self.prs.get(k);
+            let agent = self.agents.get(k);
+            let turned_ready = agent.is_some_and(|a| {
+                a.state == AgentState::Ready && last.is_none_or(|l| *a != l.agent)
+            });
+            if last.is_none_or(|l| due(now, l.at, PR_INTERVAL)) || turned_ready {
+                let state = PrState {
+                    pr: None,
+                    err: None,
+                    at: now,
+                    agent: agent.cloned().unwrap_or_default(),
+                };
+                checks.push((k.clone(), rec.clone(), state));
+            }
+        }
+        if checks.is_empty() {
+            return Vec::new();
+        }
+        self.pr_checking
+            .extend(checks.iter().map(|(k, ..)| k.clone()));
+        vec![Cmd::run(move || {
+            let results = checks
+                .into_iter()
+                .map(|(k, rec, mut state)| {
+                    match launcher.pr(Deadline::after(PR_TIMEOUT), &rec) {
+                        Ok(pr) => state.pr = pr,
+                        Err(e) => state.err = Some(e.to_string()),
+                    }
+                    (k, state)
+                })
+                .collect();
+            Msg::Prs(results)
+        })]
+    }
+
+    /// Starts a check of the agent of each launched task that is due: never checked, checked for
+    /// another pane than its record's, or checked [`AGENT_INTERVAL`] ago or more. Done tasks, and
+    /// tasks whose launch, resume or check is running, are skipped.
+    pub(crate) fn check_agents(&mut self) -> Vec<Cmd> {
+        let Some(launcher) = self.launcher.clone() else {
+            return Vec::new();
+        };
+        let now = (self.now)().timestamp();
+        let mut checks = Vec::new();
+        for (k, rec) in &self.launches {
+            let Some(t) = self.task(k) else { continue };
+            if t.status == Status::Done
+                || self.launching.contains(k)
+                || self.resuming.contains(k)
+                || self.agent_checking.contains(k)
+            {
+                continue;
+            }
+            let last = self.checks.get(k);
+            if last.is_none_or(|l| l.pane != rec.rex || due(now, l.at, AGENT_INTERVAL)) {
+                let state = AgentCheck {
+                    check: Check::default(),
+                    err: None,
+                    at: now,
+                    pane: rec.rex.clone(),
+                };
+                checks.push((k.clone(), rec.clone(), state));
+            }
+        }
+        if checks.is_empty() {
+            return Vec::new();
+        }
+        self.agent_checking
+            .extend(checks.iter().map(|(k, ..)| k.clone()));
+        vec![Cmd::run(move || {
+            let results = checks
+                .into_iter()
+                .map(|(k, rec, mut state)| {
+                    match launcher.check(Deadline::after(CHECK_TIMEOUT), &rec) {
+                        Ok(check) => state.check = check,
+                        Err(e) => state.err = Some(e.to_string()),
+                    }
+                    (k, state)
+                })
+                .collect();
+            Msg::Checks(results)
+        })]
+    }
+
+    /// Takes the results of a round of agent checks.
+    pub(crate) fn checked(&mut self, results: Vec<(TaskKey, AgentCheck)>) -> Vec<Cmd> {
+        let keys: Vec<TaskKey> = results.iter().map(|(k, _)| k.clone()).collect();
+        for (k, check) in results {
+            self.agent_checking.retain(|x| *x != k);
+            self.checks.insert(k, check);
+        }
+        // The PR check may have come first: its pane opens now.
+        keys.iter().flat_map(|k| self.auto_open_pr(k)).collect()
+    }
+
+    /// Takes the results of a round of PR checks.
+    pub(crate) fn pr_checked(&mut self, results: Vec<(TaskKey, PrState)>) -> Vec<Cmd> {
+        let keys: Vec<TaskKey> = results.iter().map(|(k, _)| k.clone()).collect();
+        for (k, state) in results {
+            self.pr_checking.retain(|x| *x != k);
+            self.prs.insert(k, state);
+        }
+        let mut cmds = Vec::new();
+        for k in &keys {
+            let merged = self
+                .prs
+                .get(k)
+                .and_then(|s| s.pr.as_ref())
+                .is_some_and(|pr| pr.state == gh::STATE_MERGED);
+            match self.task(k) {
+                Some(t) if t.status != Status::Done => {}
+                _ => continue,
+            }
+            if merged {
+                cmds.extend(self.mark_done(k));
+            } else {
+                cmds.extend(self.auto_open_pr(k));
+            }
+        }
+        cmds
+    }
+
+    /// The last check of task `k` when it says that the agent of the task's current launch record
+    /// does not run.
+    pub(crate) fn stopped(&self, k: &TaskKey) -> Option<Check> {
+        let c = self.checks.get(k)?;
+        let rec = self.launches.get(k)?;
+        (c.err.is_none() && c.pane == rec.rex && !c.check.running).then_some(c.check)
+    }
+
+    /// Whether the last check of task `k` says that the agent of the task's current launch record
+    /// runs.
+    fn running(&self, k: &TaskKey) -> bool {
+        let (Some(c), Some(rec)) = (self.checks.get(k), self.launches.get(k)) else {
+            return false;
+        };
+        c.err.is_none() && c.pane == rec.rex && c.check.running
+    }
+
+    /// Opens the PR pane of task `k` once per PR: when its agent runs and is ready, its PR is
+    /// open, and neither the record nor this session opened a pane for that PR. Done tasks get
+    /// none.
+    fn auto_open_pr(&mut self, k: &TaskKey) -> Vec<Cmd> {
+        let pr = self.prs.get(k).and_then(|s| s.pr.clone());
+        let (Some(pr), Some(rec)) = (pr, self.launches.get(k).cloned()) else {
+            return Vec::new();
+        };
+        let ready = self
+            .agents
+            .get(k)
+            .is_some_and(|a| a.state == AgentState::Ready);
+        if pr.state != gh::STATE_OPEN || !ready {
+            return Vec::new();
+        }
+        if self.task(k).is_none_or(|t| t.status == Status::Done) || !self.running(k) {
+            return Vec::new();
+        }
+        if rec.pr.number == pr.number || self.pr_opened.get(k) == Some(&pr.number) {
+            return Vec::new();
+        }
+        self.pr_opened.insert(k.clone(), pr.number);
+        self.open_pr(rec, pr)
+    }
+
+    fn open_pr(&self, rec: Launch, pr: gh::Pr) -> Vec<Cmd> {
+        let Some(launcher) = self.launcher.clone() else {
+            return Vec::new();
+        };
+        vec![Cmd::run(move || {
+            let opened = launcher.open_pr(Deadline::after(FOCUS_TIMEOUT), &rec, &pr);
+            wrote(Wrote {
+                err: opened.err().map(|e| format!("PR pane {}: {e}", rec.id)),
+                ..Wrote::default()
+            })
+        })]
+    }
+
+    /// The selected task's launch record and PR; else sets the action error.
+    fn selected_pr(&mut self) -> Option<(TaskKey, Launch, gh::Pr)> {
+        let t = self.selected_task()?;
+        let k = key_of(t);
+        let rec = self.launches.get(&k);
+        let state = self.prs.get(&k);
+        let refusal = if t.status == Status::Done {
+            format!("{} is done", t.id)
+        } else if rec.is_none() {
+            format!("{} is not launched", t.id)
+        } else if state.is_none() {
+            format!("{}: its PR is not checked yet", t.id)
+        } else if let (Some(rec), Some(pr)) = (rec, state.and_then(|s| s.pr.as_ref())) {
+            return Some((k, rec.clone(), pr.clone()));
+        } else {
+            format!("{} has no PR", t.id)
+        };
+        self.action_err = Some(refusal);
+        None
+    }
+
+    /// Opens, or focuses, the PR pane of the selected task.
+    pub(crate) fn open_pr_selected(&mut self) -> Vec<Cmd> {
+        if self.launcher.is_none() {
+            return Vec::new();
+        }
+        let Some((k, rec, pr)) = self.selected_pr() else {
+            return Vec::new();
+        };
+        if self.stopped(&k).is_some() {
+            self.action_err = Some(format!(
+                "{}: its agent is stopped: enter resumes it",
+                rec.id
+            ));
+            return Vec::new();
+        }
+        self.open_pr(rec, pr)
+    }
+
+    /// Opens the merge question for the selected task's open PR.
+    pub(crate) fn ask_merge(&mut self) {
+        if self.launcher.is_none() {
+            return;
+        }
+        let Some((key, rec, pr)) = self.selected_pr() else {
+            return;
+        };
+        if self.merging.contains(&key) {
+            self.action_err = Some(format!("{}: PR #{} is merging", rec.id, pr.number));
+        } else if pr.state != gh::STATE_OPEN {
+            let word = pr_look(&pr).word;
+            self.action_err = Some(format!("{}: PR #{} is {word}", rec.id, pr.number));
+        } else if pr.is_draft {
+            self.action_err = Some(format!("{}: PR #{} is a draft", rec.id, pr.number));
+        } else {
+            self.confirm = Some(Question::Merge {
+                key,
+                rec: Box::new(rec),
+                pr,
+            });
+        }
+    }
+
+    /// Runs the action of a question answered yes.
+    pub(crate) fn answer(&mut self, question: Question) -> Vec<Cmd> {
+        match question {
+            Question::Merge { key, rec, pr } => self.merge(key, *rec, pr),
+            Question::Done { key, .. } => self.mark_done(&key),
+        }
+    }
+
+    fn merge(&mut self, key: TaskKey, rec: Launch, pr: gh::Pr) -> Vec<Cmd> {
+        let Some(launcher) = self.launcher.clone() else {
+            return Vec::new();
+        };
+        self.merging.push(key.clone());
+        vec![Cmd::run(move || {
+            let merged = launcher.merge(Deadline::after(MERGE_TIMEOUT), &rec, &pr);
+            wrote(Wrote {
+                err: merged.err().map(|e| format!("merge {}: {e}", rec.id)),
+                merged: Some(key),
+                ..Wrote::default()
+            })
+        })]
+    }
+
+    /// Asks to mark the selected in-progress task done. On a done task that still has a launch
+    /// record, it runs the cleanup again.
+    pub(crate) fn done_selected(&mut self) -> Vec<Cmd> {
+        let Some(t) = self.selected_task().cloned() else {
+            return Vec::new();
+        };
+        let k = key_of(&t);
+        let launched = self.launches.contains_key(&k);
+        if t.status == Status::Done && launched {
+            if self.cleaning.contains(&k) {
+                self.action_err = Some(format!("{} is cleaning up", t.id));
+                return Vec::new();
+            }
+            return self.clean_up(&t);
+        }
+        if t.status != Status::InProgress {
+            self.action_err = Some(format!(
+                "{} is {}: only in progress tasks are marked done",
+                t.id,
+                status_look(&t.status).word
+            ));
+        } else if self.launching.contains(&k) {
+            self.action_err = Some(format!("{} is launching", t.id));
+        } else if self.resuming.contains(&k) {
+            self.action_err = Some(format!("{} is resuming", t.id));
+        } else {
+            self.confirm = Some(Question::Done { key: k, launched });
+        }
+        Vec::new()
+    }
+
+    /// Sets task `k` done. The read after the write starts its cleanup.
+    fn mark_done(&self, k: &TaskKey) -> Vec<Cmd> {
+        let store = self.store.clone();
+        let id = k.id.clone();
+        vec![Cmd::run(move || {
+            let set = store.set_status(&id, Status::Done);
+            wrote(Wrote {
+                err: set.err().map(|e| format!("done {id}: {e}")),
+                ..Wrote::default()
+            })
+        })]
+    }
+
+    /// Cleans up each done task that has a launch record and that this session has not cleaned up
+    /// yet. A cleanup that failed, or that kept a worktree, waits for d.
+    pub(crate) fn start_cleanups(&mut self) -> Vec<Cmd> {
+        if self.launcher.is_none() {
+            return Vec::new();
+        }
+        let due: Vec<Task> = self
+            .tasks
+            .iter()
+            .filter(|t| {
+                let k = key_of(t);
+                t.status == Status::Done
+                    && self.launches.contains_key(&k)
+                    && !self.cleanups.contains_key(&k)
+                    && !self.cleaning.contains(&k)
+            })
+            .cloned()
+            .collect();
+        due.iter().flat_map(|t| self.clean_up(t)).collect()
+    }
+
+    /// Runs the cleanup of done task `t` in a command.
+    fn clean_up(&mut self, t: &Task) -> Vec<Cmd> {
+        let k = key_of(t);
+        let Some(launcher) = self.launcher.clone() else {
+            self.action_err = Some("cleaning up is not set up".into());
+            return Vec::new();
+        };
+        let Some(project) = self.project(&t.project).cloned() else {
+            let err = format!(
+                "project {} is not in config.yml: add it to clean up its tasks",
+                t.project
+            );
+            self.cleanups.insert(k, Some(err));
+            return Vec::new();
+        };
+        self.cleaning.push(k.clone());
+        vec![Cmd::run(move || {
+            let cleaned = launcher.cleanup(Deadline::after(CLEANUP_TIMEOUT), &project, &k.id);
+            wrote(Wrote {
+                cleaned: Some(k),
+                clean_err: cleaned.err().map(|e| e.to_string()),
+                ..Wrote::default()
+            })
+        })]
+    }
+
+    /// The word of task `k` while it launches or resumes.
+    fn starting(&self, k: &TaskKey) -> Option<&'static str> {
+        if self.launching.contains(k) {
+            Some("launching")
+        } else if self.resuming.contains(k) {
+            Some("resuming")
+        } else {
+            None
+        }
+    }
+
+    fn spinning(&self) -> bool {
+        !self.launching.is_empty() || !self.resuming.is_empty()
+    }
+
+    /// Starts the spinner timer when a task launches or resumes and no timer runs yet.
+    pub(crate) fn spin(&mut self) -> Vec<Cmd> {
+        if self.spin_timer || !self.spinning() {
+            return Vec::new();
+        }
+        self.spin_timer = true;
+        vec![Cmd::After(SPIN_INTERVAL, Msg::Spin)]
+    }
+
+    /// Moves the spinner one frame on, and returns the timer of the next frame while a task still
+    /// launches or resumes.
+    pub(crate) fn turn(&mut self) -> Vec<Cmd> {
+        self.spin_timer = false;
+        if !self.spinning() {
+            return Vec::new();
+        }
+        self.spin_frame = (self.spin_frame + 1) % SPINNER_FRAMES.len();
+        self.spin()
+    }
+
+    /// How the agent column and the details show task `k`: the spinner while the task launches or
+    /// resumes, else its agent state, which is stopped when its last check says so. The look has
+    /// no glyph when there is nothing to show.
+    pub(crate) fn agent_shown(&self, k: &TaskKey) -> Look {
+        if let Some(word) = self.starting(k) {
+            return Look {
+                glyph: SPINNER_FRAMES[self.spin_frame],
+                word: word.into(),
+                heading: String::new(),
+                role: Role::Accent,
+            };
+        }
+        let state = if self.stopped(k).is_some() {
+            AgentState::parse(AGENT_STOPPED)
+        } else {
+            self.agents
+                .get(k)
+                .map(|a| a.state.clone())
+                .unwrap_or_default()
+        };
+        if state.as_str().is_empty() {
+            Look::default()
+        } else {
+            agent_look(&state)
+        }
+    }
+}

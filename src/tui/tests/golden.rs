@@ -1,0 +1,144 @@
+//! The golden screens of `tests/golden/`, which the Go TUI wrote. Each state's recipe is its doc
+//! comment in `internal/tui/golden_test.go`.
+
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+use tempfile::TempDir;
+
+use super::launch::Fake;
+use super::*;
+
+const SIZES: [(u16, u16); 3] = [(80, 24), (60, 20), (120, 40)];
+
+/// A state: its model, and the temporary home that the model reads.
+type State = (TempDir, Model);
+
+type Build = fn((u16, u16)) -> State;
+
+/// Sizes a model, runs its first read and every command that follows.
+fn begin(
+    dir: TempDir,
+    s: &Store,
+    cfg: Config,
+    launcher: Option<Arc<Fake>>,
+    size: (u16, u16),
+) -> State {
+    let launcher = launcher.map(|f| f as Arc<dyn Launcher>);
+    let mut m = Model::new(s.clone(), cfg, "", launcher);
+    m.now = Arc::new(fixed_now);
+    m.update(Msg::Size(size.0, size.1));
+    let cmds = m.init();
+    run(&mut m, cmds, true);
+    (dir, m)
+}
+
+fn keys(state: &mut State, keys: &[&str]) {
+    for k in keys {
+        let cmds = state.1.update(key(k));
+        run(&mut state.1, cmds, true);
+    }
+}
+
+fn plain_fixture(size: (u16, u16), pressed: &[&str]) -> State {
+    let (dir, s, cfg) = fixture();
+    let mut state = begin(dir, &s, cfg, None, size);
+    keys(&mut state, pressed);
+    state
+}
+
+fn tasks(size: (u16, u16)) -> State {
+    plain_fixture(size, &[])
+}
+
+fn backlog(size: (u16, u16)) -> State {
+    plain_fixture(size, &["2"])
+}
+
+fn done(size: (u16, u16)) -> State {
+    plain_fixture(size, &["3"])
+}
+
+fn scrolled(size: (u16, u16)) -> State {
+    let (dir, s, cfg) = fixture();
+    for i in 1..=40 {
+        let title = format!("Scroll task {i:02}");
+        create(&s, &workbench(), &title, Status::Todo);
+    }
+    let mut state = begin(dir, &s, cfg, None, size);
+    press(&mut state.1, &["down"; 50]);
+    state
+}
+
+fn filter(size: (u16, u16)) -> State {
+    let mut state = plain_fixture(size, &[]);
+    filter_to(&mut state.1, "maestro");
+    state
+}
+
+fn empty(size: (u16, u16)) -> State {
+    let (_, _, cfg) = fixture();
+    let (dir, s) = new_store();
+    begin(dir, &s, cfg, None, size)
+}
+
+fn error(size: (u16, u16)) -> State {
+    let (dir, s, cfg) = fixture();
+    let f = Arc::new(Fake::new(&s));
+    f.calls().err = Some("rex new: server not running".into());
+    let mut state = begin(dir, &s, cfg, Some(f), size);
+    keys(&mut state, &["down", "enter"]);
+    state
+}
+
+/// The states, by name. A state whose golden file is pending has no builder yet.
+const STATES: [(&str, Build); 7] = [
+    ("tasks", tasks),
+    ("backlog", backlog),
+    ("done", done),
+    ("scrolled", scrolled),
+    ("filter", filter),
+    ("empty", empty),
+    ("error", error),
+];
+
+/// The screen as a golden file holds it: no styles, no spaces at the ends of lines.
+fn golden_text(m: &Model) -> String {
+    screen(m)
+        .iter()
+        .map(|l| format!("{}\n", l.trim_end_matches(' ')))
+        .collect()
+}
+
+#[test]
+fn test_golden_screens() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let pending = fs::read_to_string(tests.join("golden-pending.txt")).unwrap();
+    let pending: Vec<&str> = pending.lines().collect();
+    let mut wrong = Vec::new();
+    for (name, build) in STATES {
+        assert!(!pending.contains(&name), "{name} is built but pending");
+        for size in SIZES {
+            let file = format!("{name}-{}x{}.txt", size.0, size.1);
+            let (_dir, m) = build(size);
+            check_widths(&m, size.0.into(), size.1.into());
+            let got = golden_text(&m);
+            let want = fs::read_to_string(tests.join("golden").join(&file)).unwrap();
+            if got != want {
+                wrong.push(format!("{file}:\n{got}\nwant\n{want}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "screens differ:\n{}", wrong.join("\n"));
+
+    // Every golden file is a state that is built or still pending.
+    for entry in fs::read_dir(tests.join("golden")).unwrap() {
+        let file = entry.unwrap().file_name().into_string().unwrap();
+        let name = file.rsplit_once('-').unwrap().0;
+        assert!(
+            STATES.iter().any(|(n, _)| *n == name) || pending.contains(&name),
+            "{file} is no golden state"
+        );
+    }
+}

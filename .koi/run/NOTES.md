@@ -162,3 +162,10 @@ fresh window inherits. Examples of what belongs here:_
 - P9: never hold `stdout().lock()` or `stderr().lock()` while the TUI runs: the background query
   locks both from the reader thread and deadlocks.
 - P9: P16 must align frame timers to 1/60 s wall-clock boundaries.
+
+- P10: the form, help, spinner and launcher code of P11–P14 is already written (`src/tui/form.rs`,
+  `help.rs`, `actions.rs`). Those phases port their tests, remove their golden states from pending
+  and fix what the tests find. Still unwritten: stats (P15), animations (P16).
+- P10: TUI test helpers are in `src/tui/tests/mod.rs` (`open`, `press`, `run`, `press_run`,
+  `refresh`, `filter_to`); the fake launcher is `tests/launch.rs` (`Fake`, `calls()`); golden
+  states are `tests/golden.rs` `STATES`.

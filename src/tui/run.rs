@@ -95,6 +95,7 @@ fn enter(mut out: impl Write) -> io::Result<()> {
         out,
         EnterAlternateScreen,
         SetTitle("maestro"),
+        SetCursorStyle::SteadyBlock,
         EnableBracketedPaste,
         EnableFocusChange,
         PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES),
@@ -174,7 +175,9 @@ fn event_loop(
 
         screen.draw(|frame| {
             let area = frame.area();
-            model.draw(area, frame.buffer_mut());
+            if let Some(cursor) = model.draw(area, frame.buffer_mut()) {
+                frame.set_cursor_position(cursor);
+            }
         })?;
 
         let next = timers.iter().map(|(at, _)| *at).min();

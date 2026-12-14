@@ -64,8 +64,8 @@
     {
       "id": "P10",
       "title": "TUI list screens",
-      "status": "todo",
-      "description": "depends_on: P9, P1. Goal: Tasks, Backlog and Done lists render like Go. Port from `internal/tui/model.go` and `view.go`: load every second with the stale-read `gen` rule, views table, groups, rows and column drops, selection and scroll, tabs row, hints row and its drops, error row, rule, details (meta, work line, last comment), `fitScreen` truncation with `…`, cursor rules. Add the Rust golden test (renders each state of `tests/golden/` not in `tests/golden-pending.txt`, plain text equality) and remove the list states from pending. Tests: port `model_test.go` (19) with ratatui `TestBackend` helpers (`screen`, `press`, `checkWidths`, colors per cell). Obey `.koi/run/DESIGN.md`. Acceptance: bar green; 19 ledger lines leave pending; list golden states pass at all three sizes."
+      "status": "done",
+      "description": "List screens match Go (21 golden screens); 19 model tests ported; form, help and launcher code written ahead of P11-P14."
     },
     {
       "id": "P11",

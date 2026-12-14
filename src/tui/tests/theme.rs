@@ -7,7 +7,7 @@ use crate::tui::run::is_dark;
 use crate::tui::theme::{MIDORI_DARK, MIDORI_LIGHT, Palette};
 
 /// Fails when the screen sets a color that is not in `p`.
-fn check_colors(m: &Model, p: &Palette) {
+pub(super) fn check_colors(m: &Model, p: &Palette) {
     let allowed = [
         p.surface, p.ink, p.muted, p.faint, p.green, p.moss, p.gold, p.red, p.tab_bg, p.tab_fg,
         p.badge_bg, p.badge_fg,
