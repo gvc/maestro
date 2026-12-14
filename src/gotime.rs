@@ -29,6 +29,16 @@ pub fn parse_rfc3339(s: &str) -> Option<ZonedDateTime> {
 /// Formats `t` as Go's `t.Format(time.RFC3339)`: whole seconds, then `Z` for a zero offset or
 /// `±hh:mm`.
 pub fn format_rfc3339(t: &ZonedDateTime) -> String {
+    format(t, false)
+}
+
+/// Formats `t` as Go's `t.Format(time.RFC3339Nano)`: as [`format_rfc3339`], with the fraction of
+/// a second after the seconds, trailing zeros dropped.
+pub fn format_rfc3339_nano(t: &ZonedDateTime) -> String {
+    format(t, true)
+}
+
+fn format(t: &ZonedDateTime, nanos: bool) -> String {
     let dt = t.datetime();
     let mut out = format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
@@ -39,15 +49,58 @@ pub fn format_rfc3339(t: &ZonedDateTime) -> String {
         dt.minute(),
         dt.second()
     );
+    let fraction = dt.subsec_nanosecond();
+    if nanos && fraction != 0 {
+        out.push('.');
+        out.push_str(format!("{fraction:09}").trim_end_matches('0'));
+    }
     let seconds = t.offset().seconds();
     if seconds == 0 {
         out.push('Z');
     } else {
-        let sign = if seconds < 0 { '-' } else { '+' };
-        let minutes = seconds.unsigned_abs() / 60;
+        // Go drops the seconds of the offset, and takes the sign of what is left.
+        let minutes = seconds / 60;
+        let sign = if minutes < 0 { '-' } else { '+' };
+        let minutes = minutes.unsigned_abs();
         out.push_str(&format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60));
     }
     out
+}
+
+/// Unix seconds of Go's zero time, 0001-01-01T00:00:00Z.
+const GO_ZERO_SECONDS: i64 = -62_135_596_800;
+
+/// Formats `t` as Go's `Time.MarshalJSON`, without the quotes: [`format_rfc3339_nano`], with
+/// `None` standing for Go's zero time. Fails, as Go does, on a year outside 0 to 9999 and on an
+/// offset of 24 hours or more.
+pub fn format_json(t: Option<&ZonedDateTime>) -> Result<String, &'static str> {
+    let Some(t) = t else {
+        return Ok("0001-01-01T00:00:00Z".to_owned());
+    };
+    if !(0..=9999).contains(&t.datetime().year()) {
+        return Err("year outside of range [0,9999]");
+    }
+    if t.offset().seconds().unsigned_abs() / 3600 >= 24 {
+        return Err("timezone hour outside of range [0,23]");
+    }
+    Ok(format_rfc3339_nano(t))
+}
+
+/// Parses `s` as Go's `Time.UnmarshalJSON` does with the content of a JSON string: as
+/// [`parse_rfc3339`]. Go's zero time, at offset zero, gives `None`. The error is Go's text, short
+/// of the detail Go gives after it.
+pub fn parse_json(s: &str) -> Result<Option<ZonedDateTime>, String> {
+    let t = parse_rfc3339(s).ok_or_else(|| {
+        format!(
+            "parsing time {} as \"2006-01-02T15:04:05Z07:00\"",
+            crate::error::quote(s)
+        )
+    })?;
+    let ts = t.timestamp();
+    let zero = ts.as_second() == GO_ZERO_SECONDS
+        && ts.subsec_nanosecond() == 0
+        && t.offset().seconds() == 0;
+    Ok((!zero).then_some(t))
 }
 
 /// How a time of day spells its fields.
@@ -179,6 +232,8 @@ fn two_digits(a: u8, b: u8) -> Option<i8> {
 
 #[cfg(test)]
 mod tests {
+    use jiff::Timestamp;
+
     use super::*;
 
     /// A time as Go reads it: Unix seconds, nanoseconds, offset seconds and
@@ -292,6 +347,87 @@ mod tests {
         ("2026-12-08T1:2:03Z", None),
         ("2026-12-08T001:02:03Z", None),
     ];
+
+    /// Times as Unix seconds, nanoseconds and offset seconds, and what Go's `json.Marshal` gives
+    /// for them (Go 1.27.5). 9999-12-31T23:59:59.999999999Z is left out: jiff cannot hold it.
+    const TIMES: &[(i64, i32, i32, &str)] = &[
+        (1796765400, 0, -10800, "\"2026-12-08T18:30:00-03:00\""),
+        (
+            1796765400,
+            500000000,
+            -10800,
+            "\"2026-12-08T18:30:00.5-03:00\"",
+        ),
+        (
+            1796765400,
+            123456789,
+            0,
+            "\"2026-12-08T21:30:00.123456789Z\"",
+        ),
+        (
+            1796765400,
+            1,
+            3600,
+            "\"2026-12-08T22:30:00.000000001+01:00\"",
+        ),
+        (
+            1796765400,
+            100,
+            20700,
+            "\"2026-12-09T03:15:00.0000001+05:45\"",
+        ),
+        (1796765400, 0, 30, "\"2026-12-08T21:30:30+00:00\""),
+        (1796765400, 0, -30, "\"2026-12-08T21:29:30+00:00\""),
+        (1796765400, 0, -86340, "\"2026-12-07T21:31:00-23:59\""),
+        (
+            1796765400,
+            0,
+            86400,
+            "error: json: error calling MarshalJSON for type *time.Time: timezone hour outside of range [0,23]",
+        ),
+        (
+            1796765400,
+            0,
+            -86400,
+            "error: json: error calling MarshalJSON for type *time.Time: timezone hour outside of range [0,23]",
+        ),
+        (-62135596800, 0, 0, "\"0001-01-01T00:00:00Z\""),
+        (-62135596800, 0, -10800, "\"0000-12-31T21:00:00-03:00\""),
+        (-62167219200, 0, 0, "\"0000-01-01T00:00:00Z\""),
+        (
+            -62167219201,
+            0,
+            0,
+            "error: json: error calling MarshalJSON for type *time.Time: year outside of range [0,9999]",
+        ),
+        (0, 0, 0, "\"1970-01-01T00:00:00Z\""),
+    ];
+
+    #[test]
+    fn json_times_match_go() {
+        for (sec, nanos, offset, want) in TIMES {
+            let t = Timestamp::new(*sec, *nanos)
+                .unwrap()
+                .to_zoned_datetime(TimeZone::fixed(Offset::from_seconds(*offset).unwrap()));
+            let got = match format_json(Some(&t)) {
+                Ok(s) => format!("\"{s}\""),
+                Err(reason) => {
+                    format!("error: json: error calling MarshalJSON for type *time.Time: {reason}")
+                }
+            };
+            assert_eq!(got, *want, "({sec}, {nanos}, {offset})");
+        }
+    }
+
+    #[test]
+    fn json_zero_time_is_none() {
+        assert_eq!(format_json(None).unwrap(), "0001-01-01T00:00:00Z");
+        assert_eq!(parse_json("0001-01-01T00:00:00Z"), Ok(None));
+        assert_eq!(parse_json("0001-01-01T00:00:00+00:00"), Ok(None));
+        let t = parse_json("0000-12-31T21:00:00-03:00").unwrap().unwrap();
+        assert_eq!(format_json(Some(&t)).unwrap(), "0000-12-31T21:00:00-03:00");
+        assert!(parse_json("bad").is_err());
+    }
 
     #[test]
     fn times_past_jiffs_range_read_as_none() {

@@ -21,6 +21,8 @@ pub enum ErrorKind {
     NotFound,
     /// A task ID that several projects hold (Go `store.ErrAmbiguous`).
     Ambiguous,
+    /// A task that already has a launch record (Go `store.ErrLaunched`).
+    Launched,
     /// A file or directory that does not exist (Go `fs.ErrNotExist`).
     NotExist,
     /// Anything else.

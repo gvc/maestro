@@ -127,7 +127,14 @@ pub fn load_config(home: &Path, user_home: &str) -> Result<Config> {
 /// sorted by name.
 pub fn parse_config(data: &[u8], user_home: &str) -> Result<Config> {
     let text = std::str::from_utf8(data).map_err(|e| Error::other(e.to_string()))?;
-    let raw: ConfigFile = serde_norway::from_str(text).map_err(|e| Error::other(e.to_string()))?;
+    // Go's yaml.Decoder reads the first document and ignores the rest. A null document is an
+    // empty config.
+    let raw = match serde_norway::Deserializer::from_str(text).next() {
+        Some(doc) => Option::<ConfigFile>::deserialize(doc)
+            .map_err(|e| Error::other(e.to_string()))?
+            .unwrap_or_default(),
+        None => ConfigFile::default(),
+    };
     let mut cfg = Config::default();
     let mut prefixes: HashMap<String, String> = HashMap::new();
     for (name, p) in raw.projects.unwrap_or_default() {
