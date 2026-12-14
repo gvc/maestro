@@ -40,8 +40,8 @@
     {
       "id": "P6",
       "title": "Launcher: names, prompt, git, launch, PR actions",
-      "status": "todo",
-      "description": "depends_on: P5. Goal: `src/launch/` launches tasks as Go does. Port `internal/launch/name.go` (worktree path, branch slug, tab label), `prompt.go` (prompt and grilling rules, text byte-identical), `git.go` (worktrees, fetch of `origin/HEAD`, start point, `maestro.<ID>.branch` records, taken-name rules, `gh pr view` check), `launch.go` (Launch, Grill, Focus, PR, OpenPR, Merge, session UUID, `env K=V` prefix, `--settings`, `--model opus` default). Tests: port `launch_test.go` (24), `pr_test.go` (6) with the fakes and real temp repos. Acceptance: bar green; 30 ledger lines leave pending."
+      "status": "done",
+      "description": "Launch, git worktrees, prompt and PR actions ported; 30 ledger lines done (180 pending); all gates green."
     },
     {
       "id": "P7",

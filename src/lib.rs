@@ -11,6 +11,7 @@ mod filepath;
 pub mod gh;
 mod gojson;
 mod gotime;
+pub mod launch;
 pub mod rex;
 pub mod store;
 #[cfg(test)]

@@ -8,6 +8,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -38,7 +40,7 @@ impl Deadline {
         }
     }
 
-    fn passed(self) -> bool {
+    pub(crate) fn passed(self) -> bool {
         self.0.is_some_and(|at| Instant::now() >= at)
     }
 }
@@ -46,6 +48,20 @@ impl Deadline {
 /// Runs `cmd` with no input and returns what it printed and how it ended. At `deadline` the
 /// program is killed. The error is Go's text for a command that did not run.
 pub(crate) fn output(cmd: &mut Command, deadline: Deadline) -> Result<Output> {
+    run(cmd, deadline, None)
+}
+
+/// Runs `cmd` as [`output`] does, but stops waiting for its output `delay` after it ended, as
+/// Go's `Cmd.WaitDelay`: a program it started may hold the pipes open.
+pub(crate) fn output_with_wait_delay(
+    cmd: &mut Command,
+    deadline: Deadline,
+    delay: Duration,
+) -> Result<Output> {
+    run(cmd, deadline, Some(delay))
+}
+
+fn run(cmd: &mut Command, deadline: Deadline, delay: Option<Duration>) -> Result<Output> {
     if deadline.passed() {
         return Err(Error::other("context deadline exceeded"));
     }
@@ -53,46 +69,87 @@ pub(crate) fn output(cmd: &mut Command, deadline: Deadline) -> Result<Output> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| start_error(cmd, &e))?;
-    let Some(at) = deadline.0 else {
-        return child
-            .wait_with_output()
-            .map_err(|e| Error::other(error::reason(&e)));
-    };
+    let failed = |e: io::Error| Error::other(error::reason(&e));
+    if deadline.0.is_none() && delay.is_none() {
+        return child.wait_with_output().map_err(failed);
+    }
     let stdout = read_all(child.stdout.take());
     let stderr = read_all(child.stderr.take());
     let mut pause = Duration::from_micros(100);
     let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < at => {
-                thread::sleep(pause);
-                pause = (pause * 2).min(Duration::from_millis(10));
-            }
-            Ok(None) => {
-                // A kill fails only when the program has ended; wait reports how.
-                let _ = child.kill();
-                break child.wait().map_err(|e| Error::other(error::reason(&e)))?;
-            }
-            Err(e) => return Err(Error::other(error::reason(&e))),
+        if let Some(status) = child.try_wait().map_err(failed)? {
+            break status;
         }
+        if deadline.passed() {
+            // A kill fails only when the program has ended; wait reports how.
+            let _ = child.kill();
+            break child.wait().map_err(failed)?;
+        }
+        thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(10));
     };
+    let until = delay.map(|d| Instant::now() + d);
+    let (stdout, out_done) = stdout.finish(until);
+    let (stderr, err_done) = stderr.finish(until);
+    if !(out_done && err_done) && status.success() {
+        return Err(Error::other("exec: WaitDelay expired before I/O complete"));
+    }
     Ok(Output {
         status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
+        stdout,
+        stderr,
     })
 }
 
-/// Reads `pipe` to its end on a thread, so a program that fills one pipe does not block.
-fn read_all(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
+/// A pipe being read on a thread, so a program that fills one pipe does not block.
+struct Reading {
+    data: Arc<Mutex<Vec<u8>>>,
+    /// Disconnects when the pipe is read to its end.
+    done: Receiver<()>,
+}
+
+impl Reading {
+    /// Waits for the end of the pipe, until `until` when it is set, and returns what was read and
+    /// whether that was all.
+    fn finish(self, until: Option<Instant>) -> (Vec<u8>, bool) {
+        let ended = match until {
+            None => {
+                // Nothing is ever sent: this returns when the sender is dropped.
+                let _ = self.done.recv();
+                true
+            }
+            Some(at) => {
+                let left = at.saturating_duration_since(Instant::now());
+                self.done.recv_timeout(left) == Err(RecvTimeoutError::Disconnected)
+            }
+        };
+        let data = std::mem::take(&mut *self.data.lock().unwrap_or_else(|e| e.into_inner()));
+        (data, ended)
+    }
+}
+
+fn read_all(pipe: Option<impl Read + Send + 'static>) -> Reading {
+    let data = Arc::new(Mutex::new(Vec::new()));
+    let (sender, done) = mpsc::channel();
+    let shared = Arc::clone(&data);
     thread::spawn(move || {
-        let mut data = Vec::new();
-        if let Some(mut pipe) = pipe {
-            // What was read before an error is all there is.
-            let _ = pipe.read_to_end(&mut data);
+        let _sender: mpsc::Sender<()> = sender;
+        let Some(mut pipe) = pipe else { return };
+        let mut chunk = [0; 8192];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => return,
+                Ok(n) => shared
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                // What was read before an error is all there is.
+                Err(_) => return,
+            }
         }
-        data
-    })
+    });
+    Reading { data, done }
 }
 
 /// Returns Go's text for a command that did not start.

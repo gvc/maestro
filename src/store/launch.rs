@@ -186,7 +186,7 @@ pub(super) fn check_record_key(project: &str, id: &str) -> Result<()> {
 }
 
 /// Returns Go's `ErrLaunched` for task `id`.
-pub(super) fn launched_error(id: &str) -> Error {
+pub(crate) fn launched_error(id: &str) -> Error {
     Error::new(ErrorKind::Launched, format!("task already launched: {id}"))
 }
 

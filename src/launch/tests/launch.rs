@@ -1,0 +1,686 @@
+//! Port of `internal/launch/launch_test.go`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use super::*;
+use crate::claude;
+use crate::error::ErrorKind;
+use crate::gh;
+use crate::launch::git::{branch_key, same_path};
+use crate::launch::name::MAX_TAB_TITLE;
+use crate::launch::{branch_name, grill_rules, prompt, tab_label};
+use crate::store::{self, Launch, RexPane};
+use crate::testkit::Gh;
+
+/// Reports whether `s` is a version 4 UUID in lower case.
+fn is_uuid_v4(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12])
+        && s.bytes()
+            .all(|b| b == b'-' || b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && parts[2].starts_with('4')
+        && parts[3].starts_with(['8', '9', 'a', 'b'])
+}
+
+/// Returns the branches that the git config of `repo` records for task `id`, oldest first,
+/// joined with spaces.
+fn recorded_branches(repo: &str, id: &str) -> String {
+    let out = git(repo, &["config", "--get-all", &branch_key(id)]);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn rex_pane(session: &str, tab: &str, pane: &str) -> RexPane {
+    RexPane {
+        session: session.into(),
+        tab: tab.into(),
+        pane: pane.into(),
+    }
+}
+
+fn with_gh(e: &mut Env) -> Gh {
+    let f = Gh::new();
+    e.launcher.gh = Some(gh::Client {
+        path: f.path.clone(),
+        ..gh::Client::default()
+    });
+    f
+}
+
+/// Makes the project repository a clone of a new repository, its origin, and returns the path
+/// of origin with the directory that holds both.
+fn clone_origin(e: &mut Env) -> (TempDir, String) {
+    let (tmp, origin) = testkit::git_repo();
+    let clone = Path::new(&origin).parent().unwrap().join("clone");
+    let clone = clone.to_str().unwrap().to_owned();
+    git(&origin, &["clone", "-q", &origin, &clone]);
+    e.project.repo = clone;
+    (tmp, origin)
+}
+
+// go: internal/launch TestLaunchCreatesWorktreeRecordAndAgent
+#[test]
+fn test_launch_creates_worktree_record_and_agent() {
+    let mut e = Env::new();
+    e.project.claude_config_dir = "/Users/dev/.claude-work".into();
+    let task = e.task(
+        "Fix the login redirect",
+        "Keep ?next= on redirect.",
+        Status::Todo,
+    );
+
+    let rec = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+
+    let wt = e.worktree();
+    let branch = "dev/fix-the-login-redirect";
+    assert_eq!(git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]), branch);
+    assert_eq!(recorded_branches(&e.project.repo, "MAE-1"), branch);
+    assert_eq!(
+        git(&wt, &["rev-parse", "HEAD"]),
+        git(&e.project.repo, &["rev-parse", "main"])
+    );
+
+    // The record on disk, with the pane Rex returned for call 2 (rex new).
+    let saved = e.store.get_launch("maestro", "MAE-1").unwrap();
+    assert!(is_uuid_v4(&saved.session_id), "{:?}", saved.session_id);
+    let want = Launch {
+        project: "maestro".into(),
+        id: "MAE-1".into(),
+        session_id: saved.session_id.clone(),
+        worktree: wt.clone(),
+        branch: branch.into(),
+        rex: rex_pane("session:2", "window:2", "block:2"),
+        launched: Some(fixed_now()),
+        ..Launch::default()
+    };
+    assert_eq!(saved, want);
+    assert_eq!(rec, saved);
+
+    // Rex: no session labelled maestro, so a new one, in the worktree.
+    let settings = claude::settings(MAESTRO_BIN, &e.home(), "MAE-1").unwrap();
+    let text = prompt(&task, branch, MAESTRO_BIN);
+    let home = format!("MAESTRO_HOME={}", e.home());
+    let want_new = strings(&[
+        "new",
+        "-c",
+        &wt,
+        "--window=MAE-1 Fix the login redirect",
+        "--json",
+        "maestro",
+        "--",
+        "env",
+        &home,
+        "CLAUDE_CONFIG_DIR=/Users/dev/.claude-work",
+        &e.claude.path,
+        "--session-id",
+        &saved.session_id,
+        "--settings",
+        &settings,
+        "--model",
+        "opus",
+        &text,
+    ]);
+    assert_eq!(e.rex.calls(), [strings(&["ls", "--json"]), want_new]);
+
+    // What claude saw.
+    let runs = e.claude.runs();
+    assert_eq!(runs.len(), 1);
+    let run = &runs[0];
+    let want_args = strings(&[
+        "--session-id",
+        &saved.session_id,
+        "--settings",
+        &settings,
+        "--model",
+        "opus",
+        &text,
+    ]);
+    assert_eq!(run.args, want_args);
+    assert_eq!(run.dir, wt);
+    assert_eq!(run.env["CLAUDE_CONFIG_DIR"], "/Users/dev/.claude-work");
+    assert_eq!(run.env["MAESTRO_HOME"], e.home());
+    assert_eq!(e.status("MAE-1"), Status::InProgress);
+}
+
+// go: internal/launch TestLaunchModelPermissionModeAndNoConfigDir
+#[test]
+fn test_launch_model_permission_mode_and_no_config_dir() {
+    let mut e = Env::new();
+    e.project.model = "sonnet".into();
+    e.project.permission_mode = "acceptEdits".into();
+    let task = e.task("Someday", "", Status::Backlog);
+    // A session labelled maestro exists: the tab opens in it.
+    e.rex.reply(
+        1,
+        r#"{"sessions":[{"session_id":"session:home","label":"home"},{"session_id":"session:m","label":"maestro"}]}"#,
+    );
+
+    e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    let calls = e.rex.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let wt = e.worktree();
+    assert_eq!(
+        calls[1][..9],
+        strings(&[
+            "window",
+            "new",
+            "-s",
+            "session:m",
+            "-c",
+            &wt,
+            "--focus=false",
+            "--json",
+            "MAE-1 Someday",
+        ])
+    );
+    let runs = e.claude.runs();
+    assert_eq!(runs.len(), 1);
+    let args = &runs[0].args;
+    assert_eq!(args.len(), 9, "{args:?}");
+    assert_eq!(
+        args[4..8],
+        strings(&["--model", "sonnet", "--permission-mode", "acceptEdits"])
+    );
+    assert_eq!(runs[0].env.get("CLAUDE_CONFIG_DIR"), None);
+    let rec = e.store.get_launch("maestro", "MAE-1").unwrap();
+    assert_eq!(rec.rex, rex_pane("session:m", "window:2", "block:2"));
+    assert_eq!(e.status("MAE-1"), Status::InProgress);
+}
+
+// go: internal/launch TestNoPermissionFlagByDefault
+#[test]
+fn test_no_permission_flag_by_default() {
+    let e = Env::new();
+    let task = e.task("Task", "", Status::Todo);
+    e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    for a in &e.claude.runs()[0].args {
+        assert!(
+            !a.starts_with("--permission") && !a.starts_with("--dangerously"),
+            "claude got {a:?} with no permission_mode set"
+        );
+    }
+}
+
+// go: internal/launch TestLaunchRefusesLaunchedTask
+#[test]
+fn test_launch_refuses_launched_task() {
+    let e = Env::new();
+    let task = e.task("Task", "", Status::Todo);
+    e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    // Back to todo by hand: the record still stands for a live agent.
+    e.store.set_status(&task.id, Status::Todo).unwrap();
+    let err = e.launcher.launch(CTX, &e.project, &task.id).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Launched, "{err}");
+    assert_eq!(e.rex.calls().len(), 2);
+    assert_eq!(e.claude.runs().len(), 1);
+}
+
+// go: internal/launch TestLaunchRefusesOtherStatuses
+#[test]
+fn test_launch_refuses_other_statuses() {
+    let e = Env::new();
+    for status in [Status::InProgress, Status::Done] {
+        let task = e.task("Task", "", status);
+        let err = e.launcher.launch(CTX, &e.project, &task.id).unwrap_err();
+        assert!(err.to_string().contains("only todo and backlog"), "{err}");
+    }
+    assert!(e.rex.calls().is_empty());
+    let claude_dir = PathBuf::from(&e.project.repo).join(".claude");
+    assert!(!claude_dir.exists(), "a refused launch touched the repo");
+}
+
+// go: internal/launch TestRexFailureRemovesRecordAndRetryReusesWorktree
+#[test]
+fn test_rex_failure_removes_record_and_retry_reuses_worktree() {
+    let e = Env::new();
+    let task = e.task("Task", "", Status::Todo);
+    e.rex.fail(2, 1, "Error: server not running\n");
+
+    let err = e.launcher.launch(CTX, &e.project, &task.id).unwrap_err();
+    assert!(err.to_string().contains("server not running"), "{err}");
+    let gone = e.store.get_launch("maestro", &task.id).unwrap_err();
+    assert_eq!(gone.kind(), ErrorKind::NotExist, "{gone}");
+    assert_eq!(e.status(&task.id), Status::Todo);
+    let wt = e.worktree();
+    assert!(Path::new(&wt).exists(), "worktree removed");
+
+    // Retry: the worktree is reused, Rex answers.
+    let rec = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    assert_eq!((rec.worktree, rec.branch), (wt, "dev/task".to_owned()));
+    assert_eq!(recorded_branches(&e.project.repo, "MAE-1"), "dev/task");
+    assert_eq!(e.claude.runs().len(), 1);
+}
+
+// go: internal/launch TestLaunchChecksOutTheRecordedBranch
+#[test]
+fn test_launch_checks_out_the_recorded_branch() {
+    let e = Env::new();
+    // The title changed since the branch was made: the record wins.
+    let task = e.task("Task renamed", "", Status::Todo);
+    let repo = &e.project.repo;
+    git(repo, &["branch", "dev/task"]);
+    git(
+        repo,
+        &["config", "--add", "maestro.MAE-1.branch", "dev/task"],
+    );
+    let rec = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    assert_eq!(
+        git(&rec.worktree, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "dev/task"
+    );
+    assert_eq!(rec.branch, "dev/task");
+    assert_eq!(recorded_branches(repo, "MAE-1"), "dev/task");
+}
+
+// go: internal/launch TestLaunchSkipsTakenBranchNames
+#[test]
+fn test_launch_skips_taken_branch_names() {
+    let mut e = Env::new();
+    let f = with_gh(&mut e);
+    let task = e.task("Task", "", Status::Todo);
+    let repo = &e.project.repo;
+    let head = git(repo, &["rev-parse", "HEAD"]);
+
+    // dev/task: recorded for another task, whose branch is gone.
+    git(
+        repo,
+        &["config", "--add", "maestro.MAE-9.branch", "dev/task"],
+    );
+    // dev/task-2: a local branch that no task recorded.
+    git(repo, &["branch", "dev/task-2"]);
+    // dev/task-3: a branch on the remote only.
+    git(
+        repo,
+        &["update-ref", "refs/remotes/origin/dev/task-3", &head],
+    );
+    // dev/task-4: a folder of local branches.
+    git(repo, &["branch", "dev/task-4/old"]);
+    // dev/task-5: gh finds a merged pull request for it (call 1).
+    f.reply(
+        "1",
+        r#"{"number":3,"state":"MERGED","url":"https://github.com/o/r/pull/3","headRefName":"dev/task-5"}"#,
+    );
+
+    let rec = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    assert_eq!(rec.branch, "dev/task-6");
+    assert_eq!(
+        git(&rec.worktree, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "dev/task-6"
+    );
+    assert_eq!(recorded_branches(repo, "MAE-1"), "dev/task-6");
+    assert_eq!(recorded_branches(repo, "MAE-9"), "dev/task");
+    assert_eq!(git(repo, &["rev-parse", "dev/task-2"]), head);
+    // gh ran only for the names that git left free, in the repository.
+    let calls = f.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[0].args[2], "dev/task-5");
+    assert_eq!(calls[1].args[2], "dev/task-6");
+    let top = git(repo, &["rev-parse", "--show-toplevel"]);
+    assert!(same_path(&calls[0].dir, &top), "gh ran in {}", calls[0].dir);
+}
+
+// go: internal/launch TestLaunchTakesTheNameWhenGHFails
+#[test]
+fn test_launch_takes_the_name_when_gh_fails() {
+    let mut e = Env::new();
+    let f = with_gh(&mut e);
+    f.fail(
+        "pr-view",
+        1,
+        "To get started with GitHub CLI, please run:  gh auth login\n",
+    );
+    let task = e.task("Task", "", Status::Todo);
+    let rec = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    assert_eq!(rec.branch, "dev/task");
+}
+
+// go: internal/launch TestRelaunchGetsANewBranchWhenTheRecordedOneIsGone
+#[test]
+fn test_relaunch_gets_a_new_branch_when_the_recorded_one_is_gone() {
+    let e = Env::new();
+    let task = e.task("Task", "", Status::Todo);
+    let first = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    // As after a cleanup of the merged task: worktree, branch and record gone. The task goes
+    // back to todo for more work.
+    let repo = &e.project.repo;
+    git(repo, &["worktree", "remove", &first.worktree]);
+    git(repo, &["branch", "-D", &first.branch]);
+    e.store.remove_launch("maestro", &task.id).unwrap();
+    e.store.set_status(&task.id, Status::Todo).unwrap();
+
+    let rec = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    // dev/task may still have a merged pull request: never reuse it.
+    assert_eq!(first.branch, "dev/task");
+    assert_eq!(rec.branch, "dev/task-2");
+    assert_eq!(recorded_branches(repo, "MAE-1"), "dev/task dev/task-2");
+}
+
+// go: internal/launch TestLaunchStartsFromTheFetchedMainOfOrigin
+#[test]
+fn test_launch_starts_from_the_fetched_main_of_origin() {
+    let mut e = Env::new();
+    let (_tmp, origin) = clone_origin(&mut e);
+    let repo = e.project.repo.clone();
+    commit(&origin, "merged.txt", "merged after the clone\n");
+    let merged = git(&origin, &["rev-parse", "main"]);
+    // The main checkout is behind origin, and on another branch.
+    let local_main = git(&repo, &["rev-parse", "main"]);
+    git(&repo, &["switch", "-q", "-c", "dev/other"]);
+    commit(&repo, "wip.txt", "work in progress\n");
+    let task = e.task("Task", "", Status::Todo);
+
+    let rec = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    assert_eq!(git(&rec.worktree, &["rev-parse", "HEAD"]), merged);
+    let branch = format!("refs/heads/{}", rec.branch);
+    assert_eq!(
+        git(&repo, &["for-each-ref", "--format=%(upstream)", &branch]),
+        ""
+    );
+    assert_eq!(git(&repo, &["rev-parse", "main"]), local_main);
+    assert_eq!(git(&repo, &["branch", "--show-current"]), "dev/other");
+}
+
+// go: internal/launch TestLaunchAsksOriginForItsDefaultBranch
+#[test]
+fn test_launch_asks_origin_for_its_default_branch() {
+    let mut e = Env::new();
+    let (_tmp, origin) = clone_origin(&mut e);
+    let repo = e.project.repo.clone();
+    // As for a remote added after the clone: no origin/HEAD, and the fetch does not make it.
+    git(&repo, &["remote", "set-head", "origin", "--delete"]);
+    git(
+        &repo,
+        &["config", "remote.origin.followRemoteHEAD", "never"],
+    );
+    commit(&origin, "merged.txt", "merged after the clone\n");
+    let merged = git(&origin, &["rev-parse", "main"]);
+    let task = e.task("Task", "", Status::Todo);
+
+    let rec = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    assert_eq!(git(&rec.worktree, &["rev-parse", "HEAD"]), merged);
+    assert_eq!(
+        git(&repo, &["symbolic-ref", "refs/remotes/origin/HEAD"]),
+        "refs/remotes/origin/main"
+    );
+}
+
+// go: internal/launch TestLaunchStopsWhenTheFetchFails
+#[test]
+fn test_launch_stops_when_the_fetch_fails() {
+    let mut e = Env::new();
+    let (_tmp, _origin) = clone_origin(&mut e);
+    let repo = e.project.repo.clone();
+    let gone = tempfile::tempdir().unwrap();
+    let url = gone.path().join("gone");
+    git(
+        &repo,
+        &["remote", "set-url", "origin", url.to_str().unwrap()],
+    );
+    let task = e.task("Task", "", Status::Todo);
+
+    let err = e.launcher.launch(CTX, &e.project, &task.id).unwrap_err();
+    assert!(err.to_string().contains("git fetch"), "{err}");
+    assert!(!Path::new(&e.worktree()).exists());
+    let record = e.store.get_launch("maestro", &task.id).unwrap_err();
+    assert_eq!(record.kind(), ErrorKind::NotExist, "{record}");
+    assert_eq!(e.status(&task.id), Status::Todo);
+    assert!(e.rex.calls().is_empty(), "rex ran");
+}
+
+// go: internal/launch TestLaunchSkipsBranchNamesPushedFromOtherClones
+#[test]
+fn test_launch_skips_branch_names_pushed_from_other_clones() {
+    let mut e = Env::new();
+    let (_tmp, origin) = clone_origin(&mut e);
+    // Pushed after the clone, so only a fetch shows it.
+    git(&origin, &["branch", "dev/task"]);
+    let task = e.task("Task", "", Status::Todo);
+
+    let rec = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    assert_eq!(rec.branch, "dev/task-2");
+}
+
+// go: internal/launch TestLaunchOfTheRecordedBranchDoesNotFetch
+#[test]
+fn test_launch_of_the_recorded_branch_does_not_fetch() {
+    let mut e = Env::new();
+    let (_tmp, _origin) = clone_origin(&mut e);
+    let repo = e.project.repo.clone();
+    git(&repo, &["branch", "dev/task"]);
+    git(
+        &repo,
+        &["config", "--add", "maestro.MAE-1.branch", "dev/task"],
+    );
+    // A fetch would fail.
+    let gone = tempfile::tempdir().unwrap();
+    let url = gone.path().join("gone");
+    git(
+        &repo,
+        &["remote", "set-url", "origin", url.to_str().unwrap()],
+    );
+    let task = e.task("Task", "", Status::Todo);
+
+    let rec = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    assert_eq!(rec.branch, "dev/task");
+}
+
+// go: internal/launch TestLaunchKeepsBranchOfExistingWorktree
+#[test]
+fn test_launch_keeps_branch_of_existing_worktree() {
+    let e = Env::new();
+    let task = e.task("Task", "", Status::Todo);
+    let wt = e.worktree();
+    git(
+        &e.project.repo,
+        &["worktree", "add", "-q", "-b", "dev/old-name", &wt],
+    );
+    let rec = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    assert_eq!(rec.branch, "dev/old-name");
+    assert_eq!(recorded_branches(&e.project.repo, "MAE-1"), "dev/old-name");
+}
+
+// go: internal/launch TestLaunchRefusesPathThatIsNotAWorktree
+#[test]
+fn test_launch_refuses_path_that_is_not_a_worktree() {
+    let e = Env::new();
+    let task = e.task("Task", "", Status::Todo);
+    fs::create_dir_all(e.worktree()).unwrap();
+    let err = e.launcher.launch(CTX, &e.project, &task.id).unwrap_err();
+    assert!(err.to_string().contains("is not a worktree"), "{err}");
+    assert!(e.rex.calls().is_empty(), "rex ran");
+}
+
+// go: internal/launch TestFocus
+#[test]
+fn test_focus() {
+    let e = Env::new();
+    let mut rec = Launch {
+        project: "maestro".into(),
+        id: "MAE-1".into(),
+        rex: rex_pane("session:s", "window:w", "block:b"),
+        ..Launch::default()
+    };
+    e.launcher.focus(CTX, &rec).unwrap();
+    assert_eq!(
+        e.rex.calls(),
+        [
+            strings(&["window", "focus", "-s", "session:s", "window:w"]),
+            strings(&[
+                "do",
+                "session.select",
+                "--timeout=5s",
+                "session_id=session:s",
+                "window_id=window:w"
+            ]),
+        ]
+    );
+
+    rec.rex = RexPane::default();
+    let err = e.launcher.focus(CTX, &rec).unwrap_err();
+    assert!(err.to_string().contains("no Rex tab"), "{err}");
+}
+
+// go: internal/launch TestBranchName
+#[test]
+fn test_branch_name() {
+    let long = "x".repeat(50);
+    let cut = format!("dev/{}", "x".repeat(40));
+    let cases = [
+        ("dev", "Launch a task", "dev/launch-a-task"),
+        (
+            "Guila",
+            "Corrigir a navegação do menu",
+            "guila/corrigir-a-navegacao-do-menu",
+        ),
+        (
+            "dev",
+            "Fix: `go vet` fails on CI!!",
+            "dev/fix-go-vet-fails-on-ci",
+        ),
+        ("", "No user", "no-user"),
+        ("dev", "日本語", "dev/task"),
+        ("", "", "task"),
+        (
+            "dev",
+            "One two three four five six seven eight nine ten eleven",
+            "dev/one-two-three-four-five-six-seven-eight",
+        ),
+        ("dev", &long, &cut),
+    ];
+    for (user, title, want) in cases {
+        assert_eq!(branch_name(user, title), want, "{user:?} {title:?}");
+    }
+}
+
+// go: internal/launch TestTabLabel
+#[test]
+fn test_tab_label() {
+    assert_eq!(
+        tab_label("MAE-1", "Fix\tthe  login\x1b[2J"),
+        "MAE-1 Fix the login [2J"
+    );
+    let long = tab_label("MAE-2", &"abcd ".repeat(20));
+    assert!(long.ends_with('…'), "{long:?}");
+    assert_eq!(long.chars().count(), "MAE-2 ".len() + MAX_TAB_TITLE);
+    assert_eq!(tab_label("MAE-3", ""), "MAE-3");
+}
+
+// go: internal/launch TestGrillPutsTheGrillingRulesAfterThePrompt
+#[test]
+fn test_grill_puts_the_grilling_rules_after_the_prompt() {
+    let e = Env::new();
+    let task = e.task(
+        "Fix the login redirect",
+        "Keep ?next= on redirect.",
+        Status::Backlog,
+    );
+    let rec = e.launcher.grill(CTX, &e.project, &task.id).unwrap();
+    let runs = e.claude.runs();
+    assert_eq!(runs.len(), 1);
+    let task = e.store.get(&task.id).unwrap();
+    let got = runs[0].args.last().unwrap();
+    let want = prompt(&task, &rec.branch, MAESTRO_BIN) + &grill_rules(&task.id, MAESTRO_BIN);
+    assert_eq!(*got, want);
+    assert_eq!(e.status(&task.id), Status::InProgress);
+    let err = e.launcher.grill(CTX, &e.project, &task.id).unwrap_err();
+    assert!(err.to_string().contains("only todo and backlog"), "{err}");
+}
+
+// go: internal/launch TestLaunchHasNoGrillingRules
+#[test]
+fn test_launch_has_no_grilling_rules() {
+    let e = Env::new();
+    let task = e.task("Fix the login redirect", "", Status::Todo);
+    e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    let runs = e.claude.runs();
+    assert_eq!(runs.len(), 1);
+    assert!(!runs[0].args.last().unwrap().contains("Grilling rules"));
+}
+
+// go: internal/launch TestGrillRules
+#[test]
+fn test_grill_rules() {
+    let got = grill_rules("MAE-12", "/opt/maestro tools/maestro");
+    assert!(
+        got.starts_with("\nGrilling rules: before you build, grill the user"),
+        "{got}"
+    );
+    for want in [
+        "Change no file until the user confirms the record",
+        "Ask the user only for decisions",
+        "not with AskUserQuestion",
+        "give your recommended answer",
+        r#"word the question so that "yes" accepts it"#,
+        "run '/opt/maestro tools/maestro' waiting MAE-12 and end your turn",
+        r#"each decision as "question → answer", then the build steps"#,
+        "do not create tasks",
+        r#"Ask "Build on this?""#,
+        "pipe it into '/opt/maestro tools/maestro' comment MAE-12",
+    ] {
+        assert!(got.contains(want), "lacks {want:?}:\n{got}");
+    }
+    assert!(got.ends_with('\n') && !got.ends_with("\n\n"), "{got:?}");
+    let plain = grill_rules("MAE-1", "/usr/local/bin/maestro");
+    assert!(
+        plain.contains("run /usr/local/bin/maestro waiting MAE-1 "),
+        "{plain}"
+    );
+}
+
+// go: internal/launch TestPrompt
+#[test]
+fn test_prompt() {
+    let data = "---\ntitle: Fix the login redirect\nstatus: todo\nproject: maestro\n---\n\n\
+                Keep ?next= on redirect.\n\n## Checklist\n\n- [ ] Reproduce\n\
+                - [x] Find the handler\n\n## Comments\n\n### 2026-12-08T10:00:00-03:00\n\n\
+                Look at auth/redirect.go.\n";
+    let mut task = store::parse("MAE-12", data.as_bytes()).unwrap();
+    task.project = "maestro".into();
+    let got = prompt(
+        &task,
+        "dev/mae-12-fix-the-login-redirect",
+        "/opt/maestro tools/maestro",
+    );
+    let want = r#"Work on task MAE-12 of the project maestro: Fix the login redirect
+
+Keep ?next= on redirect.
+
+Checklist:
+1. [ ] Reproduce
+2. [x] Find the handler
+
+Comments:
+
+2026-12-08T10:00:00-03:00:
+Look at auth/redirect.go.
+
+Work rules:
+- Work in this worktree, on the branch dev/mae-12-fix-the-login-redirect.
+- Open a pull request only when you are asked for new work, such as a code or docs change. Open at most one pull request for this task.
+- For a question, a review or an investigation, answer without a pull request. Write the answer as an HTML page outside this worktree and show it for review.
+- To show a page, a document or another artifact for review, use scena when the scena command is available: scena open <file>. Without scena, publish it as a Claude artifact. Markdown files meant to be committed are not for review: commit them.
+- To open a web page, use terminal-browser when the terminal-browser command is available: terminal-browser new-tab <url or file>. Without terminal-browser, use the default browser. With both commands, open the review with scena open --no-browser --json <file>, then open its launcher_url with terminal-browser new-tab.
+- Commits and the pull request must not show that maestro tracks this work. Keep the task ID and the maestro commands out of their titles, messages, description and comments: write "Fix the login redirect", not "Fix the login redirect (MAE-12)".
+- When you end your turn with a question for the user, run this first, so that maestro shows that you wait for an answer: '/opt/maestro tools/maestro' waiting MAE-12
+- When you finish a checklist item, tick it: '/opt/maestro tools/maestro' check MAE-12 <item number>
+- When the pull request is open, comment a short summary with its link: '/opt/maestro tools/maestro' comment MAE-12 "<summary and link>"
+  (or pipe the text into '/opt/maestro tools/maestro' comment MAE-12)
+"#;
+    assert_eq!(got, want);
+
+    let bare = store::Task {
+        id: "MAE-1".into(),
+        project: "maestro".into(),
+        title: "Bare".into(),
+        ..store::parse("MAE-1", b"---\ntitle: Bare\n---\n").unwrap()
+    };
+    let bare = prompt(&bare, "b", "/usr/local/bin/maestro");
+    assert!(
+        !bare.contains("Checklist:") && !bare.contains("Comments:"),
+        "{bare}"
+    );
+    assert!(
+        bare.contains("tick it: /usr/local/bin/maestro check MAE-1"),
+        "{bare}"
+    );
+}
