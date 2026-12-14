@@ -1,0 +1,137 @@
+//! Reads and merges a task's pull request through the GitHub CLI.
+
+use std::path::Path;
+use std::process::Command;
+
+use serde::Deserialize;
+
+use crate::error::{Error, Result};
+use crate::exec::{self, Deadline};
+use crate::gojson::{self, or_default};
+
+/// Runs the gh command. The default runs `gh` from `PATH`.
+#[derive(Clone, Debug, Default)]
+pub struct Client {
+    /// The gh binary. Empty means `gh`, looked up in `PATH`.
+    pub path: String,
+    /// `NAME=VALUE` pairs added to the environment of every gh process.
+    pub env: Vec<String>,
+}
+
+/// The [`Pr::state`] of an open pull request, as gh reports it.
+pub const STATE_OPEN: &str = "OPEN";
+/// The [`Pr::state`] of a pull request closed without a merge.
+pub const STATE_CLOSED: &str = "CLOSED";
+/// The [`Pr::state`] of a merged pull request.
+pub const STATE_MERGED: &str = "MERGED";
+
+/// The part of a pull request that maestro reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Pr {
+    #[serde(deserialize_with = "or_default")]
+    pub number: i64,
+    /// [`STATE_OPEN`], [`STATE_CLOSED`] or [`STATE_MERGED`].
+    #[serde(deserialize_with = "or_default")]
+    pub state: String,
+    #[serde(deserialize_with = "or_default")]
+    pub url: String,
+    #[serde(deserialize_with = "or_default")]
+    pub title: String,
+    #[serde(deserialize_with = "or_default")]
+    pub is_draft: bool,
+    #[serde(deserialize_with = "or_default")]
+    pub head_ref_name: String,
+    /// The commit at the head of the pull request.
+    #[serde(deserialize_with = "or_default")]
+    pub head_ref_oid: String,
+}
+
+/// The `--json` fields of [`Pr`].
+const PR_FIELDS: &str = "number,state,url,title,isDraft,headRefName,headRefOid";
+
+/// The `gh pr merge` option maestro merges with.
+pub const MERGE_METHOD: &str = "--squash";
+
+/// Starts the error gh prints when a branch has no pull request.
+const NOT_FOUND: &str = "no pull requests found";
+
+impl Client {
+    /// Returns the pull request of `branch`, as `gh pr view` finds it from the repository in
+    /// `dir`: the open one first, else the newest. `None` when the branch has none.
+    pub fn pr_for_branch(&self, deadline: Deadline, dir: &str, branch: &str) -> Result<Option<Pr>> {
+        if branch.is_empty() || branch.starts_with('-') {
+            return Err(Error::other(format!(
+                "gh: invalid branch {}",
+                crate::error::quote(branch)
+            )));
+        }
+        let out = match self.run(deadline, dir, &["pr", "view", branch, "--json", PR_FIELDS]) {
+            Ok(out) => out,
+            Err(e) if e.to_string().contains(NOT_FOUND) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let pr: Pr = gojson::decode(&out).map_err(|e| e.wrap("gh pr view: parse output"))?;
+        if pr.number == 0 || pr.url.is_empty() {
+            return Err(Error::other("gh pr view: no number or URL in output"));
+        }
+        Ok(Some(pr))
+    }
+
+    /// Merges the pull request at `url` with [`MERGE_METHOD`]. A non-empty `head_oid` makes
+    /// GitHub refuse the merge when the head moved past it.
+    pub fn merge(&self, deadline: Deadline, dir: &str, url: &str, head_oid: &str) -> Result<()> {
+        if url.is_empty() || url.starts_with('-') {
+            return Err(Error::other(format!(
+                "gh: invalid pull request URL {}",
+                crate::error::quote(url)
+            )));
+        }
+        let mut args = vec!["pr", "merge", url, MERGE_METHOD];
+        if !head_oid.is_empty() {
+            args.extend(["--match-head-commit", head_oid]);
+        }
+        self.run(deadline, dir, &args)?;
+        Ok(())
+    }
+
+    /// Returns the absolute path of gh: [`Client::path`], or `gh` looked up in `PATH`.
+    pub fn bin(&self) -> Result<String> {
+        if !self.path.is_empty() {
+            return exec::absolute(&self.path);
+        }
+        let found = exec::look_path("gh").map_err(|e| e.wrap("find gh"))?;
+        exec::absolute(&found.to_string_lossy())
+    }
+
+    fn run(&self, deadline: Deadline, dir: &str, args: &[&str]) -> Result<Vec<u8>> {
+        let path = if self.path.is_empty() {
+            "gh"
+        } else {
+            &self.path
+        };
+        let mut cmd = Command::new(path);
+        cmd.args(args);
+        if !dir.is_empty() {
+            cmd.current_dir(Path::new(dir));
+            // Go sets PWD for a command with a directory and no environment of its own.
+            if self.env.is_empty() {
+                cmd.env("PWD", dir);
+            }
+        }
+        exec::add_env(&mut cmd, &self.env);
+        let failed = |msg: String| Error::other(format!("gh {} {}: {msg}", args[0], args[1]));
+        let out = exec::output(&mut cmd, deadline).map_err(|e| failed(e.to_string()))?;
+        if out.status.success() {
+            return Ok(out.stdout);
+        }
+        let mut msg = exec::first_line(&out.stderr);
+        if msg.is_empty() {
+            msg = exec::exit_text(out.status);
+        }
+        Err(failed(msg))
+    }
+}
+
+#[cfg(test)]
+mod tests;

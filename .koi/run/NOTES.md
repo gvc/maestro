@@ -130,3 +130,16 @@ fresh window inherits. Examples of what belongs here:_
 - Differential program (P4): a copy of the whole Go tree (`go.mod`, `go.sum`, `cmd/`,
   `internal/`) in the scratchpad with a `cmd/godiff` main can import `internal/` packages
   directly (`GOFLAGS=-mod=mod GOPROXY=off go build`). Easier than copying single packages.
+- Clients (P5): `exec::Deadline` replaces Go's `context` (`Deadline::NONE`, `after`, `within`);
+  every `rex::Client` / `gh::Client` method takes it first. `exec::{output, look_path, absolute,
+  exit_text, first_line, add_env}` are crate-visible: use them for git and claude too.
+  `output` does not give Go's `WaitDelay` (git.go sets 1 s): add it in P6 if git needs it.
+- `rex::Client` / `gh::Client` paths and dirs are `String`, empty = look up in `PATH`.
+  `rex::Client` is not `Clone`; share it. `rex::is_not_found(&err)` is `errors.Is(err,
+  rex.ErrNotFound)`; `ErrorKind::Rex(code)` is Go's `*rex.Error`. `gh::Client::pr_for_branch`
+  returns `Result<Option<Pr>>`.
+- Test kit: `crate::testkit` (`#[cfg(test)]`): `Rex::new().client()`, `Claude::new()`,
+  `Gh::new()`, `git`, `git_repo() -> (TempDir, String)`, `read_calls`, `GIT_ENV`. Drop its
+  module-level `allow(dead_code)` once the launcher and TUI tests use all of it.
+- Other programs' JSON is read with `crate::gojson::decode` and `or_default` fields. Gaps: exact
+  key match only, `serde_json` text for syntax and type errors.
