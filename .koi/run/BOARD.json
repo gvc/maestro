@@ -82,8 +82,8 @@
     {
       "id": "P13",
       "title": "Launch, agent state, spinner and recovery in the TUI",
-      "status": "todo",
-      "description": "depends_on: P12, P7. Goal: `enter`, `g`, agent states and stopped agents behave like Go. Port from `model.go`: start / resume selected, launcher calls with Go's timeouts, agent checks every 5 s, stopped detection, focus, `agentShown`; `spinner.go` (braille at 12 fps, launching / resuming, shared frame); work line for launched and stopped tasks. Tests: port `launch_test.go` (8), `spinner_test.go` (5), `recover_test.go` (9), `agent_test.go` (5). Remove agent-state golden states from pending. Acceptance: bar green; 27 ledger lines leave pending."
+      "status": "done",
+      "description": "27 launch, recovery, agent and spinner tests ported; agents and stopped screens match."
     },
     {
       "id": "P14",

@@ -1,6 +1,4 @@
 stats
-agents
-stopped
 pr
 merge
 cleanup-kept

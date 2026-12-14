@@ -46,17 +46,17 @@ pub(super) const HINT_GAP: &str = "  ";
 const HINT_DROPS: [&str; 3] = ["↑↓ select", "q quit", "/ project"];
 
 /// The layout of a task row at one terminal width. A zero width drops the column.
-#[derive(Clone, Copy)]
-struct Columns {
-    title: usize,
-    project: usize,
-    agent: usize,
-    date: usize,
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub(super) struct Columns {
+    pub(super) title: usize,
+    pub(super) project: usize,
+    pub(super) agent: usize,
+    pub(super) date: usize,
 }
 
 /// Fits the columns to `cells`. When the title would get fewer than [`MIN_TITLE`] columns, it
 /// drops the project, then the date, then the agent state.
-fn columns(cells: usize) -> Columns {
+pub(super) fn columns(cells: usize) -> Columns {
     let mut c = Columns {
         title: 0,
         project: PROJECT_WIDTH,
