@@ -1,5 +1,4 @@
 stats
-task-form
 project-form
 move-form
 filter-form

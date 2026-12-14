@@ -1,0 +1,686 @@
+//! Ports of `internal/tui/write_test.go`.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use super::input::many_projects;
+use super::*;
+use crate::tui::form::{
+    FORM_VALUE_COL, Kind, MAX_FIELD_ROWS, TASK_DESCRIPTION, TASK_PROJECT, TASK_TITLE,
+};
+use crate::tui::theme::MIDORI_DARK;
+use crate::tui::view::{HINT_GAP, fit_hints};
+
+fn task_files(s: &Store) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for dir in fs::read_dir(s.home.join("projects")).unwrap() {
+        for file in fs::read_dir(dir.unwrap().path()).unwrap() {
+            let path = file.unwrap().path();
+            if path.extension().is_some_and(|e| e == "md") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// Where the terminal cursor shows, in columns of a field's text and screen lines.
+fn cursor_is(m: &Model, x: usize, y: usize) {
+    let want = Some(((FORM_VALUE_COL + x) as u16, y as u16));
+    assert_eq!(m.render().1, want, "cursor");
+}
+
+fn title(m: &Model) -> &str {
+    &m.form.inputs[TASK_TITLE].value
+}
+
+fn description(m: &Model) -> &str {
+    &m.form.inputs[TASK_DESCRIPTION].value
+}
+
+fn chosen(m: &Model) -> &str {
+    &m.config[m.form.project.unwrap()].name
+}
+
+// go: internal/tui TestFitHintsDropsKnownKeysFirst
+#[test]
+fn test_fit_hints_drops_known_keys_first() {
+    let keys = [
+        "/ project",
+        "↑↓ select",
+        "n new",
+        "enter launch",
+        "g grill",
+        "e edit",
+        "q quit",
+    ];
+    let all = keys.join(HINT_GAP);
+    let tests = [
+        (all.len() + 10, all.as_str()),
+        (width(&all), all.as_str()),
+        (
+            width(&all) - 1,
+            "/ project  n new  enter launch  g grill  e edit  q quit",
+        ),
+        (50, "/ project  n new  enter launch  g grill  e edit"),
+        (40, "n new  enter launch  g grill  e edit"),
+        (10, "n new  enter launch  g grill  e edit"), // cut at the screen edge
+    ];
+    for (cells, want) in tests {
+        let keys = keys.map(String::from).to_vec();
+        assert_eq!(fit_hints(keys, cells), want, "width {cells}");
+    }
+}
+
+// go: internal/tui TestHintsListTheKeysOfTheSelectedTask
+#[test]
+fn test_hints_list_the_keys_of_the_selected_task() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    let hints = |m: &Model| screen(m)[1].clone();
+    // MAE-2, in progress, not launched.
+    assert_eq!(
+        hints(&m),
+        "/ project  ↑↓ select  n new  d done  e edit  q quit"
+    );
+    press(&mut m, &["down"]); // MAE-1, todo: too many keys for 80 columns with ↑↓
+    assert_eq!(
+        hints(&m),
+        "/ project  n new  enter launch  g grill  b backlog  P move  e edit  q quit"
+    );
+    check_widths(&m, 80, 24);
+    press(&mut m, &["2"]);
+    assert_eq!(
+        hints(&m),
+        "/ project  n new  enter launch  g grill  t todo  P move  e edit  q quit"
+    );
+    press(&mut m, &["n"]);
+    assert_eq!(
+        hints(&m),
+        "new backlog task · tab field  ←/→ cursor  enter create  esc cancel"
+    );
+    press(&mut m, &["tab"]);
+    assert_eq!(
+        hints(&m),
+        "new backlog task · tab field  type filter  ←/→ project  enter create  esc cancel"
+    );
+    press(&mut m, &["esc", "N"]);
+    assert_eq!(
+        hints(&m),
+        "new project · tab field  ←/→ cursor  enter create  esc cancel"
+    );
+}
+
+// go: internal/tui TestCreateTaskFromForm
+#[test]
+fn test_create_task_from_form() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["n"]);
+    assert_eq!(
+        detail(&m)[..3],
+        [
+            "› Title        required",
+            "  Project      MAE maestro",
+            "  Description  optional"
+        ]
+    );
+    type_text(&mut m, "Add a create form");
+    press(&mut m, &["tab"]);
+    assert_eq!(
+        detail(&m)[1],
+        "› Project        MAE maestro  QUI quiet  WOR workbench"
+    );
+    press(&mut m, &["right", "tab"]); // project quiet, then description
+    type_text(&mut m, "One line about it.");
+    assert_eq!(detail(&m)[0], "  Title        Add a create form");
+    assert_eq!(detail(&m)[2], "› Description  One line about it.");
+    press_run(&mut m, "enter");
+
+    let data = fs::read_to_string(s.task_path("quiet", "QUI-1")).unwrap();
+    assert_eq!(
+        data,
+        "---\ntitle: Add a create form\nstatus: todo\nproject: quiet\ncreated: 2026-12-08T18:30:00-03:00\n---\n\nOne line about it.\n"
+    );
+    assert!(!m.form.open(), "form still open after create");
+    assert!(selected_line(&m).contains("QUI-1"));
+    assert_eq!(detail(&m)[1], "QUI-1 · ○ todo · quiet");
+    check_widths(&m, 80, 24);
+}
+
+// go: internal/tui TestCreateInBacklogView
+#[test]
+fn test_create_in_backlog_view() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["2", "n"]);
+    type_text(&mut m, "Someday");
+    press_run(&mut m, "enter");
+    let task = s.get("MAE-5").unwrap();
+    assert_eq!(task.status, Status::Backlog);
+    assert_eq!(
+        (
+            task.title.as_str(),
+            task.project.as_str(),
+            task.description.as_str()
+        ),
+        ("Someday", "maestro", "")
+    );
+    index_of(&screen(&m), "◌ Backlog 2");
+    assert!(selected_line(&m).contains("MAE-5"));
+}
+
+// go: internal/tui TestFormPreselectsProject
+#[test]
+fn test_form_preselects_project() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["down", "down", "n"]); // WOR-1 selected, filter All
+    assert_eq!(chosen(&m), "workbench", "the selected task's project");
+
+    let mut m = open(&s, &cfg, 80, 24);
+    filter_to(&mut m, "quiet"); // no tasks
+    press(&mut m, &["n"]);
+    assert_eq!(chosen(&m), "quiet");
+    let line = &m.screen()[21];
+    assert!(
+        line.spans
+            .iter()
+            .any(|sp| sp.content == "QUI quiet" && sp.style == m.theme.accent),
+        "chosen project is not the accent color: {line:?}"
+    );
+
+    // Change the project in the form: the filter follows the new task.
+    type_text(&mut m, "Elsewhere");
+    press(&mut m, &["tab", "left"]); // maestro
+    press_run(&mut m, "enter");
+    assert_eq!(m.filter, "maestro");
+    assert!(selected_line(&m).contains("Elsewhere"));
+}
+
+// go: internal/tui TestFormPreselectsFirstWhenFilterIsNotConfigured
+#[test]
+fn test_form_preselects_first_when_filter_is_not_configured() {
+    let (_dir, s, mut cfg) = fixture();
+    cfg.projects.remove(0); // quiet, workbench; maestro only on disk
+    let mut m = open(&s, &cfg, 80, 24);
+    filter_to(&mut m, "maestro");
+    press(&mut m, &["n"]);
+    assert_eq!(m.filter, "maestro");
+    assert_eq!(chosen(&m), "quiet", "the first configured project");
+}
+
+// go: internal/tui TestFormRequiresTitleAndCancels
+#[test]
+fn test_form_requires_title_and_cancels() {
+    let (_dir, s, cfg) = fixture();
+    let before = task_files(&s);
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["n"]);
+    type_text(&mut m, "   ");
+    assert!(
+        m.update(key("enter")).is_empty(),
+        "blank title ran a command"
+    );
+    assert_eq!(screen(&m)[2], "error: title is required");
+    assert!(m.form.open(), "form closed on a blank title");
+    check_widths(&m, 80, 24);
+
+    press(&mut m, &["esc"]);
+    assert!(!m.form.open(), "esc did not close the form");
+    assert!(!screen(&m)[2].starts_with("error:"), "the error stayed");
+    assert_eq!(detail(&m)[0], "Fix the login redirect");
+    assert_eq!(task_files(&s), before);
+}
+
+// go: internal/tui TestFormTakesListKeysAsText
+#[test]
+fn test_form_takes_list_keys_as_text() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["n"]);
+    for k in ["q", "1", "2", "n", "N", "P", "e", "b", "t"] {
+        assert!(
+            m.update(key(k)).is_empty(),
+            "{k:?} in the form ran a command"
+        );
+    }
+    type_text(&mut m, " x");
+    assert_eq!(title(&m), "q12nNPebt x");
+    assert_eq!((m.view, m.form.kind), (0, Kind::Task));
+    let cmds = m.update(key("ctrl+c"));
+    assert!(matches!(cmds[..], [Cmd::Quit]), "ctrl+c does not quit");
+}
+
+// go: internal/tui TestFormFocusAndEditing
+#[test]
+fn test_form_focus_and_editing() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["n", "shift+tab"]);
+    assert_eq!(m.form.focus, TASK_DESCRIPTION, "shift+tab from title");
+    press(&mut m, &["up", "up", "down"]);
+    assert_eq!(m.form.focus, TASK_PROJECT);
+    type_text(&mut m, "wor");
+    press(&mut m, &["backspace", "backspace", "backspace"]);
+    assert_eq!(m.form.inputs[TASK_PROJECT].value, "");
+    assert_eq!(m.form.project, Some(0), "after clearing the filter");
+    press(&mut m, &["up"]);
+    type_text(&mut m, "café👍🏽");
+    press(&mut m, &["backspace"]);
+    assert_eq!(title(&m), "café");
+    m.update(Msg::Paste(" line one\r\nline\ttwo\n".into()));
+    assert_eq!(title(&m), "café line one line two ");
+    assert_eq!(description(&m), "");
+    press(&mut m, &["left", "alt+left"]); // on a text field: the cursor moves, not the project
+    assert_eq!(m.form.project, Some(0));
+    press(&mut m, &["down", "alt+right", "alt+left"]);
+    assert_eq!(m.form.project, Some(0), "alt+arrows on the project field");
+}
+
+// go: internal/tui TestFormCursorMoves
+#[test]
+fn test_form_cursor_moves() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["n", "tab", "tab"]);
+    type_text(&mut m, "fix the login");
+    press(&mut m, &["left", "left"]);
+    cursor_is(&m, 11, 22);
+    type_text(&mut m, "X");
+    press(&mut m, &["right", "right", "right"]); // the third one stays at the end
+    type_text(&mut m, "!");
+    assert_eq!(description(&m), "fix the logXin!");
+    press(&mut m, &["alt+left"]); // to the start of logXin
+    cursor_is(&m, 8, 22);
+    press(&mut m, &["backspace"]);
+    type_text(&mut m, "-");
+    press(&mut m, &["alt+b", "alt+b", "alt+b"]); // Esc b, as some terminals send Option+←
+    cursor_is(&m, 0, 22);
+    press(&mut m, &["left"]); // stays at the start
+    press(&mut m, &["alt+right"]);
+    cursor_is(&m, 3, 22);
+    press(&mut m, &["alt+f", "right"]); // Esc f; then the cursor sits after the hyphen
+    type_text(&mut m, "user ");
+    assert_eq!(description(&m), "fix the-user logXin!");
+    assert_eq!(detail(&m)[2], "› Description  fix the-user logXin!");
+    cursor_is(&m, 13, 22);
+    press(&mut m, &["up", "up"]); // the title keeps its own cursor
+    type_text(&mut m, "T");
+    press(&mut m, &["left"]);
+    cursor_is(&m, 0, 20);
+}
+
+// go: internal/tui TestFormJumpsAndDeletesWords
+#[test]
+fn test_form_jumps_and_deletes_words() {
+    let (_dir, s, mut cfg) = fixture();
+    cfg.projects = many_projects();
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["n"]);
+    type_text(&mut m, "fix the login");
+    let steps: [(&[&str], &str, &str, usize); 6] = [
+        (&["ctrl+a"], "a ", "a fix the login", 2),
+        (&["ctrl+e"], "", "a fix the login", 15),
+        (&["alt+backspace"], "", "a fix the ", 10),
+        (&["ctrl+w"], "", "a fix ", 6), // ^W, as some terminals send Option+Delete
+        (&["ctrl+a", "alt+delete"], "", " fix ", 0),
+        (&["alt+d"], "", " ", 0), // Esc d, as some terminals send Option+Fn+Delete
+    ];
+    for (keys, typed, want, cursor) in steps {
+        press(&mut m, keys);
+        type_text(&mut m, typed);
+        assert_eq!(title(&m), want, "after {keys:?}");
+        cursor_is(&m, cursor, 20);
+    }
+
+    press(&mut m, &["tab"]);
+    type_text(&mut m, "test");
+    assert_eq!(chosen(&m), "maestro-test");
+    press(&mut m, &["ctrl+a"]); // on the project field: the cursor moves, not the project
+    cursor_is(&m, 0, 21);
+    assert_eq!(m.form.project, Some(4));
+    press(&mut m, &["alt+delete"]); // the filter empties, so the first choice comes back
+    assert_eq!(m.form.inputs[TASK_PROJECT].value, "");
+    assert_eq!(m.form.project, m.form.unfiltered);
+}
+
+// go: internal/tui TestFormWrapsLongFields
+#[test]
+fn test_form_wraps_long_fields() {
+    let (_dir, s, cfg) = fixture();
+    const CELLS: u16 = 40; // 24 columns of text
+    let mut m = open(&s, &cfg, CELLS, 12);
+    press(&mut m, &["n"]);
+    type_text(&mut m, "alpha bravo charlie delta echo foxtrot golf");
+    let lines = screen(&m);
+    let top = index_of(&lines, "Title");
+    assert_eq!(
+        lines[top..top + 4],
+        [
+            "› Title        alpha bravo charlie",
+            "               delta echo foxtrot golf",
+            "  Project      MAE maestro",
+            "  Description  optional",
+        ]
+    );
+    cursor_is(&m, 23, top + 1);
+    press(&mut m, &["alt+left"; 4]); // to "delta"
+    cursor_is(&m, 0, top + 1);
+    press(&mut m, &["alt+left"]); // to "charlie", on the line above
+    cursor_is(&m, 12, top);
+    press(&mut m, &["tab", "tab"]);
+    type_text(&mut m, "one two three four five six");
+    let lines = screen(&m);
+    assert_eq!(
+        index_of(&lines, "Title"),
+        top - 1,
+        "the list gives up a line"
+    );
+    assert_eq!(lines[top + 3], "               six");
+    cursor_is(&m, 3, top + 3);
+    check_widths(&m, CELLS.into(), 12);
+}
+
+// go: internal/tui TestFormWrapsAt80Columns
+#[test]
+fn test_form_wraps_at_80_columns() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 160, 24);
+    press(&mut m, &["n", "tab", "tab"]);
+    type_text(&mut m, &"word ".repeat(40)); // 200 columns
+    let lines = screen(&m);
+    let first = index_of(&lines, "Description");
+    for (i, want) in [79, 79, 39].into_iter().enumerate() {
+        // 16, 16 and 8 words
+        let line = &lines[first + i];
+        assert_eq!(width(line.trim_end()) - FORM_VALUE_COL, want, "{line:?}");
+    }
+    cursor_is(&m, 40, first + 2);
+    check_widths(&m, 160, 24);
+}
+
+// go: internal/tui TestFormLongFieldScrolls
+#[test]
+fn test_form_long_field_scrolls() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 40, 24); // 24 columns of text
+    press(&mut m, &["n", "tab", "tab"]);
+    for i in 0..10 {
+        type_text(&mut m, &format!("line {i:02} of this text ")); // 21 columns: one line each
+    }
+    let lines = screen(&m);
+    let first = index_of(&lines, "Description");
+    let last = first + MAX_FIELD_ROWS - 1;
+    assert_eq!(lines[first], "› Description  …line 04 of this text");
+    assert_eq!(lines[last], "               line 09 of this text");
+    cursor_is(&m, 21, last);
+    press(&mut m, &["alt+left"; 35]); // to the start of line 03, five words a line
+    let lines = screen(&m);
+    assert_eq!(lines[first], "› Description  …line 03 of this text");
+    assert_eq!(lines[last], "               line 08 of this text…");
+    cursor_is(&m, 1, first);
+    check_widths(&m, 40, 24);
+}
+
+// go: internal/tui TestFormCursor
+#[test]
+fn test_form_cursor() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    assert_eq!(m.render().1, None, "cursor shown with the form closed");
+    press(&mut m, &["n"]);
+    type_text(&mut m, "abc");
+    cursor_is(&m, 3, 20);
+    press(&mut m, &["tab"]);
+    type_text(&mut m, "qu");
+    cursor_is(&m, 2, 21);
+    press(&mut m, &["tab"]);
+    cursor_is(&m, 0, 22);
+}
+
+// go: internal/tui TestFormLongTitleShowsItsEnd
+#[test]
+fn test_form_long_title_shows_its_end() {
+    let (_dir, s, cfg) = fixture();
+    for cells in [80, 24] {
+        let mut m = open(&s, &cfg, cells, 12);
+        press(&mut m, &["n"]);
+        type_text(&mut m, &("abcdefghij".repeat(10) + "END"));
+        check_widths(&m, cells.into(), 12);
+        let (x, y) = m.render().1.expect("no cursor");
+        assert!(x < cells, "width {cells}: cursor column {x}");
+        let lines = screen(&m);
+        assert!(
+            lines[usize::from(y)].ends_with("END"),
+            "width {cells}: cursor line = {:?}",
+            lines[usize::from(y)]
+        );
+        let hidden = lines.iter().any(|l| l.contains('…'));
+        assert_eq!(hidden, cells == 24, "width {cells}: {lines:?}");
+        super::theme::check_colors(&m, &MIDORI_DARK);
+    }
+}
+
+// go: internal/tui TestNewWithoutConfiguredProjects
+#[test]
+fn test_new_without_configured_projects() {
+    let (_dir, s, _) = fixture();
+    let mut m = open(&s, &Config::default(), 80, 24);
+    press(&mut m, &["n"]);
+    assert!(!m.form.open(), "form opened with no configured project");
+    assert_eq!(
+        screen(&m)[2],
+        "error: no projects in config.yml: N adds one"
+    );
+    check_widths(&m, 80, 24);
+}
+
+const HAND_WRITTEN: &str = "---
+title: Hand written
+# a comment kept as is
+status:   todo
+project: maestro
+created: 2026-12-08T18:30:00-03:00
+owner: someone
+---
+
+Some description.
+
+## Comments
+
+### 2026-12-08T18:30:00-03:00
+
+status: todo in a comment stays.
+";
+
+// go: internal/tui TestMoveRewritesOnlyStatus
+#[test]
+fn test_move_rewrites_only_status() {
+    let (_dir, s) = new_store();
+    let path = s.task_path("maestro", "MAE-1");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, HAND_WRITTEN).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let cfg = Config {
+        projects: vec![maestro()],
+    };
+    let mut m = open(&s, &cfg, 80, 24);
+    let read = |p: &Path| fs::read_to_string(p).unwrap();
+
+    press_run(&mut m, "b");
+    let want = HAND_WRITTEN.replacen("status:   todo\n", "status: backlog\n", 1);
+    assert_eq!(read(&path), want);
+    assert_eq!(screen(&m)[2], "No tasks");
+
+    press(&mut m, &["2"]);
+    press_run(&mut m, "t");
+    let want = HAND_WRITTEN.replacen("status:   todo\n", "status: todo\n", 1);
+    assert_eq!(read(&path), want);
+    let mode = fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    press(&mut m, &["1"]);
+    assert!(selected_line(&m).contains("MAE-1"));
+}
+
+// go: internal/tui TestMoveSelectsNextRow
+#[test]
+fn test_move_selects_next_row() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["down"]); // MAE-1, todo
+    press_run(&mut m, "b");
+    assert!(selected_line(&m).contains("WOR-1"), "takes MAE-1's place");
+    index_of(&screen(&m), "○ Todo 1");
+    assert_eq!(s.get("MAE-1").unwrap().status, Status::Backlog);
+}
+
+// go: internal/tui TestMoveRefusesInProgress
+#[test]
+fn test_move_refuses_in_progress() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 80, 24); // MAE-2, in progress
+    let path = s.task_path("maestro", "MAE-2");
+    let before = fs::read_to_string(&path).unwrap();
+    assert!(m.update(key("b")).is_empty(), "b ran a command");
+    assert_eq!(
+        screen(&m)[2],
+        "error: MAE-2 is in progress: only todo tasks move to backlog"
+    );
+    check_widths(&m, 80, 24);
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    press(&mut m, &["down"]);
+    assert!(!screen(&m)[2].starts_with("error:"), "the error stayed");
+}
+
+// go: internal/tui TestMoveKeyBelongsToItsView
+#[test]
+fn test_move_key_belongs_to_its_view() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["down"]); // MAE-1, todo
+    assert!(m.update(key("t")).is_empty(), "t in the Tasks view");
+    press(&mut m, &["2"]); // MAE-3, backlog
+    assert!(m.update(key("b")).is_empty(), "b in the Backlog view");
+    filter_to(&mut m, "quiet"); // no tasks
+    for k in ["t", "e"] {
+        assert!(m.update(key(k)).is_empty(), "{k} with no selected task");
+    }
+}
+
+/// Runs the one store command of `cmds`.
+fn work(mut cmds: Vec<Cmd>) -> Msg {
+    match cmds.pop() {
+        Some(Cmd::Run(work)) if cmds.is_empty() => work(),
+        _ => panic!("want one command to run"),
+    }
+}
+
+fn schedules_tick(cmds: &[Cmd]) -> bool {
+    cmds.iter().any(|c| matches!(c, Cmd::After(_, Msg::Tick)))
+}
+
+// go: internal/tui TestStaleLoadAfterWriteIsDropped
+#[test]
+fn test_stale_load_after_write_is_dropped() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["down"]); // MAE-1, todo
+    let stale = work(m.update(Msg::Tick)); // reads MAE-1 as todo
+
+    let write = work(m.update(key("b")));
+    let reload = work(m.update(write));
+    let next = m.update(stale);
+    assert!(schedules_tick(&next), "a dropped timer read ends the timer");
+    assert!(!schedules_tick(&m.update(reload)), "a second refresh timer");
+    not_on_screen(&m, "MAE-1 ");
+
+    // A stale read that arrives first is replaced by the fresh one.
+    press(&mut m, &["2"]); // MAE-1, MAE-3 in backlog
+    let stale = work(m.update(Msg::Tick));
+    let write = work(m.update(key("t")));
+    let reload = work(m.update(write));
+    m.update(reload);
+    m.update(stale);
+    not_on_screen(&m, "MAE-1 ");
+}
+
+/// Writes a shell script that logs its arguments, one per line, then replaces the file named by
+/// its last argument with `content` and exits with `code`.
+fn fake_editor(dir: &Path, content: &str, code: i32) -> (PathBuf, PathBuf) {
+    let argv = dir.join("argv");
+    let source = dir.join("content.md");
+    fs::write(&source, content).unwrap();
+    let script = dir.join("fake-editor");
+    let body = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nfor last in \"$@\"; do :; done\ncat '{}' > \"$last\"\nexit {code}\n",
+        argv.display(),
+        source.display(),
+    );
+    fs::write(&script, body).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    (script, argv)
+}
+
+const EDITED_TASK: &str =
+    "---\ntitle: Edited title\nstatus: in-progress\nproject: maestro\n---\n\nNew description.\n";
+
+/// The fixture opened with `editor`, MAE-2 selected.
+fn open_with_editor(s: &Store, cfg: &Config, editor: &str) -> Model {
+    let mut m = Model::new(s.clone(), cfg.clone(), editor, None);
+    start(&mut m, 80, 24);
+    m
+}
+
+// go: internal/tui TestEditorRoundTrip
+#[test]
+fn test_editor_round_trip() {
+    let (_dir, s, cfg) = fixture();
+    let tools = tempfile::tempdir().unwrap();
+    let (script, argv) = fake_editor(tools.path(), EDITED_TASK, 0);
+    let mut m = open_with_editor(&s, &cfg, &format!("{} --wait", script.display()));
+
+    press_run(&mut m, "e");
+    let want = format!("--wait\n{}\n", s.task_path("maestro", "MAE-2").display());
+    assert_eq!(fs::read_to_string(argv).unwrap(), want);
+    assert_eq!(detail(&m)[0], "Edited title");
+    let selected = selected_line(&m);
+    assert!(selected.contains("MAE-2") && selected.contains("Edited title"));
+}
+
+// go: internal/tui TestEditorFailureShowsError
+#[test]
+fn test_editor_failure_shows_error() {
+    let (_dir, s, cfg) = fixture();
+    let tools = tempfile::tempdir().unwrap();
+    let (script, _) = fake_editor(tools.path(), EDITED_TASK, 3);
+    let mut m = open_with_editor(&s, &cfg, script.to_str().unwrap());
+    press_run(&mut m, "e");
+    assert_eq!(screen(&m)[2], "error: editor: exit status 3");
+    assert_eq!(detail(&m)[0], "Edited title", "did not re-read the store");
+}
+
+// go: internal/tui TestEditorDefaultsToVi
+#[test]
+fn test_editor_defaults_to_vi() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open_with_editor(&s, &cfg, "  ");
+    let cmds = m.update(key("e"));
+    let [Cmd::Exec(editor, _)] = &cmds[..] else {
+        panic!("e ran no program");
+    };
+    assert_eq!(editor.get_program(), "sh");
+    let args: Vec<_> = editor.get_args().collect();
+    let path = s.task_path("maestro", "MAE-2");
+    assert_eq!(
+        args,
+        [
+            "-c".as_ref(),
+            "vi \"$1\"".as_ref(),
+            "sh".as_ref(),
+            path.as_os_str()
+        ]
+    );
+}

@@ -39,7 +39,7 @@ const TAB_GAP: &str = " ";
 /// Sets the project filter apart from the tabs.
 const FILTER_GAP: &str = "  ";
 const CHOICE_GAP: &str = "  ";
-const HINT_GAP: &str = "  ";
+pub(super) const HINT_GAP: &str = "  ";
 
 /// The task list keys that the hints row leaves out, in this order, when it is too narrow for
 /// every key. They are the keys a user knows best, and the key help still lists them.
@@ -655,7 +655,7 @@ fn tab_label(v: &View) -> String {
 
 /// Joins `keys`, leaving out the keys of [`HINT_DROPS`] one by one until the row fits. A row that
 /// still does not fit is cut at the screen edge.
-fn fit_hints(mut keys: Vec<String>, cells: usize) -> String {
+pub(super) fn fit_hints(mut keys: Vec<String>, cells: usize) -> String {
     let mut row = keys.join(HINT_GAP);
     for drop in HINT_DROPS {
         if width(&row) <= cells {

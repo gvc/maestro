@@ -202,7 +202,7 @@ pub(crate) const FORM_LABEL_WIDTH: usize = 13; // "Description" and a gap
 pub(crate) const FORM_VALUE_COL: usize = 2 + FORM_LABEL_WIDTH;
 
 /// The most lines a text field takes. A longer field scrolls with its cursor.
-const MAX_FIELD_ROWS: usize = 6;
+pub(crate) const MAX_FIELD_ROWS: usize = 6;
 
 /// The width of a field's text on a screen of the given width, less one cell for the cursor after
 /// the text. A text field wraps at [`WRAP_WIDTH`] columns, or sooner on a narrow screen. The

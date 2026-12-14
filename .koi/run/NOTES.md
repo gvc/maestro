@@ -169,3 +169,6 @@ fresh window inherits. Examples of what belongs here:_
 - P10: TUI test helpers are in `src/tui/tests/mod.rs` (`open`, `press`, `run`, `press_run`,
   `refresh`, `filter_to`); the fake launcher is `tests/launch.rs` (`Fake`, `calls()`); golden
   states are `tests/golden.rs` `STATES`.
+
+- P11: P16 must extend `test_stale_load_after_write_is_dropped`: Go also expects the read after a
+  write to start the frame timer alone.
