@@ -245,6 +245,10 @@ type Model struct {
 	// resuming the tasks whose resume has not returned yet.
 	launching []taskKey
 	resuming  []taskKey
+	// spinFrame is the spinner frame those tasks show; spinTimer is set
+	// while the timer of the next frame runs.
+	spinFrame int
+	spinTimer bool
 	// checks holds the last agent check of each launched task;
 	// agentChecking the tasks whose check has not returned.
 	checks        map[taskKey]agentCheck
@@ -425,9 +429,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "e":
 			cmd = m.editSelected()
 		case "enter":
-			cmd = m.enterSelected()
+			cmd = tea.Batch(m.enterSelected(), m.spin())
 		case "g":
-			cmd = m.grillSelected()
+			cmd = tea.Batch(m.grillSelected(), m.spin())
 		case "p":
 			cmd = m.openPRSelected()
 		case "m":
@@ -481,6 +485,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = tea.Batch(cmd, m.checkPRs(), m.checkAgents(), m.startCleanups(), m.readStats(), anim)
 	case frameMsg:
 		cmd = m.advance()
+	case spinMsg:
+		cmd = m.turn()
 	case statsMsg:
 		m.stats.reports, m.stats.err = msg.reports, msg.err
 		m.stats.reading, m.stats.read = false, true

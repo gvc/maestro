@@ -47,7 +47,7 @@ func TestAgentStateInRows(t *testing.T) {
 
 	// A task with no agent file has a blank agent column.
 	m = press(t, m, "2") // Backlog: MAE-3
-	if row := selectedLine(t, m); !regexp.MustCompile(`maestro {18}Dec 08$`).MatchString(row) {
+	if row := selectedLine(t, m); !regexp.MustCompile(`maestro {20}Dec 08$`).MatchString(row) {
 		t.Errorf("row without agent = %q", row)
 	}
 }
@@ -115,10 +115,10 @@ func TestBrokenAgentFileShowsError(t *testing.T) {
 func TestNarrowTerminalKeepsAgentLongest(t *testing.T) {
 	s, cfg := fixture(t)
 	setAgent(t, s, "MAE-2", store.AgentWorking)
-	m := open(t, s, cfg, 33, 12)
-	checkWidths(t, m, 33, 12)
+	m := open(t, s, cfg, 35, 12)
+	checkWidths(t, m, 35, 12)
 	if row := selectedLine(t, m); !strings.Contains(row, "● working") || strings.Contains(row, "Dec 08") || strings.Contains(row, "maestro") {
-		t.Errorf("33 columns: want the agent column only: %q", row)
+		t.Errorf("35 columns: want the agent column only: %q", row)
 	}
 	m = open(t, s, cfg, 24, 12)
 	checkWidths(t, m, 24, 12)
@@ -132,13 +132,13 @@ func TestLayoutDropOrder(t *testing.T) {
 		width int
 		want  columns
 	}{
-		{80, columns{title: 36, project: projectWidth, agent: agentWidth, date: dateWidth}},
-		{54, columns{title: 10, project: projectWidth, agent: agentWidth, date: dateWidth}},
-		{53, columns{title: 23, agent: agentWidth, date: dateWidth}},
-		{40, columns{title: 10, agent: agentWidth, date: dateWidth}},
-		{39, columns{title: 17, agent: agentWidth}},
-		{32, columns{title: 10, agent: agentWidth}},
-		{31, columns{title: 20}},
+		{80, columns{title: 34, project: projectWidth, agent: agentWidth, date: dateWidth}},
+		{56, columns{title: 10, project: projectWidth, agent: agentWidth, date: dateWidth}},
+		{55, columns{title: 23, agent: agentWidth, date: dateWidth}},
+		{42, columns{title: 10, agent: agentWidth, date: dateWidth}},
+		{41, columns{title: 17, agent: agentWidth}},
+		{34, columns{title: 10, agent: agentWidth}},
+		{33, columns{title: 22}},
 		{5, columns{title: 1}},
 	} {
 		if got := layout(tt.width); got != tt.want {

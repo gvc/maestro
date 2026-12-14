@@ -119,6 +119,8 @@ const (
 	roleDone
 	// roleWorking is reserved for the working agent state.
 	roleWorking
+	// roleAccent is the spinner of a task that launches or resumes.
+	roleAccent
 )
 
 // style returns the style of a glyph role.
@@ -128,6 +130,8 @@ func (th theme) style(r role) lipgloss.Style {
 		return th.done
 	case roleWorking:
 		return th.working
+	case roleAccent:
+		return th.accent
 	default:
 		return th.text
 	}

@@ -320,6 +320,7 @@ no settings file. The hook maps each event to a state:
 | waiting | `◆` | `PreToolUse` of `AskUserQuestion`, `PermissionRequest`, `Elicitation`, `StopFailure`; `Stop` and `idle_prompt` after `maestro waiting` |
 | ready | moss `✓` | `SessionStart` (startup, resume, clear), `Stop`, `Notification` `idle_prompt` |
 | stopped | `■` | not a hook: the TUI found the agent's Rex pane gone |
+| launching, resuming | green spinner `⠋` | not a hook: `enter` or `g` started a launch or a resume, and the launcher has not returned yet (see Animations) |
 
 `idle_prompt` covers the case where the user interrupts the agent, because `Stop` does not fire
 then.
@@ -413,6 +414,13 @@ task's new status and its ID, as `○ MAE-7`.
 A task created with `n` flies from the form's title line to its row, in the Tasks view or the
 Backlog view. The flight takes 0.25 s. The row then lights up for 0.3 s and fades back to the
 selected row. A task file written outside the TUI shows up at the next refresh without an animation.
+
+A launch takes a few seconds while git fetches `origin` and adds the worktree and Rex opens the tab.
+From the press of `enter` or `g` until the launcher returns, the task's row and its details show a
+spinner where the agent state goes: a green braille glyph at 12 frames a second, then `launching`,
+or `resuming` for a stopped agent. The spinner stops when the launcher returns, and the agent's
+first state, usually `● working`, shows when its first hook fires. A failed launch shows its error
+instead. Tasks that launch at the same time spin in step.
 
 ### Recovery
 
