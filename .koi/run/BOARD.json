@@ -1,0 +1,120 @@
+{
+  "nextAction": "/junji next",
+  "tasks": [
+    {
+      "id": "P0",
+      "title": "Crate scaffold and parity ledger",
+      "status": "done",
+      "description": "Crate `maestro` (edition 2024, toolchain 1.100.1, no deps) builds next to Go on `guila/rust-port`. Ledger `tests/go-tests.txt` = 316 Go tests at c0de052, all pending; `tests/parity.rs` fails on unmarked/unknown/malformed/repeated lines (planted line checked). Fixtures in `tests/fixtures/`. Bar green."
+    },
+    {
+      "id": "P1",
+      "title": "Golden screens captured from Go",
+      "status": "todo",
+      "description": "depends_on: P0. Goal: plain-text golden screens of the Go TUI. Add `internal/tui/golden_test.go` (the only Go change of the port): builds named fixture states with the existing test helpers (`fixture`, `open`, `press`, fixed time) and writes `tests/golden/<state>-<W>x<H>.txt` at 80×24, 60×20, 120×40 when `MAESTRO_GOLDEN_UPDATE=1`, compares otherwise. States cover: each view (Tasks, Backlog, Done, Stats with a fake usage report), selection scrolled past the first screen, project filter on, each form open (task with wrapped fields, project, move, filter), key help, error row, merge question, agent states (working, waiting, ready, stopped, launching spinner) and PR / cleanup work lines, no tasks. Each state is written in Go so Rust can rebuild it the same way; document each state's recipe in the test. Create `tests/golden-pending.txt` listing every golden state. Read: `internal/tui/*_test.go` helpers, `.koi/run/DESIGN.md`. Acceptance: `go test ./internal/tui -run Golden` passes without the env var; bar green."
+    },
+    {
+      "id": "P2",
+      "title": "Store: task files, IDs and locked writes",
+      "status": "todo",
+      "description": "depends_on: P0. Goal: `src/store/` reads and edits task files exactly as Go. Port `internal/store/store.go`, `task.go`, `edit.go`, `home.go`: parse front matter + body (description, checklist, comments, fences), render new tasks, byte edits of `status:`/`done:`/checkboxes, comment append, ID rules and next ID, `Find`/`List`/`Create`/`SetStatus`/`SetChecked`/`AddComment`, flock on `.lock` (std `File::lock`) + temp file + rename, `MAESTRO_HOME`. First write `.koi/run/researches/01-yaml-fork.md` and pick `serde_yaml_ng` or `serde_norway` (record in NOTES). Times RFC 3339 with local offset (jiff). Tests: port `internal/store/store_test.go` (16), `task_test.go` (6); use `tests/fixtures/hand-written.md`. Acceptance: bar green; 22 ledger lines leave pending."
+    },
+    {
+      "id": "P3",
+      "title": "Store: config, launch records, agent files, moves",
+      "status": "todo",
+      "description": "depends_on: P2. Goal: the rest of `src/store/`. Port `internal/store/config.go` (unknown keys rejected, `~/` expansion, default prefix, keep_done_days), `project.go` (`AddProject` appends text to `config.yml` and re-reads it), `launch.go` + `record.go` (JSON records, field names and layout byte-identical to Go's encoder), `agent.go` (states, `SetAgent`, `Ask`, turn rules), `move.go` (two-folder lock in path order, new ID, write new before removing old). Tests: port `agent_test.go` (9), `config_test.go` (4), `project_test.go` (5), `launch_test.go` (8), `move_test.go` (3). Acceptance: bar green; 29 ledger lines leave pending; a JSON record written by Rust equals the Go one for the same input (test with a fixture string)."
+    },
+    {
+      "id": "P4",
+      "title": "Hook and CLI commands",
+      "status": "todo",
+      "description": "depends_on: P3. Goal: Rust `maestro comment|check|done|waiting|hook|help` behave byte-for-byte like Go. Port `internal/claude/claude.go` (payload → state, `StartsTurn`, `--settings` hooks JSON for 11 events), `internal/cli/cli.go` except `runTUI` (no args prints an error for now), `cmd/maestro/main.go`. Usage text, `maestro: <error>` on stderr, exit codes 0/1/2; `hook` never exits 2 and never writes stdout. Tests: port `internal/claude/claude_test.go` (8), `internal/cli/cli_test.go` except the four `TestNoArgs*` (12), `cmd/maestro/main_test.go` (2, builds the binary and runs generated hooks). Acceptance: bar green; 22 ledger lines leave pending; hooks JSON from Rust equals Go's for the same input."
+    },
+    {
+      "id": "P5",
+      "title": "Test kit, Rex client and gh client",
+      "status": "todo",
+      "description": "depends_on: P4. Goal: Rust test kit with the Go shell-script fakes, plus Rex and gh clients. Port `internal/testkit/testkit.go` (fake rex / claude / gh scripts, call logs, replies, failures, temp git repos) as a test-only module, `internal/rex/rex.go` (sessions, tabs, open, focus, owner, split, close tab, argument checks, JSON decode, errors), `internal/rex/status.go` (OSC 7501 report and clear), `internal/gh/gh.go` (PR for branch, merge with head check). Fixtures from `tests/fixtures/`. Tests: port `testkit_test.go` (1), `rex_test.go` (24), `status_test.go` (3), `gh_test.go` (5). Acceptance: bar green; 33 ledger lines leave pending; no test runs real rex, claude or gh."
+    },
+    {
+      "id": "P6",
+      "title": "Launcher: names, prompt, git, launch, PR actions",
+      "status": "todo",
+      "description": "depends_on: P5. Goal: `src/launch/` launches tasks as Go does. Port `internal/launch/name.go` (worktree path, branch slug, tab label), `prompt.go` (prompt and grilling rules, text byte-identical), `git.go` (worktrees, fetch of `origin/HEAD`, start point, `maestro.<ID>.branch` records, taken-name rules, `gh pr view` check), `launch.go` (Launch, Grill, Focus, PR, OpenPR, Merge, session UUID, `env K=V` prefix, `--settings`, `--model opus` default). Tests: port `launch_test.go` (24), `pr_test.go` (6) with the fakes and real temp repos. Acceptance: bar green; 30 ledger lines leave pending."
+    },
+    {
+      "id": "P7",
+      "title": "Launcher: recovery and cleanup",
+      "status": "todo",
+      "description": "depends_on: P6. Goal: check, resume and cleanup match Go. Port `internal/launch/recover.go` (pane alive, uncommitted file count, missing worktree, `claude --resume`) and `cleanup.go` (close tab, remove agent file, remove clean worktree only, delete branch only when merged PR contains its tip, remove record; progress saved after each step; resumable). Tests: port `recover_test.go` (9), `cleanup_test.go` (7). Acceptance: bar green; 16 ledger lines leave pending."
+    },
+    {
+      "id": "P8",
+      "title": "Usage reader and price table",
+      "status": "todo",
+      "description": "depends_on: P0. Goal: `src/usage/` reports tokens and cost as Go. Port `internal/usage/usage.go` (transcripts under `<config>/projects/`, first `cwd` decides the project, subagent transcripts, dedupe by message + request, incremental reads, default config dir) and `price.go` (2026-11 list prices, cache write tiers, fast mode ×2, web searches, unpriced models). Tests: port `usage_test.go` (10), `price_test.go` (2). Acceptance: bar green; 12 ledger lines leave pending; costs equal Go's to the cent on the test transcripts."
+    },
+    {
+      "id": "P9",
+      "title": "TUI runtime and theme",
+      "status": "todo",
+      "description": "depends_on: P5, P8. Goal: `maestro` with no args opens a Rust TUI shell. Build the runtime: model / message / update / view loop; commands on `std::thread` → `mpsc`; timers as deadlines (frames on 1/60 s clock boundaries); crossterm alt screen, window title `maestro`, focus reporting, bracketed paste, keyboard enhancement; key events mapped to Bubble Tea's key strings (`alt+backspace`, `shift+tab`, `ctrl+a`, …); suspend/resume around an external command (editor); 80×24 default size. First write `.koi/run/researches/02-terminal-queries.md`: OSC 11 background query at start and on focus gain without racing the input reader (terminal-colorsaurus or hand-rolled), and which keys crossterm 0.29 reports. Port `internal/tui/style.go` (palettes, roles, looks), Rex status around the run (`REX_BLOCK`), `runTUI` wiring. Tests: port `theme_test.go` (2) and `internal/cli` `TestNoArgs*` (4); add key-mapping unit tests. Acceptance: bar green; 6 ledger lines leave pending."
+    },
+    {
+      "id": "P10",
+      "title": "TUI list screens",
+      "status": "todo",
+      "description": "depends_on: P9, P1. Goal: Tasks, Backlog and Done lists render like Go. Port from `internal/tui/model.go` and `view.go`: load every second with the stale-read `gen` rule, views table, groups, rows and column drops, selection and scroll, tabs row, hints row and its drops, error row, rule, details (meta, work line, last comment), `fitScreen` truncation with `…`, cursor rules. Add the Rust golden test (renders each state of `tests/golden/` not in `tests/golden-pending.txt`, plain text equality) and remove the list states from pending. Tests: port `model_test.go` (19) with ratatui `TestBackend` helpers (`screen`, `press`, `checkWidths`, colors per cell). Obey `.koi/run/DESIGN.md`. Acceptance: bar green; 19 ledger lines leave pending; list golden states pass at all three sizes."
+    },
+    {
+      "id": "P11",
+      "title": "Task form, text input, moves and editor",
+      "status": "todo",
+      "description": "depends_on: P10. Goal: the new-task form and list writes behave like Go. Port `internal/tui/input.go` (graphemes, cursor, word moves and deletes, wrap at 80, scroll with `…`), `fuzzy.go`, `form.go`, the task form in `model.go` / `view.go` (fields, focus, preselected project, picker, submit), `b` / `t` moves, `e` editor round trip (`$EDITOR`, `vi` default), paste into the form. Tests: port `input_test.go` (7), `fuzzy_test.go` (2), `write_test.go` (25). Remove the task-form golden states from pending. Acceptance: bar green; 34 ledger lines leave pending."
+    },
+    {
+      "id": "P12",
+      "title": "Project, move and filter forms, key help",
+      "status": "todo",
+      "description": "depends_on: P11. Goal: `N`, `P`, `/` and `?` behave like Go. Port the project form and `AddProject` submit, the move form (`P`, refusals, selection follows, filter follows), the project filter form (preview, `enter` with no match errors, `esc` restores) and `esc` outside a form, `internal/tui/help.go` (sections, one or two columns, scroll, keys inert while open). Tests: port `project_test.go` (8), `move_test.go` (5), `filter_test.go` (1), `help_test.go` (7). Remove the matching golden states from pending. Acceptance: bar green; 21 ledger lines leave pending."
+    },
+    {
+      "id": "P13",
+      "title": "Launch, agent state, spinner and recovery in the TUI",
+      "status": "todo",
+      "description": "depends_on: P12, P7. Goal: `enter`, `g`, agent states and stopped agents behave like Go. Port from `model.go`: start / resume selected, launcher calls with Go's timeouts, agent checks every 5 s, stopped detection, focus, `agentShown`; `spinner.go` (braille at 12 fps, launching / resuming, shared frame); work line for launched and stopped tasks. Tests: port `launch_test.go` (8), `spinner_test.go` (5), `recover_test.go` (9), `agent_test.go` (5). Remove agent-state golden states from pending. Acceptance: bar green; 27 ledger lines leave pending."
+    },
+    {
+      "id": "P14",
+      "title": "Pull requests, done, cleanup and the Done view",
+      "status": "todo",
+      "description": "depends_on: P13. Goal: PR checks, the PR pane, merge, done and cleanup behave like Go. Port PR checks (first sight, every 30 s, on ready), auto-open of the PR pane once per PR, `p`, `m` `y` merge question, `d` `y` / `d` retry, merged → done → cleanup, cleanup progress and errors on the work line, the Done view (keep days, done time, fallback to file time). Tests: port `pr_test.go` (9), `done_test.go` (10), `doneview_test.go` (2). Remove the matching golden states from pending. Acceptance: bar green; 21 ledger lines leave pending."
+    },
+    {
+      "id": "P15",
+      "title": "Stats view",
+      "status": "todo",
+      "description": "depends_on: P14. Goal: the Stats view renders like Go. Port `internal/tui/stats.go`: reads on open and every 10 s, project and config rows, filter splits, Total row, column drops (Input, Sessions, Cache write, Cache read, Output), count and cost formats with `≥`, unpriced models line, scrolling, detail lines. Tests: port `stats_test.go` (11). Remove the Stats golden states from pending. Acceptance: bar green; 11 ledger lines leave pending."
+    },
+    {
+      "id": "P16",
+      "title": "Animations",
+      "status": "todo",
+      "description": "depends_on: P15. Goal: flights, lights and fades match Go frame for frame. Port `internal/tui/anim.go`: tab and row motions (frames from durations at 60 fps), targets, flights drawn over the finished buffer, sine ease and cell rounding, lit tab / row in badge then tab look, new-task flight from the form line, no animation for out-of-sight or closed-TUI moves, frame timer only while animating. Tests: port `anim_test.go` (13). Acceptance: bar green; 13 ledger lines leave pending; `tests/go-tests-pending.txt` and `tests/golden-pending.txt` are empty."
+    },
+    {
+      "id": "P17",
+      "title": "Terminal parity sweep",
+      "status": "todo",
+      "description": "depends_on: P16. Goal: in a real terminal, the Rust and Go binaries look and act the same. Check `git log c0de052..origin/main -- cmd internal go.mod go.sum`: any commit → stop and ask for `/junji refine` to add catch-up phases. Write `tests/tmux-parity.sh`: builds both binaries, gives each a copy of one temporary home and PATH fakes for rex, claude and gh, runs them in tmux panes of equal size (80×24, 120×40), sends the same key scripts (views, selection, each form with typing and word keys, filter, help, moves, editor via a fake `$EDITOR`), and diffs `capture-pane -p` and `capture-pane -e` output. Fix the Rust side for every diff, or record a ratatui-forced exception in NOTES per DESIGN.md. Acceptance: bar green; `sh tests/tmux-parity.sh` exits 0."
+    },
+    {
+      "id": "P18",
+      "title": "Cutover",
+      "status": "todo",
+      "description": "GATED: explicit human go-ahead; the human runs the live loop with the agent. depends_on: P17. Goal: the Rust binary is maestro. Steps: confirm no Go commit since `c0de052` (else catch-up first); change the Makefile `install` and `build` targets to cargo (`cargo build --release --locked`, copy to `$(BINDIR)/maestro`); install to `~/bin/maestro`; confirm a hook from an agent the Go binary launched still records state; with the human, run the live loop on a scratch repo with real Rex, Claude Code and `gh` (create, launch, `g`, agent states, TUI kill and restart, PR pane, merge, cleanup, focus switching the Rex app); delete `cmd/`, `internal/`, `go.mod`, `go.sum`; remove the Go gates from CONTEXT › Verification bar. Acceptance: cutover gates exit 0; live-loop results recorded in the Outcome; push; mark the PR ready for review (a human merges it, no squash).",
+      "gated": true
+    }
+  ]
+}
