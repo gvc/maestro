@@ -136,7 +136,6 @@ pub(crate) enum Role {
     /// Reserved for the working agent state.
     Working,
     /// The spinner of a task that launches or resumes.
-    #[allow(dead_code)] // Used by the spinner.
     Accent,
 }
 
@@ -191,7 +190,6 @@ pub(crate) fn agent_look(a: &AgentState) -> Look {
 }
 
 /// How a pull request state shows on screen.
-#[allow(dead_code)] // Used by the PR lines.
 pub(crate) fn pr_look(pr: &gh::Pr) -> Look {
     match pr.state.as_str() {
         gh::STATE_OPEN if pr.is_draft => look("◌", "draft", Role::Text),

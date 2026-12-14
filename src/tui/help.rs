@@ -1,0 +1,146 @@
+//! The key help that `?` shows in place of the list.
+
+use ratatui::text::{Line, Span};
+
+use super::text::{fit, line_width, span, width};
+use super::theme::Theme;
+
+/// One line of the key help: the keys and what they do.
+type Key = (&'static str, &'static str);
+
+/// A titled group of keys.
+type Section = (&'static str, &'static [Key]);
+
+/// Every key of the TUI, column by column. The columns sit side by side when the screen is wide
+/// enough, and one under the other otherwise. Keep it in step with `Model::update`, the form keys
+/// and the keys table in `docs/maestro.md`.
+static COLUMNS: [&[Section]; 2] = [
+    &[(
+        "Task list",
+        &[
+            ("1 2 3 4", "Tasks Backlog Done Stats"),
+            ("/", "filter by project"),
+            ("esc", "show all projects"),
+            ("↑ ↓, k j", "select a task, or scroll"),
+            ("n", "new task"),
+            ("N", "new project"),
+            ("enter", "launch, focus or resume"),
+            ("g", "launch, grill first"),
+            ("p", "open the PR pane"),
+            ("m", "merge the PR"),
+            ("d", "mark done, or clean up"),
+            ("b", "todo task to backlog"),
+            ("t", "backlog task to todo"),
+            ("P", "move to another project"),
+            ("e", "edit the task file"),
+            ("?", "show or hide the keys"),
+            ("q, ctrl+c", "quit"),
+        ],
+    )],
+    &[
+        (
+            "Forms",
+            &[
+                ("tab, ↓", "next field"),
+                ("shift+tab, ↑", "previous field"),
+                ("← →", "move the cursor"),
+                ("alt+← alt+→", "move by word"),
+                ("ctrl+a ctrl+e", "jump to the start, end"),
+                ("backspace", "delete a character"),
+                ("alt+backspace", "delete the word before"),
+                ("alt+delete", "delete the word after"),
+                ("enter", "create, move or apply"),
+                ("esc", "cancel"),
+            ],
+        ),
+        (
+            "Project field",
+            &[("type", "filter the projects"), ("← →", "pick a project")],
+        ),
+        (
+            "Merge or done question",
+            &[("y", "yes"), ("any other key", "cancel")],
+        ),
+    ],
+];
+
+// Key help layout: each key line is indented under its section title, and columns side by side are
+// apart by GAP.
+const INDENT: &str = "  ";
+const KEY_GAP: &str = "  ";
+const GAP: &str = "   ";
+
+impl Theme {
+    /// The key help on a screen of the given width: its columns side by side when they fit, else
+    /// one under the other with a blank line between them.
+    pub(crate) fn help_lines(&self, cells: usize) -> Vec<Line<'static>> {
+        let columns: Vec<(Vec<Line<'static>>, usize)> =
+            COLUMNS.iter().map(|c| self.help_column(c)).collect();
+        let total: usize =
+            columns.iter().map(|(_, w)| w).sum::<usize>() + width(GAP) * (columns.len() - 1);
+        if total > cells {
+            let mut lines = Vec::new();
+            for (i, (column, _)) in columns.into_iter().enumerate() {
+                if i > 0 {
+                    lines.push(Line::default());
+                }
+                lines.extend(column);
+            }
+            return lines;
+        }
+        let rows = columns.iter().map(|(c, _)| c.len()).max().unwrap_or(0);
+        (0..rows)
+            .map(|r| {
+                let mut spans: Vec<Span<'static>> = Vec::new();
+                // The blanks between the last text and the next, added only before more text.
+                let mut pad = 0;
+                for (i, (column, column_width)) in columns.iter().enumerate() {
+                    let line = column.get(r).cloned().unwrap_or_default();
+                    let used = line_width(&line);
+                    if used > 0 {
+                        if pad > 0 {
+                            spans.push(Span::raw(" ".repeat(pad)));
+                            pad = 0;
+                        }
+                        spans.extend(line.spans);
+                    }
+                    if i + 1 < columns.len() {
+                        pad += column_width - used + width(GAP);
+                    }
+                }
+                Line::from(spans)
+            })
+            .collect()
+    }
+
+    /// Sections one under the other, a blank line between them, with their keys lined up. Returns
+    /// the lines and the width of the widest.
+    fn help_column(&self, sections: &[Section]) -> (Vec<Line<'static>>, usize) {
+        let key_width = sections
+            .iter()
+            .flat_map(|(_, keys)| keys.iter())
+            .map(|(keys, _)| width(keys))
+            .max()
+            .unwrap_or(0);
+        let mut lines = Vec::new();
+        let mut widest = 0;
+        for (i, (title, keys)) in sections.iter().enumerate() {
+            if i > 0 {
+                lines.push(Line::default());
+            }
+            lines.push(Line::from(span(*title, self.title)));
+            widest = widest.max(width(title));
+            for (keys, does) in *keys {
+                let line = Line::from(vec![
+                    Span::raw(INDENT),
+                    span(fit(keys, key_width), self.text),
+                    Span::raw(KEY_GAP),
+                    span(*does, self.muted),
+                ]);
+                widest = widest.max(line_width(&line));
+                lines.push(line);
+            }
+        }
+        (lines, widest)
+    }
+}

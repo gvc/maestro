@@ -6,6 +6,11 @@
 //! The [`Model`] takes a [`Msg`] in `update` and returns [`Cmd`]s: work to run outside it, whose
 //! result comes back as another message. [`run`] is the loop that does that on a terminal.
 
+mod actions;
+mod form;
+mod fuzzy;
+mod help;
+mod input;
 mod key;
 mod model;
 mod run;
@@ -20,6 +25,7 @@ use std::io::{self, Read};
 use std::process::Command;
 use std::time::Duration;
 
+pub use actions::{AgentCheck, PrState};
 pub use key::Key;
 pub use model::Model;
 pub use run::run;
@@ -109,6 +115,12 @@ pub enum Msg {
     Tick,
     Loaded(Box<Loaded>),
     Wrote(Box<Wrote>),
+    /// The results of one round of agent checks.
+    Checks(Vec<(model::TaskKey, AgentCheck)>),
+    /// The results of one round of PR checks.
+    Prs(Vec<(model::TaskKey, PrState)>),
+    /// The spinner timer fired.
+    Spin,
 }
 
 /// The result of one store read: tasks, agent states and launch records.
@@ -128,6 +140,22 @@ pub struct Loaded {
 #[derive(Debug, Default)]
 pub struct Wrote {
     pub(crate) err: Option<String>,
+    /// The write was the form's create, move or add.
+    pub(crate) submit: bool,
+    /// The created or moved task, for the task and move forms.
+    pub(crate) task: Option<model::TaskKey>,
+    /// The added project and the projects read back from `config.yml`, for the project form.
+    pub(crate) project: Option<String>,
+    pub(crate) config: Vec<Project>,
+    /// The launched task.
+    pub(crate) launch: Option<model::TaskKey>,
+    /// The task whose resume ran.
+    pub(crate) resume: Option<model::TaskKey>,
+    /// The task whose PR merge ran.
+    pub(crate) merged: Option<model::TaskKey>,
+    /// The task whose cleanup ran, and its error: it shows in the work line, not the error line.
+    pub(crate) cleaned: Option<model::TaskKey>,
+    pub(crate) clean_err: Option<String>,
 }
 
 /// Work that `update` asks the runtime to do.

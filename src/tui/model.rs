@@ -1,14 +1,17 @@
 //! The TUI state and what each message does to it.
 
 use std::collections::{BTreeMap, HashMap};
+use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::ZonedDateTime;
 
+use super::actions::Question;
+use super::form::{Form, Kind};
 use super::key::Key;
 use super::theme::{Theme, status_look};
-use super::{Cmd, Launcher, Loaded, Msg, Wrote};
+use super::{AgentCheck, Cmd, Launcher, Loaded, Msg, PrState, Wrote};
 use crate::error::Error;
 use crate::store::{Agent, Clock, Config, Launch, Project, Status, Store, Task};
 
@@ -23,9 +26,9 @@ pub(crate) const DEFAULT_WIDTH: u16 = 80;
 pub(crate) const DEFAULT_HEIGHT: u16 = 24;
 
 // The fixed rows around the list: tabs, hints, rule and detail lines.
-const HEADER_ROWS: usize = 2;
+pub(crate) const HEADER_ROWS: usize = 2;
 pub(crate) const DETAIL_ROWS: usize = 4;
-const MIN_LIST_ROWS: usize = 1;
+pub(crate) const MIN_LIST_ROWS: usize = 1;
 
 /// One tab of the TUI: the task statuses it shows, one group per status, top to bottom, or the
 /// stats.
@@ -88,9 +91,9 @@ pub(crate) static VIEWS: [View; 4] = [
 
 /// Identifies a task across projects. The order is by project, then ID.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct TaskKey {
-    pub project: String,
-    pub id: String,
+pub struct TaskKey {
+    pub(crate) project: String,
+    pub(crate) id: String,
 }
 
 pub(crate) fn key_of(t: &Task) -> TaskKey {
@@ -112,9 +115,7 @@ pub struct Model {
     pub(crate) store: Store,
     pub(crate) config: Vec<Project>,
     pub(crate) interval: Duration,
-    #[allow(dead_code)] // Used by the e key.
     pub(crate) editor: String,
-    #[allow(dead_code)] // Used by the launch keys.
     pub(crate) launcher: Option<Arc<dyn Launcher>>,
     /// The Midori mode that matches the terminal background: dark until the terminal reports a
     /// light one.
@@ -123,6 +124,27 @@ pub struct Model {
     pub(crate) agents: HashMap<TaskKey, Agent>,
     pub(crate) launches: BTreeMap<TaskKey, Launch>,
     pub(crate) now: Clock,
+    /// The tasks whose launch, or resume, has not returned yet, and the spinner frame they show;
+    /// `spin_timer` is set while the timer of the next frame runs.
+    pub(crate) launching: Vec<TaskKey>,
+    pub(crate) resuming: Vec<TaskKey>,
+    pub(crate) spin_frame: usize,
+    pub(crate) spin_timer: bool,
+    /// The last agent check of each launched task, and the tasks whose check has not returned.
+    pub(crate) checks: HashMap<TaskKey, AgentCheck>,
+    pub(crate) agent_checking: Vec<TaskKey>,
+    /// The last PR check of each launched task, and the tasks whose check or merge has not
+    /// returned.
+    pub(crate) prs: HashMap<TaskKey, PrState>,
+    pub(crate) pr_checking: Vec<TaskKey>,
+    pub(crate) merging: Vec<TaskKey>,
+    /// The PR number whose pane this session opened, or tried to open, on its own for each task.
+    pub(crate) pr_opened: HashMap<TaskKey, i64>,
+    pub(crate) confirm: Option<Question>,
+    /// The done tasks whose cleanup has not returned, and those whose cleanup ran in this session,
+    /// with its error. A task in `cleanups` is not cleaned up again on its own: d tries again.
+    pub(crate) cleaning: Vec<TaskKey>,
+    pub(crate) cleanups: HashMap<TaskKey, Option<String>>,
     pub(crate) load_err: Option<String>,
     pub(crate) loaded: bool,
     /// Counts finished writes. A read requested before the last write finished is stale and
@@ -130,6 +152,10 @@ pub struct Model {
     pub(crate) generation: u64,
     /// The error of the last key or write. The next key press clears it.
     pub(crate) action_err: Option<String>,
+    pub(crate) form: Form,
+    /// The key help replaces the list while it is open; `help_top` is its first line on screen.
+    pub(crate) help: bool,
+    pub(crate) help_top: usize,
     pub(crate) view: usize,
     /// A project name; empty shows every project.
     pub(crate) filter: String,
@@ -168,10 +194,26 @@ impl Model {
             agents: HashMap::new(),
             launches: BTreeMap::new(),
             now: Arc::new(ZonedDateTime::now),
+            launching: Vec::new(),
+            resuming: Vec::new(),
+            spin_frame: 0,
+            spin_timer: false,
+            checks: HashMap::new(),
+            agent_checking: Vec::new(),
+            prs: HashMap::new(),
+            pr_checking: Vec::new(),
+            merging: Vec::new(),
+            pr_opened: HashMap::new(),
+            confirm: None,
+            cleaning: Vec::new(),
+            cleanups: HashMap::new(),
             load_err: None,
             loaded: false,
             generation: 0,
             action_err: None,
+            form: Form::default(),
+            help: false,
+            help_top: 0,
             view: 0,
             filter: String::new(),
             selected: TaskKey::default(),
@@ -218,9 +260,29 @@ impl Model {
             Msg::Focus => cmds.push(Cmd::QueryBackground),
             Msg::Key(key) => {
                 self.action_err = None;
-                cmds = self.press(&key);
+                if self.form.open() {
+                    cmds = self.form_key(&key);
+                    self.scroll_form();
+                } else if let Some(question) = self.confirm.take() {
+                    // y answers yes; any other key cancels.
+                    match key.name.as_str() {
+                        "ctrl+c" => return vec![Cmd::Quit],
+                        "y" => cmds = self.answer(question),
+                        _ => {}
+                    }
+                } else if self.help {
+                    cmds = self.help_key(&key);
+                } else {
+                    cmds = self.press(&key);
+                }
             }
-            Msg::Paste(_) => {}
+            Msg::Paste(text) => {
+                if self.form.open() && !self.form.busy {
+                    self.form.insert(&text);
+                    self.refilter();
+                    self.scroll_form();
+                }
+            }
             Msg::Tick => return vec![self.load(true)],
             Msg::Loaded(loaded) => {
                 if loaded.tick {
@@ -229,19 +291,71 @@ impl Model {
                 // A read from before the last write finished is stale.
                 if loaded.generation >= self.generation {
                     self.apply(*loaded);
+                    cmds.extend(self.check_prs());
+                    cmds.extend(self.check_agents());
+                    cmds.extend(self.start_cleanups());
                 }
             }
+            Msg::Checks(results) => cmds = self.checked(results),
+            Msg::Prs(results) => cmds = self.pr_checked(results),
+            Msg::Spin => cmds = self.turn(),
             Msg::Wrote(wrote) => {
-                let Wrote { err } = *wrote;
-                self.generation += 1;
-                if err.is_some() {
-                    self.action_err = err;
-                }
+                self.wrote(*wrote);
                 cmds.push(self.load(false));
             }
         }
         self.clamp_scroll();
         cmds
+    }
+
+    fn wrote(&mut self, wrote: Wrote) {
+        self.generation += 1;
+        let failed = wrote.err.is_some();
+        if failed {
+            self.action_err = wrote.err;
+        }
+        if let Some(k) = wrote.launch {
+            self.launching.retain(|x| *x != k);
+        }
+        if let Some(k) = wrote.resume {
+            // Check the agent again, and let its PR pane open again in the new tab.
+            self.resuming.retain(|x| *x != k);
+            self.checks.remove(&k);
+            self.pr_opened.remove(&k);
+        }
+        if let Some(k) = wrote.merged {
+            self.merging.retain(|x| *x != k);
+            self.prs.remove(&k); // check it again
+        }
+        if let Some(k) = wrote.cleaned {
+            self.cleaning.retain(|x| *x != k);
+            self.cleanups.insert(k, wrote.clean_err);
+        }
+        if !wrote.submit {
+            return;
+        }
+        self.form.busy = false;
+        if failed {
+            return;
+        }
+        match wrote.project {
+            // Show the new project: it has no tasks yet, and n now preselects it.
+            Some(project) => {
+                self.form = Form::default();
+                self.config = wrote.config;
+                self.filter = project;
+                self.offset = 0;
+            }
+            None => {
+                self.form = Form::default();
+                if let Some(task) = wrote.task {
+                    if !self.filter.is_empty() && self.filter != task.project {
+                        self.filter.clone_from(&task.project);
+                    }
+                    self.selected = task;
+                }
+            }
+        }
     }
 
     fn apply(&mut self, loaded: Loaded) {
@@ -273,22 +387,100 @@ impl Model {
         if !self.filter.is_empty() && !self.projects().contains(&self.filter) {
             self.filter.clear();
         }
+        // A task cleaned up starts afresh with a new record.
+        self.cleanups.retain(|k, _| self.launches.contains_key(k));
         self.reselect(self.sel_index);
     }
 
     fn press(&mut self, key: &Key) -> Vec<Cmd> {
         match key.name.as_str() {
             "q" | "ctrl+c" => return vec![Cmd::Quit],
+            "?" => (self.help, self.help_top) = (true, 0),
+            "/" => self.open_filter_form(),
             "esc" => self.set_filter(""),
+            "n" => self.open_form(),
+            "N" => self.form = Form::new(Kind::Project, None),
+            "P" => self.open_move_form(),
+            "e" => return self.edit_selected(),
+            "enter" | "g" => {
+                let mut cmds = self.start_selected(key.name == "g");
+                cmds.extend(self.spin());
+                return cmds;
+            }
+            "p" => return self.open_pr_selected(),
+            "m" => self.ask_merge(),
+            "d" => return self.done_selected(),
             "up" | "k" => self.move_by(-1),
             "down" | "j" => self.move_by(1),
             name => {
+                if VIEWS[self.view]
+                    .move_key
+                    .as_ref()
+                    .is_some_and(|(key, ..)| *key == name)
+                {
+                    return self.move_selected();
+                }
                 if let Some(i) = VIEWS.iter().position(|v| v.key == name) {
                     self.set_view(i);
                 }
             }
         }
         Vec::new()
+    }
+
+    fn help_key(&mut self, key: &Key) -> Vec<Cmd> {
+        match key.name.as_str() {
+            "ctrl+c" => return vec![Cmd::Quit],
+            "?" | "esc" | "q" => self.help = false,
+            "up" | "k" => self.help_top = self.help_top.saturating_sub(1),
+            "down" | "j" => self.help_top += 1,
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// Moves the selected task with the active view's move key.
+    fn move_selected(&mut self) -> Vec<Cmd> {
+        let Some((_, from, to)) = VIEWS[self.view].move_key.clone() else {
+            return Vec::new();
+        };
+        let Some(t) = self.selected_task() else {
+            return Vec::new();
+        };
+        if t.status != from {
+            let word = |s: &Status| status_look(s).word;
+            self.action_err = Some(format!(
+                "{} is {}: only {} tasks move to {}",
+                t.id,
+                word(&t.status),
+                word(&from),
+                word(&to)
+            ));
+            return Vec::new();
+        }
+        let store = self.store.clone();
+        let id = t.id.clone();
+        vec![Cmd::run(move || {
+            wrote_result(store.set_status(&id, to).err().map(|e| e.to_string()))
+        })]
+    }
+
+    /// Opens the selected task's file in the editor. The TUI suspends until the editor exits,
+    /// then reads the store again.
+    fn edit_selected(&mut self) -> Vec<Cmd> {
+        let Some(t) = self.selected_task() else {
+            return Vec::new();
+        };
+        let path = self.store.task_path(&t.project, &t.id);
+        // Through sh, so the command line may carry arguments, with the path as its last one.
+        let mut editor = Command::new("sh");
+        editor
+            .arg("-c")
+            .arg(format!("{} \"$1\"", self.editor))
+            .arg("sh")
+            .arg(path);
+        let done = |err: Option<String>| wrote_result(err.map(|e| format!("editor: {e}")));
+        vec![Cmd::Exec(editor, Box::new(done))]
     }
 
     /// The sorted names of the configured projects and of the projects that hold tasks.
@@ -441,6 +633,9 @@ impl Model {
                 t.id
             ));
         }
+        if self.launching.contains(&key_of(t)) {
+            return Some(format!("{} is launching", t.id));
+        }
         if self.launches.contains_key(&key_of(t)) {
             return Some(format!(
                 "{} is launched: only tasks not launched change project",
@@ -463,11 +658,24 @@ impl Model {
 
     pub(crate) fn list_height(&self) -> usize {
         let (_, height) = self.size();
-        let mut rows = HEADER_ROWS + 1 + DETAIL_ROWS;
+        let mut rows = HEADER_ROWS + 1 + self.bottom_rows();
         if !self.err_text().is_empty() {
             rows += 1;
         }
         height.saturating_sub(rows).max(MIN_LIST_ROWS)
+    }
+
+    /// The number of lines below the rule: the detail lines, or the open form when its fields
+    /// take more.
+    pub(crate) fn bottom_rows(&self) -> usize {
+        self.form_rows().iter().sum::<usize>().max(DETAIL_ROWS)
+    }
+
+    /// The number of lines the key help gets: the screen less the header rows and the error line.
+    pub(crate) fn help_rows(&self) -> usize {
+        let (_, height) = self.size();
+        let err = usize::from(!self.err_text().is_empty());
+        height.saturating_sub(HEADER_ROWS + err).max(1)
     }
 
     /// The action error and the load error on one line, or an empty string.
@@ -484,6 +692,15 @@ impl Model {
     /// Moves the list window so the selected row is visible, with its group heading when it is the
     /// first row of its group.
     fn clamp_scroll(&mut self) {
+        if self.help {
+            let (width, _) = self.size();
+            let last = self
+                .theme
+                .help_lines(width)
+                .len()
+                .saturating_sub(self.help_rows());
+            self.help_top = self.help_top.min(last);
+        }
         let height = self.list_height();
         if VIEWS[self.view].stats {
             self.offset = 0;
@@ -513,6 +730,14 @@ impl Model {
         }
         self.offset = self.offset.min(total.saturating_sub(height));
     }
+}
+
+/// The message of a write that only reports its error.
+fn wrote_result(err: Option<String>) -> Msg {
+    Msg::Wrote(Box::new(Wrote {
+        err,
+        ..Wrote::default()
+    }))
 }
 
 pub(crate) fn launchable(s: &Status) -> bool {

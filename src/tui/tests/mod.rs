@@ -1,6 +1,9 @@
 //! Helpers for the TUI tests, as `internal/tui/model_test.go` has them.
 
+mod golden;
 mod keys;
+mod launch;
+mod list;
 mod theme;
 
 use jiff::ZonedDateTime;
@@ -12,6 +15,8 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::store::{Config, Status, Store};
+use crate::tui::text::width;
+use crate::tui::view::{ADD_PROJECT_HINT, HELP_HINT, MARKER};
 
 pub(super) fn fixed_now() -> ZonedDateTime {
     date(2026, 12, 8)
@@ -98,4 +103,123 @@ pub(super) fn index_of(lines: &[String], substr: &str) -> usize {
         .iter()
         .position(|l| l.contains(substr))
         .unwrap_or_else(|| panic!("no line contains {substr:?} in:\n{}", lines.join("\n")))
+}
+
+/// The key press that `k` names, as `ctrl+a`, `alt+left` or `x`.
+pub(super) fn key(k: &str) -> Msg {
+    let named = |name: &str| Key {
+        name: name.into(),
+        text: String::new(),
+    };
+    let mut chars = k.chars();
+    Msg::Key(match (chars.next(), chars.next()) {
+        (Some(c), None) => Key::typed(c),
+        _ => named(k),
+    })
+}
+
+/// Presses each key and drops what it starts.
+pub(super) fn press(m: &mut Model, keys: &[&str]) {
+    for k in keys {
+        m.update(key(k));
+    }
+}
+
+pub(super) fn type_text(m: &mut Model, s: &str) {
+    for c in s.chars() {
+        m.update(Msg::Key(Key::typed(c)));
+    }
+}
+
+/// Runs `cmds`, and the commands that follow each message, until none is left. With `timer`
+/// false, a refresh-timer read fails the test; with `timer` true, a timer that fires is dropped.
+pub(super) fn run(m: &mut Model, cmds: Vec<Cmd>, timer: bool) {
+    let mut queue = std::collections::VecDeque::from(cmds);
+    for _ in 0..100 {
+        let Some(cmd) = queue.pop_front() else {
+            return;
+        };
+        let msg = match cmd {
+            Cmd::Run(work) => work(),
+            Cmd::Exec(mut program, done) => {
+                let status = program.status().unwrap();
+                done((!status.success()).then(|| crate::exec::exit_text(status)))
+            }
+            Cmd::After(_, Msg::Tick) => {
+                assert!(timer, "a write started a second refresh timer");
+                continue;
+            }
+            Cmd::After(_, msg) => msg,
+            Cmd::Quit | Cmd::QueryBackground => continue,
+        };
+        queue.extend(m.update(msg));
+    }
+    panic!("commands did not settle");
+}
+
+/// Presses one key and runs what it starts.
+#[allow(dead_code)] // For the write tests.
+pub(super) fn press_run(m: &mut Model, k: &str) {
+    let cmds = m.update(key(k));
+    run(m, cmds, false);
+}
+
+/// Runs one store reload the way the timer does.
+pub(super) fn refresh(m: &mut Model) {
+    let mut cmds = m.update(Msg::Tick);
+    let Some(Cmd::Run(load)) = cmds.pop() else {
+        panic!("tick returned no load command");
+    };
+    let next = m.update(load());
+    assert!(!next.is_empty(), "load did not schedule the next tick");
+}
+
+/// The one screen line that starts with the selection marker.
+pub(super) fn selected_line(m: &Model) -> String {
+    let mut found: Vec<String> = screen(m)
+        .into_iter()
+        .filter(|l| l.starts_with(MARKER))
+        .collect();
+    assert_eq!(found.len(), 1, "want one selected line, got {found:?}");
+    found.remove(0)
+}
+
+pub(super) fn not_on_screen(m: &Model, substr: &str) {
+    let s = screen(m).join("\n");
+    assert!(!s.contains(substr), "screen shows {substr:?}:\n{s}");
+}
+
+/// The lines below the rule.
+pub(super) fn detail(m: &Model) -> Vec<String> {
+    let lines = screen(m);
+    lines[lines.len() - 4..].to_vec()
+}
+
+/// The start of the tabs row: the views, each padded by a space, then the gap before the project
+/// filter.
+pub(super) const VIEW_TABS: &str = " 1 Tasks   2 Backlog   3 Done   4 Stats   ";
+
+/// The tabs line at `cells`: the views, the project filter, then the keys that add a project and
+/// open the key help at the right end.
+pub(super) fn tabs_row(filter: &str, cells: usize) -> String {
+    let line = format!("{VIEW_TABS}/ {filter}");
+    let hints = format!("{ADD_PROJECT_HINT}  {HELP_HINT}");
+    let pad = " ".repeat(cells - width(&line) - width(&hints));
+    format!("{line}{pad}{hints}")
+}
+
+pub(super) fn check_widths(m: &Model, cells: usize, height: usize) {
+    let lines = screen(m);
+    assert_eq!(lines.len(), height, "screen lines");
+    for (i, l) in lines.iter().enumerate() {
+        assert!(width(l) <= cells, "line {i} is over {cells} columns: {l:?}");
+    }
+}
+
+/// Filters the views to project `name` through the `/` form.
+pub(super) fn filter_to(m: &mut Model, name: &str) {
+    press(m, &["/"]);
+    type_text(m, name);
+    press(m, &["enter"]);
+    assert_eq!(m.filter, name, "typing {name:?}");
 }
