@@ -1,0 +1,165 @@
+//! Recovery: what runs of a launched task, and a new agent for a stopped one.
+
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use super::git::same_path;
+use super::{Launcher, rex_pane, tab_label};
+use crate::error::{Error, ErrorKind, Result, quote};
+use crate::exec::Deadline;
+use crate::rex;
+use crate::store::{Cleanup, Launch, PrPane, Project, Status};
+
+/// What Rex and git show of the agent and the worktree of a launched task.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Check {
+    /// The agent's pane is still in its Rex tab.
+    pub running: bool,
+    /// The worktree folder is gone. It is checked only when the agent does not run.
+    pub worktree_missing: bool,
+    /// The number of files git status shows in the worktree: changed, staged or untracked. It is
+    /// counted only when the agent does not run and the worktree is there.
+    pub changes: usize,
+}
+
+/// Reports whether `s` is a UUID, the form of a Claude session ID.
+fn is_session_id(s: &str) -> bool {
+    s.split('-').map(str::len).eq([8, 4, 4, 4, 12])
+        && s.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit())
+}
+
+impl Launcher {
+    /// Reports whether the agent of the launched task still runs: its pane is in its tab, in its
+    /// session. When it does not, this also reports whether the worktree is there and how many
+    /// files in it have changes that are not committed.
+    pub fn check(&self, deadline: Deadline, rec: &Launch) -> Result<Check> {
+        if rec.rex.pane.is_empty() {
+            return Err(self.missing(rec, "pane"));
+        }
+        if self.pane_alive(deadline, &rec.rex, &rec.rex.pane)? {
+            return Ok(Check {
+                running: true,
+                ..Check::default()
+            });
+        }
+        self.worktree_changes(deadline, &rec.worktree)
+    }
+
+    /// Counts the files git status shows in the worktree at `path`, or reports that the folder is
+    /// gone.
+    fn worktree_changes(&self, deadline: Deadline, path: &str) -> Result<Check> {
+        if !path.starts_with('/') {
+            return Err(Error::other(format!(
+                "worktree {} is not an absolute path",
+                quote(path)
+            )));
+        }
+        match fs::symlink_metadata(path) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Ok(Check {
+                    worktree_missing: true,
+                    ..Check::default()
+                });
+            }
+            Err(e) => return Err(Error::path("lstat", Path::new(path), &e)),
+        }
+        // A folder inside the main checkout that is no longer a worktree would make git report
+        // the main checkout.
+        let top = self.git(deadline, path, &["rev-parse", "--show-toplevel"])?;
+        if !same_path(String::from_utf8_lossy(&top).trim(), path) {
+            return Err(Error::other(format!("{path} is not a git worktree")));
+        }
+        Ok(Check {
+            changes: self.changed_files(deadline, path)?,
+            ..Check::default()
+        })
+    }
+
+    /// Returns the number of files git status shows in the worktree at `path`.
+    pub(super) fn changed_files(&self, deadline: Deadline, path: &str) -> Result<usize> {
+        let out = self.git(deadline, path, &["status", "--porcelain"])?;
+        Ok(out.iter().filter(|&&b| b == b'\n').count())
+    }
+
+    /// Gives the task `id` of project `p` a new agent after its agent stopped: a Rex tab, in the
+    /// session labelled with the project name, that runs `claude --resume` with the recorded
+    /// Claude session ID, in the task's worktree, with the hook settings and the environment of a
+    /// launch. The record then holds the new pane, and no PR pane or cleanup progress.
+    ///
+    /// Resume refuses while the agent's pane is still in its tab, with
+    /// [`ErrorKind::AgentRunning`]. It checks that, opens the tab and writes the record while it
+    /// holds the lock of the project's launch records, so two resumes never both open a tab. A
+    /// todo or backlog task becomes in progress, as after a launch. Done tasks do not resume.
+    pub fn resume(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch> {
+        let t = self.store.get(id)?;
+        if t.project != p.name {
+            return Err(Error::other(format!(
+                "{id} is in project {}, not {}",
+                t.project, p.name
+            )));
+        }
+        if t.status == Status::Done {
+            return Err(Error::other(format!(
+                "{id} is done: done tasks do not resume"
+            )));
+        }
+        let (claude, agent_args) = self.agent_args(p, id)?;
+
+        let mut rec = Launch::default();
+        self.store.update_launch(&p.name, id, |r| {
+            if r.rex.pane.is_empty() {
+                return Err(self.missing(r, "pane"));
+            }
+            if !is_session_id(&r.session_id) {
+                return Err(Error::other(format!(
+                    "{id}: the launch record has no Claude session ID: {}",
+                    self.store.launch_path(&p.name, id).display()
+                )));
+            }
+            if self.pane_alive(deadline, &r.rex, &r.rex.pane)? {
+                return Err(Error::new(
+                    ErrorKind::AgentRunning,
+                    format!("{id}: its agent is still running"),
+                ));
+            }
+            match fs::metadata(&r.worktree) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    return Err(Error::other(format!(
+                        "{id}: its worktree is missing: {}",
+                        r.worktree
+                    )));
+                }
+                Err(e) => return Err(Error::path("stat", Path::new(&r.worktree), &e)),
+                Ok(info) if !info.is_dir() => {
+                    return Err(Error::other(format!(
+                        "{id}: its worktree is not a folder: {}",
+                        r.worktree
+                    )));
+                }
+                Ok(_) => {}
+            }
+
+            let mut args = vec![claude.clone(), "--resume".into(), r.session_id.clone()];
+            args.extend(agent_args.iter().cloned());
+            let cmd = rex::Command {
+                args,
+                env: self.agent_env(p),
+                dir: r.worktree.clone(),
+                keep_open: false,
+            };
+            let label = tab_label(id, &t.title);
+            let pane = self.rex.open(deadline, &p.name, &label, &cmd)?;
+            r.rex = rex_pane(pane);
+            r.pr = PrPane::default();
+            r.cleanup = Cleanup::default();
+            rec = r.clone();
+            Ok(())
+        })?;
+        if t.status == Status::Todo || t.status == Status::Backlog {
+            self.store.set_status(id, Status::InProgress)?;
+        }
+        Ok(rec)
+    }
+}

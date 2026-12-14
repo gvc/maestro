@@ -1,7 +1,9 @@
 //! Ports of the Go tests of `internal/launch`, one file per Go test file.
 
+mod cleanup;
 mod launch;
 mod pr;
+mod recover;
 
 use std::fs;
 use std::path::Path;

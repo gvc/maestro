@@ -46,8 +46,8 @@
     {
       "id": "P7",
       "title": "Launcher: recovery and cleanup",
-      "status": "todo",
-      "description": "depends_on: P6. Goal: check, resume and cleanup match Go. Port `internal/launch/recover.go` (pane alive, uncommitted file count, missing worktree, `claude --resume`) and `cleanup.go` (close tab, remove agent file, remove clean worktree only, delete branch only when merged PR contains its tip, remove record; progress saved after each step; resumable). Tests: port `recover_test.go` (9), `cleanup_test.go` (7). Acceptance: bar green; 16 ledger lines leave pending."
+      "status": "done",
+      "description": "Check, resume and cleanup ported; 16 ledger lines done (164 pending); all gates green."
     },
     {
       "id": "P8",

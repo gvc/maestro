@@ -149,3 +149,5 @@ fresh window inherits. Examples of what belongs here:_
   Test env: `src/launch/tests/mod.rs` (`Env`, `commit`, `strings`).
 - Crate added outside the locked list: `libc` 0.2, only for `setsid` in remote git (std's
   `CommandExt::setsid` is unstable on 1.100). `uuid` 1 (`v4`) is from the list.
+- Recovery and cleanup (P7): `Launcher::check` (`Check { running, worktree_missing, changes }`),
+  `resume` (`ErrorKind::AgentRunning`), `cleanup`. The TUI shares one `Launcher` across threads.
