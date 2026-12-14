@@ -1,14 +1,19 @@
 //! Gives a task its agent: a git worktree and branch, a launch record, and a Rex tab that runs
 //! Claude Code in the worktree.
 
+mod cleanup;
 mod git;
 mod name;
 mod prompt;
+mod recover;
+
+use std::sync::Mutex;
 
 use jiff::ZonedDateTime;
 
 pub use name::{WORKTREES_DIR, branch_name, tab_label, worktree_path};
 pub use prompt::{grill_rules, prompt};
+pub use recover::Check;
 
 use crate::claude;
 use crate::error::{Error, Result, quote};
@@ -17,7 +22,8 @@ use crate::gh;
 use crate::rex;
 use crate::store::{self, Clock, Launch, PrPane, Project, RexPane, Status, Store};
 
-/// Launches tasks, focuses the tabs of launched tasks, and shows and merges their pull requests.
+/// Launches tasks, focuses the tabs of launched tasks, shows and merges their pull requests, and
+/// cleans up done tasks.
 pub struct Launcher {
     pub store: Store,
     pub rex: rex::Client,
@@ -34,6 +40,8 @@ pub struct Launcher {
     pub git_env: Vec<String>,
     /// Dates launch records. `None` means the system clock.
     pub now: Option<Clock>,
+    /// Runs cleanups one at a time, so two cleanups never write to one repository's refs at once.
+    pub(crate) clean: Mutex<()>,
 }
 
 /// The Claude model of agents whose project sets none. It is an alias, so agents get the latest
@@ -52,6 +60,7 @@ impl Launcher {
             user: String::new(),
             git_env: Vec::new(),
             now: None,
+            clean: Mutex::new(()),
         }
     }
 

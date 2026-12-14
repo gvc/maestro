@@ -27,6 +27,8 @@ pub enum ErrorKind {
     NotExist,
     /// A rex command that exited with this status (Go `*rex.Error`); -1 when a signal ended it.
     Rex(i32),
+    /// The agent of a task still runs, so it does not resume (Go `launch.ErrAgentRunning`).
+    AgentRunning,
     /// Anything else.
     Other,
 }
