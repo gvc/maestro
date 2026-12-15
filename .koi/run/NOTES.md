@@ -178,3 +178,6 @@ fresh window inherits. Examples of what belongs here:_
 
 - P13: TUI test helpers for P14: `tests/launch.rs` has `Fake`, `PrModel`, `open_pr`, `new_pr_fixture`,
   `pr12`; `tests/recover.rs` has `record`, `set_agent`; `tests/agent.rs` has `colored`.
+
+- P14: every TUI golden state but `stats` passes; the pending TUI tests left are stats (P15) and
+  animations (P16).

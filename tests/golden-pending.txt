@@ -1,5 +1,1 @@
 stats
-pr
-merge
-cleanup-kept
-cleanup-failed

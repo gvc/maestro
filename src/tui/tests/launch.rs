@@ -21,7 +21,6 @@ use super::*;
 
 /// What the fake was asked to do, and how it answers.
 #[derive(Default)]
-#[allow(dead_code)] // The PR and done tests use the rest.
 pub(super) struct Calls {
     pub launched: Vec<String>, // project/ID
     pub grilled: Vec<String>,

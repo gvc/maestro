@@ -1,6 +1,7 @@
 //! Helpers for the TUI tests, as `internal/tui/model_test.go` has them.
 
 mod agent;
+mod done;
 mod golden;
 mod help;
 mod input;
@@ -8,6 +9,7 @@ mod keys;
 mod launch;
 mod list;
 mod moves;
+mod pr;
 mod project;
 mod recover;
 mod spinner;
