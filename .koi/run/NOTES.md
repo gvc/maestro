@@ -188,3 +188,9 @@ fresh window inherits. Examples of what belongs here:_
 - P16: the parity ledgers are empty. Test helper `run` now plays animations to their end; use
   `run_frames(.., play=false)` to stop at the first frame. `Cmd::Frame` aligns to 1/60 s clock
   boundaries in `run.rs`. P17 checks the flights and fades in tmux.
+
+- P17: the parity script found no Rust defect. Go (`TERM=linux`) and Rust paint the same cells.
+  The script sets `TERM=linux` so the Go renderer does not move over cells with hard tabs. With
+  `xterm-256color`, Go leaves those cells unpainted and tmux shows spaces without a background. That
+  is a renderer detail, not a visible difference. `tests/tmux-cells.py` also ignores the text color
+  of blanks and carries the style across rows, as tmux writes it.
