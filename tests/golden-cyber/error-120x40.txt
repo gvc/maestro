@@ -1,4 +1,4 @@
-▌1 TASKS▐  2 BACKLOG   3 DONE   4 STATS   / all projects                                           N new project  ? keys
+▌1 TASKS▐  2 BACKLOG   3 DONE   4 STATS   5 PROJECTS   / all projects                              N new project  ? keys
 / project  ↑↓ select  n new  enter launch  g grill  b backlog  P move  e edit  q quit
 ▲ error: launch MAE-1: rex new: server not running
 ┏━ ◐ IN PROGRESS 1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 進行中 ━┓

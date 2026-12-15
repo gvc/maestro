@@ -1,0 +1,40 @@
+ 1 TASKS   2 BACKLOG   3 DONE   4 STATS  ▌5 PROJECTS▐  / all projects                              N new project  ? keys
+/ project  ↑↓ select  n new  e edit  a archive  q quit
+┏━ ● ACTIVE 3 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 稼働中 ━┓
+┃                                                                                                                      ┃
+┃► MAE      maestro     ~/maestro                                                                               3 open ┃
+┃  QUI      quiet       ~/quiet                                                                                 0 open ┃
+┃  WOR      workbench   ~/workbench                                                                             1 open ┃
+┃                                                                                                                      ┃
+┣━ ◌ ARCHIVED 1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 保管中 ━┫
+┃                                                                                                                      ┃
+┃  OLD      old-app     ~/old-app                                                                               0 open ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┣━ MAE ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫
+┃ maestro                                                                                                              ┃
+┃ ● active · ~/maestro · Claude dir ~/.claude-work                                                                     ┃
+┃ model opus · permissions acceptEdits · done tasks stay 7 days                                                        ┃
+┃ ◐ 1 in progress · ○ 1 todo · ◌ 1 backlog · ✓ 1 done                                                                  ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 電脳 ━┛

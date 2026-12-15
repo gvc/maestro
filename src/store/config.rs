@@ -49,6 +49,9 @@ pub struct Project {
     /// How many days a done task stays in the Done view. Zero means [`DEFAULT_KEEP_DONE_DAYS`].
     #[serde(deserialize_with = "or_zero")]
     pub keep_done_days: i64,
+    /// The project takes no new tasks, and the TUI hides the ones it has.
+    #[serde(deserialize_with = "or_zero")]
+    pub archived: bool,
 }
 
 /// Reads a value that may be null; null gives the type's zero value, as go-yaml does.

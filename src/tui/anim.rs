@@ -12,9 +12,10 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::Cmd;
-use super::model::{HEADER_ROWS, ListLine, Model, TaskKey, VIEWS, key_of};
+use super::model::{HEADER_ROWS, Model, TaskKey, VIEWS, key_of};
 use super::text::{clean, span, width};
 use super::theme::status_look;
+use super::view::{TAB_GAP, tab_label};
 use crate::store::{Status, Task};
 
 /// The frame rate of the animations and of the renderer.
@@ -251,11 +252,9 @@ impl Model {
         })
     }
 
-    /// The line of the list that holds task `k`.
+    /// The line of the list that holds the row `k`.
     pub(crate) fn list_line(&self, k: &TaskKey) -> Option<usize> {
-        self.list()
-            .iter()
-            .position(|l| matches!(l, ListLine::Task(t) if key_of(t) == *k))
+        self.list().iter().position(|l| l.key().as_ref() == Some(k))
     }
 
     /// The screen line of task `k`'s row, or `None` when the row is not on screen.
@@ -289,10 +288,18 @@ impl Model {
         match at {
             Target::Row(k) => Some((self.list_left() as isize, self.row_line(k)? as isize)),
             Target::Tab(i) => {
-                let (x, tab_w) = tab_span(*i);
+                let (x, tab_w) = self.tab_span(*i);
                 Some((x + (tab_w as isize - w as isize) / 2, 0))
             }
         }
+    }
+
+    /// The first column and the width of view `i`'s tab.
+    pub(crate) fn tab_span(&self, i: usize) -> (isize, usize) {
+        let names = self.tab_names();
+        let label = |i: usize| width(&tab_label(&VIEWS[i], names[i]));
+        let x: usize = (0..i).map(|i| label(i) + width(TAB_GAP)).sum();
+        (x as isize, label(i))
     }
 
     /// Draws each badge in flight over the screen lines. It leaves the left edge of its line and
@@ -325,13 +332,6 @@ impl Model {
         let y = lerp(f.from as isize, to_y, t).max(0);
         Some((x as usize, y as usize))
     }
-}
-
-/// The first column and the width of view `i`'s tab.
-pub(crate) fn tab_span(i: usize) -> (isize, usize) {
-    let label = |v: &super::model::View| width(&format!(" {} {} ", v.key, v.name));
-    let x: usize = VIEWS[..i].iter().map(|v| label(v) + 1).sum();
-    (x as isize, label(&VIEWS[i]))
 }
 
 /// Maps time `t`, from 0 to 1, to the share of the path covered: a sine ease in and out. A

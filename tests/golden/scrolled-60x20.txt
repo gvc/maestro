@@ -1,4 +1,4 @@
- 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects
+ 1 Tasks   2   3   4   5   / all projects             ? keys
 n new  enter launch  g grill  b backlog  P move  e edit
   WOR-30   Scroll task 29               workbench     Dec 08
   WOR-31   Scroll task 30               workbench     Dec 08

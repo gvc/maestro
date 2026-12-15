@@ -1,7 +1,8 @@
 //! maestro's terminal interface: the Tasks and Backlog views over the task store, where the user
 //! creates, moves, edits, launches and resumes tasks, puts their agents to sleep, merges their pull
-//! requests, and marks them done, the Done view of the tasks done lately, and the Stats view of the
-//! tokens and cost of each project's Claude Code sessions.
+//! requests, and marks them done, the Done view of the tasks done lately, the Stats view of the
+//! tokens and cost of each project's Claude Code sessions, and the Projects view, where the user
+//! adds, edits and archives projects.
 //!
 //! The [`Model`] takes a [`Msg`] in `update` and returns [`Cmd`]s: work to run outside it, whose
 //! result comes back as another message. [`run`] is the loop that does that on a terminal.
@@ -15,6 +16,7 @@ mod help;
 mod input;
 mod key;
 mod model;
+mod projects;
 mod run;
 mod stats;
 mod text;
@@ -170,7 +172,8 @@ pub struct Wrote {
     pub(crate) submit: bool,
     /// The created or moved task, for the task and move forms.
     pub(crate) task: Option<model::TaskKey>,
-    /// The added project and the projects read back from `config.yml`, for the project form.
+    /// The added, edited, archived or restored project, and the projects read back from
+    /// `config.yml`.
     pub(crate) project: Option<String>,
     pub(crate) config: Vec<Project>,
     /// The launched task.

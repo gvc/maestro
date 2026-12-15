@@ -1,7 +1,7 @@
 //! Draws the cyber look on the cells of the screen.
 //!
 //! ```text
-//! ▌1 TASKS▐  2 BACKLOG   3 DONE   4 STATS   / all projects
+//! ▌1 TASKS▐  2   3   4   5   / all projects  ? keys
 //! / project  ↑↓ select  n new
 //! ┏━ ◐ IN PROGRESS 1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 進行中 ━┓
 //! ┃                                                       ┃
@@ -25,12 +25,13 @@ use super::{Effect, Kind, Tone, progress};
 use crate::store::{AgentState, Task};
 use crate::tui::anim::{FPS, Target};
 use crate::tui::model::{HEADER_ROWS, ListLine, Model, VIEWS, key_of};
+use crate::tui::projects::project_key;
 use crate::tui::stats::{StatsLine, StatsTable, StatsView, fit_right};
 use crate::tui::text::{clean, fit, line_width, span, truncate, truncate_line, width};
 use crate::tui::theme::{Palette, Role, Theme, mix};
 use crate::tui::view::{
     ADD_PROJECT_HINT, ALL_PROJECTS, CHOICE_GAP, COL_GAP, Columns, DATE_SHORT, FILTER_GAP,
-    HELP_HINT, HINT_GAP, Hints, ID_WIDTH, MARKER_WIDTH, columns, format_time,
+    HELP_HINT, HINT_GAP, Hints, ID_WIDTH, MARKER_WIDTH, TAB_GAP, columns, format_time, tab_label,
 };
 
 /// The width of the gauge of a checklist in a row.
@@ -262,13 +263,13 @@ impl Model {
             th.palette.badge_bg
         };
         let mut spans = Vec::new();
-        for (i, v) in VIEWS.iter().enumerate() {
+        for (i, (v, name)) in VIEWS.iter().zip(self.tab_names()).enumerate() {
             if i > 0 {
-                spans.push(Span::raw(" "));
+                spans.push(Span::raw(TAB_GAP));
             }
-            let name = v.name.to_uppercase();
+            let name = name.to_uppercase();
             if let Some(lit) = self.lit_style(&Target::Tab(i)) {
-                spans.push(span(format!(" {} {name} ", v.key), lit));
+                spans.push(span(tab_label(v, &name), lit));
             } else if i == self.view {
                 spans.extend([
                     span("▌", th.tab.fg(edge)),
@@ -276,10 +277,9 @@ impl Model {
                     span("▐", th.tab.fg(edge)),
                 ]);
             } else {
-                spans.extend([
-                    span(format!(" {}", v.key), th.key),
-                    span(format!(" {name} "), th.muted),
-                ]);
+                let label = tab_label(v, &name);
+                let (key, name) = label.split_at(1 + v.key.len());
+                spans.extend([span(key, th.key), span(name, th.muted)]);
             }
         }
         spans.extend([Span::raw(FILTER_GAP), span("/ ", th.key)]);
@@ -397,12 +397,14 @@ impl Model {
         1 + self.list_left()
     }
 
-    /// Names what the lines below the list show: the open form, or the selected task.
+    /// Names what the lines below the list show: the open form, or the selected project or task.
     fn draw_caption(&self, c: &mut Canvas, y: usize) {
         let text = if self.form.open() {
             self.hints().about.to_uppercase()
         } else if VIEWS[self.view].stats {
             return;
+        } else if let Some(p) = self.selected_project() {
+            clean(&p.prefix)
         } else {
             match self.selected_task() {
                 Some(t) => clean(&t.id),
@@ -470,7 +472,8 @@ impl Model {
         }
         let list = self.list();
         if list.is_empty() {
-            self.draw_heading(c, top, top, cells, note("NO TASKS"));
+            let empty = self.empty_note().to_uppercase();
+            self.draw_heading(c, top, top, cells, note(&empty));
             return top + 1;
         }
         let agents = self.lists_agents(&list);
@@ -478,6 +481,7 @@ impl Model {
             .iter()
             .any(|l| matches!(l, ListLine::Task(t) if progress(t).is_some()));
         let (cols, gauges) = cyber_columns(self.list_cells(), agents, gauges);
+        let projects = self.project_cols(self.list_cells());
 
         let mut y = top;
         for line in list.iter().skip(self.offset).take(self.list_height()) {
@@ -503,6 +507,13 @@ impl Model {
                 }
                 ListLine::Blank => {}
                 ListLine::Task(t) => self.draw_row(c, y, t, cols, gauges),
+                ListLine::Project(p) => {
+                    let left = self.list_left();
+                    if self.selected == project_key(&p.name) {
+                        c.fill(left, self.size().0 - left, y, th.surface);
+                    }
+                    c.line(left, y, self.project_row(p, projects), self.list_cells());
+                }
             }
             y += 1;
         }

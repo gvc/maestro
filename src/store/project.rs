@@ -1,8 +1,10 @@
-//! Adding a project to `config.yml`.
+//! Adding a project to `config.yml`, and changing the entry of one.
 
 use std::fs;
 use std::io;
+use std::ops::Range;
 use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 
 use serde::Deserialize;
 use serde_norway::Value;
@@ -11,8 +13,35 @@ use super::config::{
     CONFIG_FILE, Config, PREFIX_PATTERN, PROJECT_NAME_PATTERN, Project, default_prefix,
     expand_home, parse_config, valid_prefix, valid_project_name,
 };
-use super::{DirLock, Store, create_dir_all, write_atomic, yaml};
-use crate::error::{Error, Result, quote};
+use super::{
+    DirLock, LAUNCHES_DIR, Store, create_dir_all, highest_number, id_order, read_dir, valid_id,
+    write_atomic, yaml,
+};
+use crate::error::{Error, ErrorKind, Result, quote};
+
+/// The changes to the entry of a project in `config.yml`. `None` leaves a key as it is. An empty
+/// text, a zero and `false` take the key out, except that an empty prefix is written as
+/// [`default_prefix`] of the name. The name itself cannot change: it names the folders of the
+/// project's tasks and records, and its Rex session.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectEdit {
+    pub repo: Option<String>,
+    pub prefix: Option<String>,
+    pub claude_config_dir: Option<String>,
+    pub permission_mode: Option<String>,
+    pub model: Option<String>,
+    pub keep_done_days: Option<i64>,
+    pub archived: Option<bool>,
+}
+
+/// `config.yml` as an edit reads it, with the maestro home locked until the edit is over.
+struct ConfigText {
+    _lock: DirLock,
+    path: PathBuf,
+    data: Vec<u8>,
+    perm: u32,
+    config: Config,
+}
 
 impl Store {
     /// Adds project `p` to `config.yml`, which it creates when missing, and returns the config
@@ -32,33 +61,106 @@ impl Store {
         if p.prefix.is_empty() {
             p.prefix = default_prefix(&p.name);
         }
-        if !valid_prefix(&p.prefix) {
+        check_prefix(&p.prefix)?;
+        self.check_repo_path(&p.repo)?;
+        check_path("claude_config_dir", &p.claude_config_dir)?;
+
+        let file = self.read_config_text()?;
+        if file.config.project(&p.name).is_some() {
+            return Err(Error::other(format!("project {} already exists", p.name)));
+        }
+        self.check_prefix_free(&file.config, &p.name, &p.prefix)?;
+
+        let out = append_project(&file.data, &p);
+        let mut want = file.config.projects.clone();
+        want.push(Project {
+            repo: expand_home(&p.repo, &self.user_home),
+            claude_config_dir: expand_home(&p.claude_config_dir, &self.user_home),
+            ..p
+        });
+        want.sort_by(|a, b| a.name.cmp(&b.name));
+        // The append assumes a block-style projects mapping that ends the file.
+        self.write_config_text(&file, &out, &want)?.ok_or_else(|| {
+            Error::other(format!(
+                "cannot append the project to {}: add it by hand",
+                file.path.display()
+            ))
+        })
+    }
+
+    /// Changes the entry of project `name` in `config.yml` and returns the config read back from
+    /// the new file. Only the values of the changed keys change. A key that the entry lacks goes
+    /// below its last one, and the rest of the file, comments included, stays as it is.
+    ///
+    /// The paths follow the rules of [`Store::add_project`]. A project with launched tasks keeps
+    /// its repo and its Claude config folder, and is not archived: the worktrees of those tasks are
+    /// in the repo, their conversations are in the folder, and their agents must stay in sight.
+    pub fn edit_project(&self, name: &str, mut edit: ProjectEdit) -> Result<Config> {
+        if let Some(prefix) = &mut edit.prefix {
+            if prefix.is_empty() {
+                *prefix = default_prefix(name);
+            }
+            check_prefix(prefix)?;
+        }
+        if let Some(repo) = &edit.repo {
+            self.check_repo_path(repo)?;
+        }
+        if let Some(dir) = &edit.claude_config_dir {
+            check_path("claude_config_dir", dir)?;
+        }
+        if edit.keep_done_days.is_some_and(|days| days < 0) {
+            return Err(Error::other("keep_done_days must not be negative"));
+        }
+
+        let file = self.read_config_text()?;
+        let mut want = file.config.projects.clone();
+        let Some(p) = want.iter_mut().find(|p| p.name == name) else {
             return Err(Error::other(format!(
-                "prefix {} must match {PREFIX_PATTERN}",
-                quote(&p.prefix)
+                "no project {name} in {}",
+                file.path.display()
             )));
+        };
+        if let Some(prefix) = &edit.prefix {
+            self.check_prefix_free(&file.config, name, prefix)?;
         }
-        if p.repo.is_empty() {
-            return Err(Error::other("repo is required"));
-        }
-        for (key, value) in [
-            ("repo", &p.repo),
-            ("claude_config_dir", &p.claude_config_dir),
+        for (changes, why) in [
+            (edit.archived == Some(true), "it has launched tasks"),
+            (
+                edit.repo.is_some(),
+                "the repo cannot change with launched tasks",
+            ),
+            (
+                edit.claude_config_dir.is_some(),
+                "the Claude dir cannot change with launched tasks",
+            ),
         ] {
-            if !value.is_empty() && !absolute_or_home(value) {
-                return Err(Error::other(format!(
-                    "{key} {} must be an absolute path or start with ~/",
-                    quote(value)
-                )));
+            if changes {
+                self.check_not_launched(name, why)?;
             }
         }
-        if !fs::metadata(expand_home(&p.repo, &self.user_home)).is_ok_and(|m| m.is_dir()) {
-            return Err(Error::other(format!("repo {} is not a directory", p.repo)));
-        }
 
+        edit.apply(p, &self.user_home);
+        let out = std::str::from_utf8(&file.data)
+            .ok()
+            .and_then(|text| edit_entry(text, name, &edit.keys()));
+        // The edit assumes a block-style entry.
+        let cfg = match out {
+            Some(out) => self.write_config_text(&file, out.as_bytes(), &want)?,
+            None => None,
+        };
+        cfg.ok_or_else(|| {
+            Error::other(format!(
+                "cannot change the project in {}: edit it by hand",
+                file.path.display()
+            ))
+        })
+    }
+
+    /// Locks the maestro home, which it creates when missing, and reads `config.yml`. A missing file
+    /// reads as an empty one.
+    fn read_config_text(&self) -> Result<ConfigText> {
         create_dir_all(&self.home)?;
-        let _lock = DirLock::new(&self.home)?;
-
+        let lock = DirLock::new(&self.home)?;
         let path = self.home.join(CONFIG_FILE);
         let (data, perm) = match fs::read(&path) {
             Ok(data) => {
@@ -68,39 +170,162 @@ impl Store {
             Err(e) if e.kind() == io::ErrorKind::NotFound => (Vec::new(), 0o644),
             Err(e) => return Err(Error::path("open", &path, &e)),
         };
-        let old = parse_config(&data, &self.user_home).map_err(|e| e.wrap(path.display()))?;
-        for o in &old.projects {
-            if o.name == p.name {
-                return Err(Error::other(format!("project {} already exists", p.name)));
-            }
-            if o.prefix == p.prefix {
+        let config = parse_config(&data, &self.user_home).map_err(|e| e.wrap(path.display()))?;
+        Ok(ConfigText {
+            _lock: lock,
+            path,
+            data,
+            perm,
+            config,
+        })
+    }
+
+    /// Writes `out` as the new `config.yml` and returns its config. When `out` does not read back as
+    /// exactly the projects `want`, it writes nothing and returns `None`.
+    fn write_config_text(
+        &self,
+        file: &ConfigText,
+        out: &[u8],
+        want: &[Project],
+    ) -> Result<Option<Config>> {
+        let Ok(cfg) = parse_config(out, &self.user_home) else {
+            return Ok(None);
+        };
+        if cfg.projects != want {
+            return Ok(None);
+        }
+        if out != file.data {
+            write_atomic(&file.path, out, file.perm)?;
+        }
+        Ok(Some(cfg))
+    }
+
+    /// Checks that `repo`, as the user wrote it, is the path of a directory.
+    fn check_repo_path(&self, repo: &str) -> Result<()> {
+        if repo.is_empty() {
+            return Err(Error::other("repo is required"));
+        }
+        check_path("repo", repo)?;
+        if !fs::metadata(expand_home(repo, &self.user_home)).is_ok_and(|m| m.is_dir()) {
+            return Err(Error::other(format!("repo {repo} is not a directory")));
+        }
+        Ok(())
+    }
+
+    /// Checks that no project but `name` uses `prefix`, in `config.yml` or in the IDs of its tasks:
+    /// tasks keep their IDs when the prefix of their project changes, and an ID names one task.
+    fn check_prefix_free(&self, config: &Config, name: &str, prefix: &str) -> Result<()> {
+        let mut others = config.projects.iter().filter(|o| o.name != name);
+        if let Some(o) = others.find(|o| o.prefix == prefix) {
+            return Err(Error::other(format!(
+                "prefix {prefix} is taken by project {}",
+                o.name
+            )));
+        }
+        for other in self.project_names()? {
+            if other != name && highest_number(&self.project_dir(&other), prefix)? > 0 {
                 return Err(Error::other(format!(
-                    "prefix {} is taken by project {}",
-                    p.prefix, o.name
+                    "prefix {prefix} is taken by tasks of project {other}"
                 )));
             }
         }
+        Ok(())
+    }
 
-        let out = append_project(&data, &p);
-        // The append assumes a block-style projects mapping that ends the file. Read the result
-        // back: it must hold the old projects plus p.
-        let mut added = p;
-        added.repo = expand_home(&added.repo, &self.user_home);
-        added.claude_config_dir = expand_home(&added.claude_config_dir, &self.user_home);
-        let mut want = old.projects;
-        want.push(added);
-        want.sort_by(|a, b| a.name.cmp(&b.name));
-        match parse_config(&out, &self.user_home) {
-            Ok(cfg) if cfg.projects == want => {
-                write_atomic(&path, &out, perm)?;
-                Ok(cfg)
-            }
-            _ => Err(Error::other(format!(
-                "cannot append the project to {}: add it by hand",
-                path.display()
-            ))),
+    /// Returns the error `why`, with the task IDs, when project `name` has launch records.
+    fn check_not_launched(&self, name: &str, why: &str) -> Result<()> {
+        let entries = match read_dir(&self.home.join(LAUNCHES_DIR).join(name)) {
+            Err(e) if e.kind() == ErrorKind::NotExist => return Ok(()),
+            entries => entries?,
+        };
+        let mut ids: Vec<&str> = entries
+            .iter()
+            .filter_map(|(file, _)| file.strip_suffix(".json"))
+            .filter(|id| valid_id(id))
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        ids.sort_by_key(|id| id_order(id));
+        Err(Error::other(format!("{why}: {}", ids.join(", "))))
+    }
+}
+
+impl ProjectEdit {
+    /// Makes the changes to `p`, whose paths have no `~`.
+    fn apply(&self, p: &mut Project, user_home: &str) {
+        let path = |path: &String| expand_home(path, user_home);
+        if let Some(repo) = &self.repo {
+            p.repo = path(repo);
+        }
+        if let Some(prefix) = &self.prefix {
+            p.prefix.clone_from(prefix);
+        }
+        if let Some(dir) = &self.claude_config_dir {
+            p.claude_config_dir = path(dir);
+        }
+        if let Some(mode) = &self.permission_mode {
+            p.permission_mode.clone_from(mode);
+        }
+        if let Some(model) = &self.model {
+            p.model.clone_from(model);
+        }
+        if let Some(days) = self.keep_done_days {
+            p.keep_done_days = days;
+        }
+        if let Some(archived) = self.archived {
+            p.archived = archived;
         }
     }
+
+    /// The changed keys, each with its new value in YAML, or `None` when the key goes.
+    fn keys(&self) -> Vec<(&'static str, Option<String>)> {
+        let text = |value: &Option<String>| {
+            let value = value.as_ref()?;
+            Some((!value.is_empty()).then(|| yaml::scalar(value)))
+        };
+        let days = self.keep_done_days;
+        [
+            ("repo", text(&self.repo)),
+            ("prefix", text(&self.prefix)),
+            ("claude_config_dir", text(&self.claude_config_dir)),
+            ("permission_mode", text(&self.permission_mode)),
+            ("model", text(&self.model)),
+            (
+                "keep_done_days",
+                days.map(|days| (days != 0).then(|| days.to_string())),
+            ),
+            (
+                "archived",
+                self.archived
+                    .map(|archived| archived.then(|| "true".into())),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(key, change)| Some((key, change?)))
+        .collect()
+    }
+}
+
+fn check_prefix(prefix: &str) -> Result<()> {
+    if valid_prefix(prefix) {
+        return Ok(());
+    }
+    Err(Error::other(format!(
+        "prefix {} must match {PREFIX_PATTERN}",
+        quote(prefix)
+    )))
+}
+
+/// Checks that the path of `key`, when it has one, does not depend on a current folder.
+fn check_path(key: &str, path: &str) -> Result<()> {
+    if path.is_empty() || absolute_or_home(path) {
+        return Ok(());
+    }
+    Err(Error::other(format!(
+        "{key} {} must be an absolute path or start with ~/",
+        quote(path)
+    )))
 }
 
 fn absolute_or_home(path: &str) -> bool {
@@ -131,6 +356,58 @@ fn append_project(data: &[u8], p: &Project) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Returns the text of `config.yml` with the keys of `changes` set in the entry of project `name`,
+/// each to a value in YAML, or taken out. `None` when the scanner does not find the entry as a
+/// block mapping.
+fn edit_entry(text: &str, name: &str, changes: &[(&str, Option<String>)]) -> Option<String> {
+    let mut text = text.to_owned();
+    for (key, value) in changes {
+        let (range, new) = entry_change(&text, name, key, value.as_deref())?;
+        text.replace_range(range, &new);
+    }
+    Some(text)
+}
+
+/// Returns the part of `text` that a change of one key replaces, and what replaces it.
+fn entry_change(
+    text: &str,
+    name: &str,
+    key: &str,
+    value: Option<&str>,
+) -> Option<(Range<usize>, String)> {
+    let scan = Scanner { text };
+    let start = if text.starts_with(BOM) {
+        BOM.len_utf8()
+    } else {
+        0
+    };
+    let projects = scan.key_end(scan.first_key(start, true)?)?;
+    let projects = scan.block_keys(scan.first_key(projects, false)?)?;
+    let project = projects.iter().find(|k| scan.is_key(k.start, name))?;
+    let first = scan.first_key(scan.key_end(project.start)?, false)?;
+    let keys = scan.block_keys(first)?;
+
+    let Some(old) = keys.iter().find(|k| scan.is_key(k.start, key)) else {
+        let end = keys.last()?.end;
+        let Some(value) = value else {
+            return Some((end..end, String::new()));
+        };
+        let line = scan.line_start(first);
+        let break_before = if text[..end].ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        let new = format!("{break_before}{}{key}: {value}\n", &text[line..first]);
+        return Some((end..end, new));
+    };
+    let Some(value) = value else {
+        return Some((scan.line_start(old.start)..old.end, String::new()));
+    };
+    let after = scan.key_end(old.start)?;
+    Some((scan.value(after, old.end), format!(" {value}")))
 }
 
 /// The byte order mark, which go-yaml skips before it counts columns.
@@ -226,37 +503,113 @@ impl Scanner<'_> {
         while matches!(b.get(pos), Some(b'&' | b'!')) {
             pos = self.skip_blanks(self.token_end(pos));
         }
-        match *b.get(pos)? {
-            b'"' => {
-                pos += 1;
-                loop {
-                    match *b.get(pos)? {
-                        b'\\' => pos += 2,
-                        b'"' => break,
-                        _ => pos += 1,
-                    }
-                }
-            }
-            b'\'' => {
-                pos += 1;
-                loop {
-                    match (*b.get(pos)?, b.get(pos + 1)) {
-                        (b'\'', Some(b'\'')) => pos += 2,
-                        (b'\'', _) => break,
-                        _ => pos += 1,
-                    }
-                }
-            }
-            _ => loop {
-                match *b.get(pos)? {
-                    b'\n' | b'\r' => return None,
-                    b':' if self.is_indicator(pos, ":") => return Some(pos + 1),
-                    _ => pos += 1,
-                }
-            },
+        if matches!(*b.get(pos)?, b'"' | b'\'') {
+            let pos = self.skip_blanks(self.quoted_end(pos)?);
+            return (b.get(pos) == Some(&b':')).then_some(pos + 1);
         }
-        let pos = self.skip_blanks(pos + 1);
-        (b.get(pos) == Some(&b':')).then_some(pos + 1)
+        loop {
+            match *b.get(pos)? {
+                b'\n' | b'\r' => return None,
+                b':' if self.is_indicator(pos, ":") => return Some(pos + 1),
+                _ => pos += 1,
+            }
+        }
+    }
+
+    /// Returns the position just past the quoted scalar that starts at `pos`.
+    fn quoted_end(&self, mut pos: usize) -> Option<usize> {
+        let b = self.text.as_bytes();
+        let quote = *b.get(pos)?;
+        pos += 1;
+        loop {
+            match (*b.get(pos)?, b.get(pos + 1)) {
+                (b'\\', _) if quote == b'"' => pos += 2,
+                (b'\'', Some(b'\'')) if quote == b'\'' => pos += 2,
+                (c, _) if c == quote => return Some(pos + 1),
+                _ => pos += 1,
+            }
+        }
+    }
+
+    /// Reports whether the key starting at `pos` is `name`, plain or in quotes.
+    fn is_key(&self, pos: usize, name: &str) -> bool {
+        let Some(end) = self.key_end(pos) else {
+            return false;
+        };
+        let key = self.text[pos..end - 1].trim_end();
+        let quoted = ['"', '\''].iter().any(|q| {
+            let inside = key.strip_prefix(*q).and_then(|k| k.strip_suffix(*q));
+            inside == Some(name)
+        });
+        quoted || key == name
+    }
+
+    /// Returns the keys of the block mapping whose first key starts at `first`. Each range starts
+    /// at the key and ends after the last line of its value. `None` when the key is not the first
+    /// text of its line, as in a flow mapping.
+    fn block_keys(&self, first: usize) -> Option<Vec<Range<usize>>> {
+        let mut line = self.line_start(first);
+        if self.skip_blanks(line) != first {
+            return None;
+        }
+        let indent = first - line;
+        let mut keys: Vec<Range<usize>> = Vec::new();
+        while line < self.text.len() {
+            let next = match self.text[line..].find('\n') {
+                Some(n) => line + n + 1,
+                None => self.text.len(),
+            };
+            let start = self.skip_blanks(line);
+            let blank = matches!(
+                self.text.as_bytes().get(start),
+                None | Some(b'\n' | b'\r' | b'#')
+            );
+            if !blank && start - line < indent {
+                break;
+            }
+            if !blank && start - line == indent {
+                keys.push(start..next);
+            } else if !blank {
+                keys.last_mut()?.end = next;
+            }
+            line = next;
+        }
+        Some(keys)
+    }
+
+    /// Returns the part of the text that holds the value of a key: from `pos`, just past its `:`, up
+    /// to the comment on its line. The lines of the key end at `end`. A value of more than one line
+    /// goes up to the end of the last one.
+    fn value(&self, pos: usize, end: usize) -> Range<usize> {
+        let lines = self.text[..end]
+            .trim_end_matches(['\n', '\r'])
+            .len()
+            .max(pos);
+        if self.line_end(pos) < lines {
+            return pos..lines;
+        }
+        let start = self.skip_blanks(pos);
+        let text = &self.text[start..lines];
+        if text.starts_with('#') {
+            return pos..pos;
+        }
+        if text.starts_with(['"', '\''])
+            && let Some(end) = self.quoted_end(start)
+        {
+            return pos..end;
+        }
+        let comment = [" #", "\t#"].iter().filter_map(|c| text.find(c)).min();
+        let text = text[..comment.unwrap_or(text.len())].trim_end();
+        pos..start + text.len()
+    }
+
+    /// Returns where the line of `pos` starts. A byte order mark is not part of the line.
+    fn line_start(&self, pos: usize) -> usize {
+        match self.text[..pos].rfind('\n') {
+            Some(n) => n + 1,
+            None if self.text.starts_with(BOM) => BOM.len_utf8(),
+            None => 0,
+        }
     }
 
     /// Reports whether the anchors and tags starting at `pos` end their line (or come before a

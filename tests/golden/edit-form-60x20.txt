@@ -1,0 +1,20 @@
+ 1   2   3   4   5 Projects   / all projects          ? keys
+edit maestro · tab field  ←/→ cursor  enter save  esc cancel
+● Active 3
+
+› MAE      maestro     ~/maestro                      3 open
+  QUI      quiet       ~/quiet                        0 open
+  WOR      workbench   ~/workbench                    1 open
+
+◌ Archived 1
+
+  OLD      old-app     ~/old-app                      0 open
+
+
+────────────────────────────────────────────────────────────
+› Repo         ~/maestro
+  Prefix       MAE
+  Claude dir   ~/.claude-work
+  Permissions  acceptEdits
+  Model        optional, default opus
+  Keep done    optional, days in the Done view, default 7

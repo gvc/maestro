@@ -111,6 +111,13 @@ fn run(
             let store = open_store(getenv)?;
             let cfg = store::load_config(&store.home, &store.user_home)?;
             let project = cfg.find(project)?;
+            if project.archived {
+                return Err(Error::other(format!(
+                    "project {} is archived: restore it in the TUI first",
+                    project.name
+                ))
+                .into());
+            }
             let description = if from_stdin {
                 read_text(&mut stdin, "description")?
             } else {

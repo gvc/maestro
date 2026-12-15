@@ -1,4 +1,4 @@
- 1 Tasks   2 Backlog   3 Done   4 Stats   / maestro   ? keys
+ 1 Tasks   2   3   4   5   / maestro   N new project  ? keys
 / project  ↑↓ select  n new  d done  e edit  q quit
 ◐ In progress 1
 

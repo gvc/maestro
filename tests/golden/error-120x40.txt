@@ -1,4 +1,4 @@
- 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects                                           N new project  ? keys
+ 1 Tasks   2 Backlog   3 Done   4 Stats   5 Projects   / all projects                              N new project  ? keys
 / project  ↑↓ select  n new  enter launch  g grill  b backlog  P move  e edit  q quit
 error: launch MAE-1: rex new: server not running
 ◐ In progress 1

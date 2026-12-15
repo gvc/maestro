@@ -1,5 +1,5 @@
-//! The forms: new task, new project, move a task, filter by project. The open form replaces the
-//! detail area.
+//! The forms: new task, new project, edit a project, move a task, filter by project. The open form
+//! replaces the detail area.
 
 use super::fuzzy::match_projects;
 use super::input::{Input, graphemes, wrap};
@@ -19,6 +19,8 @@ pub(crate) enum Kind {
     Task,
     /// New project: one `config.yml` entry.
     Project,
+    /// Change the `config.yml` entry of a project.
+    EditProject,
     /// Move a task to another project.
     Move,
     /// Filter the views by project.
@@ -62,6 +64,9 @@ pub(crate) const PROJECT_PREFIX: usize = 2;
 pub(crate) const PROJECT_CLAUDE_DIR: usize = 3;
 pub(crate) const PROJECT_PERMISSIONS: usize = 4;
 
+/// The prefix in the edit form. `Model::open_edit_form` has the order of its fields.
+pub(crate) const EDIT_PREFIX: usize = 1;
+
 /// The one field of the move form, and of the filter form.
 const ONLY_FIELD: usize = 0;
 
@@ -80,6 +85,16 @@ static PROJECT_FIELDS: [Field; 5] = [
     text_field("Permissions", "optional, e.g. acceptEdits"),
 ];
 
+// The name is not here: it cannot change.
+static EDIT_FIELDS: [Field; 6] = [
+    text_field("Repo", "required, e.g. ~/code/app"),
+    text_field("Prefix", "optional"),
+    text_field("Claude dir", "optional, e.g. ~/.claude-work"),
+    text_field("Permissions", "optional, e.g. acceptEdits"),
+    text_field("Model", "optional, default opus"),
+    text_field("Keep done", "optional, days in the Done view, default 7"),
+];
+
 static MOVE_FIELDS: [Field; 1] = [picker_field("Move to")];
 
 static FILTER_FIELDS: [Field; 1] = [picker_field("Project")];
@@ -90,6 +105,7 @@ impl Kind {
             Kind::None => &[],
             Kind::Task => &TASK_FIELDS,
             Kind::Project => &PROJECT_FIELDS,
+            Kind::EditProject => &EDIT_FIELDS,
             Kind::Move => &MOVE_FIELDS,
             Kind::Filter => &FILTER_FIELDS,
         }
@@ -112,8 +128,11 @@ pub(crate) struct Form {
     pub unfiltered: Option<usize>,
     /// Task form only: the status of the new task.
     pub status: Option<Status>,
-    /// Move form only: the task to move. Its own project is not offered.
+    /// Move form: the task to move. Its own project is not offered. Edit form: the project.
     pub task: TaskKey,
+    /// Edit form only: the text of each field when the form opened. Only a changed field is
+    /// written.
+    pub opened: Vec<String>,
     /// Filter form only: the entries it offers, All first, as they were when it opened.
     pub options: Vec<Project>,
     /// Filter form only: the project filter to restore on esc.
@@ -380,12 +399,16 @@ impl Model {
     }
 
     /// The indexes in [`Model::picker_options`] of the projects that match the filter text of the
-    /// form's project field, best first. The move form leaves out the task's own project.
+    /// form's project field, best first. A task does not go to an archived project, and the move
+    /// form leaves out the task's own project.
     pub(crate) fn picker_matches(&self) -> Vec<usize> {
         let Some(picker) = self.form.picker() else {
             return Vec::new();
         };
         let mut matches = match_projects(&self.form.inputs[picker].value, self.picker_options());
+        if self.form.kind != Kind::Filter {
+            matches.retain(|i| !self.config[*i].archived);
+        }
         if self.form.kind == Kind::Move {
             matches.retain(|i| self.config[*i].name != self.form.task.project);
         }
@@ -428,6 +451,7 @@ impl Model {
         match self.form.kind {
             Kind::None => return Vec::new(),
             Kind::Project => return self.submit_project(),
+            Kind::EditProject => return self.submit_edit(),
             Kind::Move => return self.submit_move(),
             Kind::Filter => {
                 if self.form.project.is_none() {
@@ -530,8 +554,8 @@ impl Model {
         })]
     }
 
-    /// Opens the new-task form for the status of the active view. The Done and Stats views have
-    /// none.
+    /// Opens the new-task form for the status of the active view. The Done, Stats and Projects views
+    /// have none.
     pub(crate) fn open_form(&mut self) {
         let Some(status) = VIEWS[self.view].new_status.clone() else {
             return;
@@ -540,20 +564,27 @@ impl Model {
             self.action_err = Some("no projects in config.yml: N adds one".into());
             return;
         }
-        let mut form = Form::new(Kind::Task, Some(self.preselected_project()));
+        let Some(project) = self.preselected_project() else {
+            self.action_err = Some("every project is archived: 5, then a restores one".into());
+            return;
+        };
+        let mut form = Form::new(Kind::Task, Some(project));
         form.status = Some(status);
         self.form = form;
     }
 
     /// The index in the config of the filter's project, else of the selected task's project, else
-    /// 0.
-    fn preselected_project(&self) -> usize {
+    /// of the first one. `None` when every project is archived.
+    fn preselected_project(&self) -> Option<usize> {
         let selected = self.selected_task().map(|t| t.project.as_str());
         [Some(self.filter.as_str()), selected]
             .into_iter()
             .flatten()
-            .find_map(|name| self.config.iter().position(|p| p.name == name))
-            .unwrap_or(0)
+            .find_map(|name| {
+                let named = |p: &Project| p.name == name && !p.archived;
+                self.config.iter().position(named)
+            })
+            .or_else(|| self.config.iter().position(|p| !p.archived))
     }
 
     /// Opens the form that moves the selected task to another project.
@@ -566,7 +597,8 @@ impl Model {
             return;
         }
         let key = key_of(task);
-        let other = self.config.iter().position(|p| p.name != key.project);
+        let other = |p: &Project| p.name != key.project && !p.archived;
+        let other = self.config.iter().position(other);
         let mut form = Form::new(Kind::Move, other);
         form.task = key;
         self.form = form;

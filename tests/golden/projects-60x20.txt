@@ -1,0 +1,20 @@
+ 1   2   3   4   5 Projects   / all projects          ? keys
+/ project  ↑↓ select  n new  e edit  a archive  q quit
+● Active 3
+
+› MAE      maestro     ~/maestro                      3 open
+  QUI      quiet       ~/quiet                        0 open
+  WOR      workbench   ~/workbench                    1 open
+
+◌ Archived 1
+
+  OLD      old-app     ~/old-app                      0 open
+
+
+
+
+────────────────────────────────────────────────────────────
+maestro
+MAE · ● active · ~/maestro · Claude dir ~/.claude-work
+model opus · permissions acceptEdits · done tasks stay 7 da…
+◐ 1 in progress · ○ 1 todo · ◌ 1 backlog · ✓ 1 done

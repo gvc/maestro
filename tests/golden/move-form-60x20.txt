@@ -1,4 +1,4 @@
- 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects
+ 1 Tasks   2   3   4   5   / all projects             ? keys
 move MAE-1 · type filter  ←/→ project  enter move  esc canc…
 ◐ In progress 1
 

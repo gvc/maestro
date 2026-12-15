@@ -1,4 +1,4 @@
- 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects
+ 1   2 Backlog   3   4   5   / all projects           ? keys
 n new  enter launch  g grill  t todo  P move  e edit
 ◌ Backlog 1
 

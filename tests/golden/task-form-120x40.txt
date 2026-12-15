@@ -1,4 +1,4 @@
- 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects                                           N new project  ? keys
+ 1 Tasks   2 Backlog   3 Done   4 Stats   5 Projects   / all projects                              N new project  ? keys
 new todo task · tab field  ←/→ cursor  enter create  esc cancel
 ◐ In progress 1
 

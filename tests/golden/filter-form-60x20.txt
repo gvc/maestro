@@ -1,4 +1,4 @@
- 1 Tasks   2 Backlog   3 Done   4 Stats   / workbench
+ 1 Tasks   2   3   4   5   / workbench                ? keys
 filter by project · type filter  ←/→ project  enter apply  …
 ○ Todo 1
 

@@ -72,6 +72,7 @@ projects:
     permission_mode: acceptEdits       # optional; passed to claude as --permission-mode
     model: sonnet                      # optional; passed to claude as --model; default: opus
     keep_done_days: 14                 # optional; days done tasks stay in the Done view; default: 7
+    archived: true                     # optional; hides the project and its tasks; default: false
 ```
 
 - Unknown keys are an error. Prefixes must be unique.
@@ -88,6 +89,9 @@ projects:
   and writes paths as typed, so `~/` stays. The repo must be an existing directory, and both paths
   must be absolute or start with `~/`. An empty prefix goes into the file as the default prefix. A
   `projects:` in flow style (`{...}`) cannot take the entry: add the project by hand.
+- `e` and `a` in the Projects view change an entry (below). maestro rewrites only the values that
+  change. Comments, the order of the keys and the other projects stay as they are.
+- The TUI reads the file when it starts. After an edit by hand, restart it.
 
 ### Task files
 
@@ -125,12 +129,15 @@ the file a new name.
 
 | Key | Where | Action |
 |---|---|---|
-| `1` / `2` / `3` / `4` | anywhere | Tasks view (in progress, sleeping, todo, and done tasks until cleaned up) / Backlog view / Done view / Stats view |
+| `1` / `2` / `3` / `4` / `5` | anywhere | Tasks view (in progress, sleeping, todo, and done tasks until cleaned up) / Backlog view / Done view / Stats view / Projects view |
 | `/` | anywhere | filter by project (form: type to filter, `←` `→` pick, `enter` apply, `esc` cancel) |
 | `esc` | anywhere | show all projects |
-| `↑` `↓`, `k` `j` | anywhere | select a task; in the Stats view, scroll the table |
+| `↑` `↓`, `k` `j` | anywhere | select a task or a project; in the Stats view, scroll the table |
 | `n` | Tasks or Backlog view | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `ctrl+a` `ctrl+e` jump to the start and the end, `alt+backspace` `alt+delete` delete the word before and after the cursor, `enter` create, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
+| `n` | Projects view | new project, as `N` |
 | `N` | anywhere | new project in `config.yml` (form: name, repo, prefix, Claude config dir, permission mode; keys as in the task form) |
+| `e` | Projects view | edit the project (form: repo, prefix, Claude config dir, permission mode, model, days to keep done tasks; `enter` save, `esc` cancel) |
+| `a` | Projects view | archive the project, or restore an archived one |
 | `enter` | todo or backlog task | launch |
 | `enter` | launched task | focus its agent tab, or resume a stopped or sleeping agent |
 | `g` | todo or backlog task | launch with an agent that grills you before it builds (see Grilling) |
@@ -148,26 +155,28 @@ the file a new name.
 | `c` | anywhere | turn the cyber look on or off (see Cyber look) |
 | `q`, `ctrl+c` | anywhere | quit |
 
-The hints row lists only the keys that apply to the selected task. When the row is too narrow,
-`↑↓ select` drops out first, then `q quit`, then `/ project`; at 80 columns a todo task's row has no
-`↑↓ select`. `N` and `?` show at the right end of the tabs row. When that row is too narrow, `N`
-drops out first, then `?`.
+The hints row lists only the keys that apply to the selected task or project. When the row is too
+narrow, `↑↓ select` drops out first, then `q quit`, then `/ project`; at 80 columns a todo task's
+row has no `↑↓ select`. `N` and `?` show at the right end of the tabs row. When that row is too
+narrow, `N` drops out first, then `?`, then the names of the views that are not open. At 80 columns
+there is no `N`, and at 60 columns the other views show only their numbers.
 
-In the task views, each group has a blank line above and below its tasks. On a screen of fewer than
-20 rows the tasks get these lines.
+In the task views and the Projects view, each group has a blank line above and below its rows. On a
+screen of fewer than 20 rows the tasks and projects get these lines.
 
-`?` replaces the task list and the task details with every key, grouped by where it works: the
-task list, the forms, the project field and the yes or no questions. The groups sit in two
-columns when they fit, as at 80 columns, and in one column on a narrower screen. When they are
-taller than the screen, `↑` `↓` or `k` `j` scroll them. While the list is open, other keys do
-nothing, except `ctrl+c`, which quits. In a form, `?` types a question mark.
-`src/tui/help.rs` holds the list: a new or changed key goes there and in the table above.
+`?` replaces the list and the details with every key, grouped by where it works: the list, the
+forms, the project field and the yes or no questions. The groups sit in two columns when they fit,
+as at 80 columns, and in one column on a narrower screen. When they are taller than the screen, `↑`
+`↓` or `k` `j` scroll them. While the list is open, other keys do nothing, except `ctrl+c`, which
+quits. In a form, `?` types a question mark. `src/tui/help.rs` holds the list: a new or changed key
+goes there and in the table above.
 
-The project field of the new-task form filters the configured projects by code (prefix) or name,
-ignoring case and spaces. A whole code or name ranks first, then a name or code that starts with the
-text, then one that contains it, then one that holds its letters in order with the fewest gaps. The
-form chooses the best match as you type. With the field empty, it chooses the filter's project, else
-the selected task's project. Long rows of projects scroll so that the chosen one stays on screen.
+The project field of the new-task form filters the configured projects, less the archived ones, by
+code (prefix) or name, ignoring case and spaces. A whole code or name ranks first, then a name or
+code that starts with the text, then one that contains it, then one that holds its letters in order
+with the fewest gaps. The form chooses the best match as you type. With the field empty, it chooses
+the filter's project, else the selected task's project. Long rows of projects scroll so that the
+chosen one stays on screen.
 
 Text fields in both forms wrap at 80 columns, or at the screen edge when the screen is narrower. A
 line breaks after the last word that fits, and a word longer than the line breaks at the edge. A
@@ -181,11 +190,12 @@ The tabs row shows the project filter after the views, as `/ all projects` or `/
 filter applies to every view, the Stats view included, and stays when you switch views.
 
 ```
- 1 Tasks   2 Backlog   3 Done   4 Stats   / maestro        N new project  ? keys
+ 1 Tasks   2 Backlog   3 Done   4 Stats   5 Projects   / maestro          ? keys
 ```
 
 `/` opens a one-field form below the list. It offers all projects, then each project of
-`config.yml` and each project folder with tasks on disk. The list follows the choice as you type:
+`config.yml` and each project folder with tasks on disk. It leaves out archived projects. The list
+follows the choice as you type:
 
 - The field picks the best match, the way the project field of the new-task form does (above).
   `←` `→` pick another match.
@@ -194,6 +204,42 @@ filter applies to every view, the Stats view included, and stays when you switch
 - `esc` closes the form and puts the filter back as it was.
 
 Outside a form, `esc` shows all projects.
+
+### Projects view
+
+`5` opens the Projects view. It lists the projects of `config.yml`, the active ones above the
+archived ones, each with its prefix, its repo and its number of tasks that are not done:
+
+```
+● Active 2
+
+› MAE      maestro     ~/code/maestro                                    12 open
+  WOR      workbench   ~/code/workbench                                   3 open
+
+◌ Archived 1
+
+  OLD      old-app     ~/code/old-app                                     1 open
+```
+
+`e` opens a form with the settings of the selected project. An optional field that you empty takes
+its key out of `config.yml`, and an empty prefix becomes the default one.
+
+- A new prefix applies to new tasks. Tasks keep their IDs. A prefix that another project uses, or
+  has in the IDs of its tasks on disk, is refused, because an ID must name one task.
+- A new model or permission mode applies to the next launch or resume.
+- The repo and the Claude config dir cannot change while the project has launched tasks. The
+  worktrees of those tasks are in the repo, and their conversations are in the Claude config dir.
+- The name cannot change. It names the project's folders under `~/.maestro/` and its Rex session.
+
+`a` archives the selected project: it adds `archived: true` to its entry. On an archived project, `a`
+takes the key out again. Nothing is deleted.
+
+- The tasks of an archived project leave the Tasks, Backlog and Done views. The project leaves the
+  project filter and the project field of the forms, and `maestro new` refuses it.
+- The Stats view still counts an archived project, so the totals do not drop.
+- A project with launched tasks cannot be archived, because their agents would run out of sight. Let
+  the tasks finish and their cleanup run first. If you add `archived: true` by hand, the launched
+  tasks still show.
 
 ### Other devices and computers
 
@@ -258,7 +304,7 @@ maestro comment "$id" "Found while testing the signup page."
 ```
 
 - `<project>` is the whole name or prefix of a project in `config.yml`, in upper or lower case:
-  `maestro`, `MAE` or `mae`.
+  `maestro`, `MAE` or `mae`. An archived project is an error.
 - The title is one argument, so quote it. It cannot start with `-`.
 - Without `-`, maestro does not read stdin and the task gets no description.
 
@@ -771,6 +817,8 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - A done task without `done:` takes its time from the file. An edit of such a task, with `e` or by
   hand, makes it look done today, so it stays in the Done view for a new keep period. Add a `done:`
   line to fix its time.
+- maestro cannot rename or delete a project. To delete one, remove its entry from `config.yml` and
+  its folder from `~/.maestro/projects/` by hand.
 - Moving a project's newest task away frees its ID, and the next new task in that project takes
   it. Text that names the old ID, such as another task's comment, still names it.
 
@@ -795,10 +843,10 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   already described what maestro does, so the port needed no new spec. Features newer than the port,
   such as `maestro new`, have no Go test. Their tests carry no such comment, and
   `tests/go-tests.txt` does not list them.
-- `tests/golden/` holds 21 screens at three sizes, and the TUI must draw the same text. The Go TUI
-  drew the first version of them. They catch changes of layout that no other test checks. The test
-  only compares, so after a wanted change of a screen, edit its files by hand. `tests/golden-cyber/`
-  does the same for 8 screens of the cyber look at rest.
+- `tests/golden/` holds 23 screens at three sizes, and the TUI must draw the same text. The Go TUI
+  drew the first version of most of them. They catch changes of layout that no other test checks.
+  The test only compares, so after a wanted change of a screen, edit its files by hand.
+  `tests/golden-cyber/` does the same for 9 screens of the cyber look at rest.
 - `tests/tmux-parity.sh` sends the same keys to the Go and the Rust binary in tmux and compares text,
   styles and cursor. It builds the Go binary from `c0de052`, so it needs Go and that commit. It is
   not part of `cargo test`. It reports every screen with task rows as different, because the Go
@@ -915,7 +963,12 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   projects that are not on screen. One filter covers every view, so a switch of view keeps the same project.
 - Adding a project appends text to `config.yml` instead of re-encoding the YAML, so comments and
   layout stay. maestro reads the result back and writes it only when it holds the old projects plus
-  the new one.
+  the new one. An edit of a project replaces the text of the changed values and gets the same check.
+- `archived` is a key of the project in `config.yml`, next to its other settings, so one file says
+  everything about a project and you can archive one by hand.
+- `a` asks no question, because a second `a` undoes it and the project stays selected.
+- The edit form writes only the fields that you change. A default that shows in the form, such as the
+  prefix, stays out of `config.yml` until you change it.
 - The maestro repository is on GitHub as the private repo gvc/maestro.
 - The TUI sets Midori's hex colors instead of the 16 ANSI colors, so its colors do not depend on
   the terminal's palette. Its background stays the terminal's, so maestro picks the Midori mode

@@ -166,3 +166,17 @@ fn names_the_task_when_its_id_cannot_be_printed() {
         "exit {code}, stderr {err_out:?}"
     );
 }
+
+#[test]
+fn an_archived_project_takes_no_task() {
+    let e = new_env();
+    let config = "projects:\n  maestro:\n    repo: /r\n    archived: true\n";
+    fs::write(Path::new(&e.home).join(store::CONFIG_FILE), config).unwrap();
+    let (code, out, err_out) = e.run("", &["new", "MAE", "Task"]);
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert_eq!(
+        err_out,
+        "maestro: project maestro is archived: restore it in the TUI first\n"
+    );
+    assert!(e.tasks().is_empty());
+}

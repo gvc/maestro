@@ -1,23 +1,23 @@
- 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects                                           N new project  ? keys
+ 1 Tasks   2 Backlog   3 Done   4 Stats   5 Projects   / all projects                              N new project  ? keys
 keys · esc close
-Task list                               Forms
-  1 2 3 4    Tasks Backlog Done Stats     tab, ↓         next field
+List                                    Forms
+  1 2 3 4 5  open a view                  tab, ↓         next field
   /          filter by project            shift+tab, ↑   previous field
   esc        show all projects            ← →            move the cursor
-  ↑ ↓, k j   select a task, or scroll     alt+← alt+→    move by word
-  n          new task                     ctrl+a ctrl+e  jump to the start, end
+  ↑ ↓, k j   select, or scroll            alt+← alt+→    move by word
+  n          new task or project          ctrl+a ctrl+e  jump to the start, end
   N          new project                  backspace      delete a character
   enter      launch, focus or resume      alt+backspace  delete the word before
   g          launch, grill first          alt+delete     delete the word after
-  p          show the PR here             enter          create, move or apply
+  p          show the PR here             enter          create, save or apply
   m          merge the PR                 esc            cancel
   s          put the agent to sleep
   d          mark done, or clean up     Project field
   D          delete a kept worktree       type           filter the projects
-  b          todo task to backlog         ← →            pick a project
-  t          backlog task to todo
-  P          move to another project    Yes or no question
-  e          edit the task file           y              yes
+  b, t       to backlog, to todo          ← →            pick a project
+  P          move to another project
+  e          edit the task or project   Yes or no question
+  a          archive a project            y              yes
   ?          show or hide the keys        any other key  cancel
   c          cyber look on or off
   q, ctrl+c  quit
