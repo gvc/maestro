@@ -62,7 +62,7 @@ fn has_look(m: &Model, i: usize, text: &str, style: Style) -> bool {
 fn badge_at(m: &Model, text: &str) -> Option<(usize, usize)> {
     for (i, line) in screen(m).iter().enumerate() {
         if let Some(j) = line.find(text)
-            && has_look(m, i, text, m.theme.badge)
+            && has_look(m, i, text, m.theme.flight)
         {
             return Some((i, width(&line[..j])));
         }

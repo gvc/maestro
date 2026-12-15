@@ -9,6 +9,8 @@ use crate::store::{AgentState, Status};
 /// (`midori/midori.toml`). maestro cannot read that file, so the values below are copies: change
 /// them there first, then here.
 pub(crate) struct Palette {
+    /// The terminal's background. maestro does not draw it, but mixes it into the flying badge.
+    pub page: Color,
     /// Background of the selected row.
     pub surface: Color,
     /// Default text.
@@ -35,6 +37,29 @@ pub(crate) struct Palette {
     pub badge_fg: Color,
 }
 
+/// The opacity of a flying badge's background, in percent. At 50% the badge text falls under
+/// WCAG AA in the dark mode.
+const FLIGHT_OPACITY: u32 = 60;
+
+impl Palette {
+    /// The background of a badge in flight: the badge background, partly transparent. A terminal
+    /// cell has no alpha, so this is the opaque color that shows over the page.
+    pub fn flight_bg(&self) -> Color {
+        mix(self.badge_bg, self.page, FLIGHT_OPACITY)
+    }
+}
+
+/// The color of `over` at `opacity` percent on top of `under`.
+fn mix(over: Color, under: Color, opacity: u32) -> Color {
+    let (Color::Rgb(r, g, b), Color::Rgb(ur, ug, ub)) = (over, under) else {
+        return over;
+    };
+    let part = |over: u8, under: u8| {
+        ((u32::from(over) * opacity + u32::from(under) * (100 - opacity)) / 100) as u8
+    };
+    Color::Rgb(part(r, ur), part(g, ug), part(b, ub))
+}
+
 const fn rgb(hex: u32) -> Color {
     Color::Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
@@ -44,6 +69,7 @@ const fn rgb(hex: u32) -> Color {
 
 /// "Phosphor", Neo-Tokyo at night.
 pub(crate) const MIDORI_DARK: Palette = Palette {
+    page: rgb(0x0c1410),
     surface: rgb(0x15221b),
     ink: rgb(0xcfe3d4),
     muted: rgb(0x7a9a86),
@@ -60,6 +86,7 @@ pub(crate) const MIDORI_DARK: Palette = Palette {
 
 /// "Meadow", the Shire in summer.
 pub(crate) const MIDORI_LIGHT: Palette = Palette {
+    page: rgb(0xe7e4d6),
     surface: rgb(0xddd9c7),
     ink: rgb(0x33372a),
     muted: rgb(0x5b5f4c),
@@ -88,9 +115,10 @@ pub(crate) struct Theme {
     pub working: Style,
     /// The active tab, and a lit tab or row as it fades.
     pub tab: Style,
-    /// A task on its way to a tab or its row, and the tab or row when it lands.
-    #[allow(dead_code)] // Used by the landing animation.
+    /// The tab or row a task lands on.
     pub badge: Style,
+    /// A task on its way to a tab or its row: the badge look, partly transparent.
+    pub flight: Style,
     /// The background of the selected row.
     pub surface: Color,
 }
@@ -112,6 +140,7 @@ impl Theme {
             working: fg(p.gold),
             tab: chip(p.tab_bg, p.tab_fg),
             badge: chip(p.badge_bg, p.badge_fg),
+            flight: chip(p.flight_bg(), p.badge_fg),
             surface: p.surface,
         }
     }

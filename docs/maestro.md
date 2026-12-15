@@ -403,7 +403,8 @@ The animations run at 60 frames a second.
 
 When a task moves to another tab while its row is on screen, a badge flies from the row to that tab
 in half a second. The tab then lights up for 0.6 s and fades back. The badge shows the glyph of the
-task's new status and its ID, as `○ MAE-7`.
+task's new status and its ID, as `○ MAE-7`. It is partly transparent while it flies, and the tab
+lights up in the full color.
 
 | The task becomes | Its badge flies to | By |
 |---|---|---|
@@ -497,9 +498,10 @@ that file, so `src/tui/theme.rs` holds copies of the colors it uses:
 | Errors | `red` | `#ff4d5e` | `#ac2e39` |
 | Selected row background | `surface` | `#15221b` | `#ddd9c7` |
 | Active tab: background, text | tmux active window | `#1f4a33`, `#3dff6e` | `#1c6941`, `#e7e4d6` |
-| Flying badge, lit tab and lit row: background, text | tmux session badge | `#3dff6e`, `#0c1410` | `#6fcf5a`, `#33372a` |
+| Lit tab and lit row: background, text | tmux session badge | `#3dff6e`, `#0c1410` | `#6fcf5a`, `#33372a` |
+| Flying badge: background, text | tmux session badge at 60% over `page` | `#29a148`, `#0c1410` | `#9fd78b`, `#33372a` |
 
-The last two rows copy roles of Midori's UI map (`midori/MIDORI.md`). The tmux active window is
+The last three rows copy roles of Midori's UI map (`midori/MIDORI.md`). The tmux active window is
 `selection` and `neon` in the dark mode, `green` and `page` in the light mode. The tmux session
 badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mode.
 
@@ -513,7 +515,8 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
   256 or 16 colors.
 - Each text color passes WCAG AA (4.5:1) on Midori's page and surface. The tab text passes it on
   the tab background (7.5:1 dark, 5.2:1 light), and the badge text on the badge background (14.0:1
-  dark, 6.2:1 light). Contrast on other backgrounds is not checked.
+  dark, 6.2:1 light), in flight too (5.6:1 dark, 7.3:1 light). Contrast on other backgrounds is not
+  checked.
 - To change a color, change `midori.toml` first (see `midori/MIDORI.md`), then `theme.rs` and this
   table.
 
@@ -680,6 +683,9 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
   fastest. A higher rate would mostly redraw the same cells, since a badge cannot stand between two
   cells. Frames fall on the clock's 1/60 s boundaries, so a slow frame does not delay the ones after
   it.
+- A terminal cell has no alpha, so `theme.rs` mixes the flying badge's background with Midori's
+  `page`. The badge text stays opaque, and the text under the badge does not show through: a cell
+  holds one character, and the ID must stay readable.
 - A new task flies twice as fast as a task that changes tab. You create tasks often, and a
   half-second flight each time would tire.
 - Focus goes to the Rex app that owns maestro's pane, so the tab opens on the device in use. Rex's

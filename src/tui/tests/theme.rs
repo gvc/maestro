@@ -4,13 +4,24 @@ use ratatui::style::Color;
 
 use super::*;
 use crate::tui::run::is_dark;
-use crate::tui::theme::{MIDORI_DARK, MIDORI_LIGHT, Palette};
+use crate::tui::theme::{MIDORI_DARK, MIDORI_LIGHT, Palette, Theme};
 
 /// Fails when the screen sets a color that is not in `p`.
 pub(super) fn check_colors(m: &Model, p: &Palette) {
     let allowed = [
-        p.surface, p.ink, p.muted, p.faint, p.green, p.moss, p.gold, p.red, p.tab_bg, p.tab_fg,
-        p.badge_bg, p.badge_fg,
+        p.surface,
+        p.ink,
+        p.muted,
+        p.faint,
+        p.green,
+        p.moss,
+        p.gold,
+        p.red,
+        p.tab_bg,
+        p.tab_fg,
+        p.badge_bg,
+        p.badge_fg,
+        p.flight_bg(),
     ];
     for line in m.screen() {
         for span in &line.spans {
@@ -59,6 +70,19 @@ fn test_theme_follows_terminal_background() {
 
     m.update(report([0x0c, 0x14, 0x10])); // Midori dark page
     check(&m, "dark terminal", &MIDORI_DARK);
+}
+
+/// A badge in flight is the landing badge at 60% over the terminal's background: dimmer, with the
+/// same text.
+#[test]
+fn test_flight_is_a_transparent_badge() {
+    for (dark, bg) in [
+        (true, Color::Rgb(0x29, 0xa1, 0x48)),
+        (false, Color::Rgb(0x9f, 0xd7, 0x8b)),
+    ] {
+        let th = Theme::new(dark);
+        assert_eq!(th.flight, th.badge.bg(bg), "dark: {dark}");
+    }
 }
 
 /// Init and focus ask the terminal for its background color, so a theme switch made in another
