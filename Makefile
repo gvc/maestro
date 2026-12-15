@@ -19,13 +19,15 @@ build:
 
 # Registers the maestro:// URL scheme (macOS only). macOS hands a URL to an app as an Apple Event,
 # so the handler is an AppleScript app that runs `maestro open <URL>` in a login shell: the shell
-# finds `rex` and `gh` in the PATH that the login profile sets. LSUIElement keeps the app out of
+# finds `rex` and `gh` in the PATH that the login profile sets. When `maestro open` succeeds, the
+# app brings the Rex app to the front; a failure stops it before that and shows the error. LSUIElement keeps the app out of
 # the Dock. osacompile replaces an existing app and `defaults write` sets the same keys again, so
 # it is safe to run twice.
 install-link:
 	mkdir -p "$(APPDIR)"
 	osacompile -o "$(LINK_APP)" -e 'on open location theURL' \
 		-e 'do shell script "/bin/zsh -lc " & quoted form of (quoted form of "$(abspath $(BINDIR))/maestro" & " open " & quoted form of theURL)' \
+		-e 'tell application id "com.superlogical.rex" to activate' \
 		-e 'end open location'
 	defaults write "$(LINK_APP)/Contents/Info" CFBundleIdentifier dev.maestro.link
 	defaults write "$(LINK_APP)/Contents/Info" LSUIElement -bool true

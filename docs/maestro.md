@@ -239,7 +239,7 @@ open maestro://task/MAE-12
   only the app; it takes the same `BINDIR` and `APPDIR` as `install`. The app is an AppleScript
   app, because macOS hands a URL to an app as an Apple Event, not as an argument. It has no Dock
   icon. It runs `<BINDIR>/maestro open <URL>` in a login shell, so `rex` and `gh` come from your
-  login `PATH`.
+  login `PATH`. When that succeeds, the app brings the Rex app to the front.
 - `maestro open` uses the focus of `enter`. It runs outside a Rex pane, so it asks Rex's default
   app. Rex has a default only when exactly one app is connected, and that app needs Remote Control
   on (see Other devices and computers).
