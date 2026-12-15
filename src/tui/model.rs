@@ -146,6 +146,11 @@ pub struct Model {
     pub(crate) cleaning: Vec<TaskKey>,
     pub(crate) cleanups: HashMap<TaskKey, Option<String>>,
     /// The reader of the Stats view, and the last read.
+    /// The badges on their way to a tab or a row, the tabs and rows lit after a landing, and the
+    /// task the form created, until a read shows it and its flight starts.
+    pub(crate) flights: Vec<super::anim::Flight>,
+    pub(crate) lights: Vec<super::anim::Light>,
+    pub(crate) created: Option<super::anim::Creation>,
     pub(crate) usage: Option<super::stats::UsageSource>,
     pub(crate) stats: super::stats::StatsState,
     pub(crate) load_err: Option<String>,
@@ -210,6 +215,9 @@ impl Model {
             confirm: None,
             cleaning: Vec::new(),
             cleanups: HashMap::new(),
+            flights: Vec::new(),
+            lights: Vec::new(),
+            created: None,
             usage: None,
             stats: Default::default(),
             load_err: None,
@@ -295,30 +303,35 @@ impl Model {
                 }
                 // A read from before the last write finished is stale.
                 if loaded.generation >= self.generation {
+                    let anim = self.animate(&loaded.tasks);
                     self.apply(*loaded);
                     cmds.extend(self.check_prs());
                     cmds.extend(self.check_agents());
                     cmds.extend(self.start_cleanups());
                     cmds.extend(self.read_stats());
+                    cmds.extend(anim);
                 }
             }
             Msg::Checks(results) => cmds = self.checked(results),
             Msg::Prs(results) => cmds = self.pr_checked(results),
             Msg::Spin => cmds = self.turn(),
+            Msg::Frame => cmds.extend(self.advance()),
             Msg::Stats(reports, err) => {
                 (self.stats.reports, self.stats.err) = (reports, err);
                 (self.stats.reading, self.stats.read) = (false, true);
             }
             Msg::Wrote(wrote) => {
-                self.wrote(*wrote);
+                let anim = self.wrote(*wrote);
                 cmds.push(self.load(false));
+                cmds.extend(anim);
             }
         }
         self.clamp_scroll();
         cmds
     }
 
-    fn wrote(&mut self, wrote: Wrote) {
+    fn wrote(&mut self, wrote: Wrote) -> Option<Cmd> {
+        let mut anim = None;
         self.generation += 1;
         let failed = wrote.err.is_some();
         if failed {
@@ -342,11 +355,11 @@ impl Model {
             self.cleanups.insert(k, wrote.clean_err);
         }
         if !wrote.submit {
-            return;
+            return None;
         }
         self.form.busy = false;
         if failed {
-            return;
+            return None;
         }
         match wrote.project {
             // Show the new project: it has no tasks yet, and n now preselects it.
@@ -358,6 +371,17 @@ impl Model {
                 self.stats.at = None;
             }
             None => {
+                if self.form.kind == Kind::Task
+                    && let Some(task) = &wrote.task
+                {
+                    // The badge leaves the form's title line once a read shows the task. A
+                    // refresh read may have shown it already.
+                    self.created = Some(super::anim::Creation {
+                        key: task.clone(),
+                        from: self.form_line(),
+                    });
+                    anim = self.animate(&self.tasks.clone());
+                }
                 self.form = Form::default();
                 if let Some(task) = wrote.task {
                     if !self.filter.is_empty() && self.filter != task.project {
@@ -367,6 +391,7 @@ impl Model {
                 }
             }
         }
+        anim
     }
 
     fn apply(&mut self, loaded: Loaded) {

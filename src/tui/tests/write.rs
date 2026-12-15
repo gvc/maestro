@@ -571,7 +571,7 @@ fn test_move_key_belongs_to_its_view() {
 }
 
 /// Runs the one store command of `cmds`.
-fn work(mut cmds: Vec<Cmd>) -> Msg {
+pub(super) fn work(mut cmds: Vec<Cmd>) -> Msg {
     match cmds.pop() {
         Some(Cmd::Run(work)) if cmds.is_empty() => work(),
         _ => panic!("want one command to run"),
@@ -593,9 +593,17 @@ fn test_stale_load_after_write_is_dropped() {
     let write = work(m.update(key("b")));
     let reload = work(m.update(write));
     let next = m.update(stale);
-    assert!(schedules_tick(&next), "a dropped timer read ends the timer");
-    assert!(!schedules_tick(&m.update(reload)), "a second refresh timer");
-    not_on_screen(&m, "MAE-1 ");
+    assert!(
+        schedules_tick(&next),
+        "a dropped timer read did not schedule the next tick"
+    );
+    let next = m.update(reload);
+    assert!(
+        matches!(next[..], [Cmd::Frame]),
+        "the read after a write must schedule the frame timer alone"
+    );
+    finish(&mut m); // MAE-1 flies to the Backlog tab
+    not_on_screen(&m, "MAE-1");
 
     // A stale read that arrives first is replaced by the fresh one.
     press(&mut m, &["2"]); // MAE-1, MAE-3 in backlog
@@ -604,6 +612,7 @@ fn test_stale_load_after_write_is_dropped() {
     let reload = work(m.update(write));
     m.update(reload);
     m.update(stale);
+    finish(&mut m); // MAE-1 flies to the Tasks tab
     not_on_screen(&m, "MAE-1 ");
 }
 
