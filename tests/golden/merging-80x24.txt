@@ -1,0 +1,24 @@
+ 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects   N new project  ? keys
+/ project  ↑↓ select  n new  enter focus  p pr  d done  e edit  q quit
+◐ In progress 1
+› MAE-2    ⠋ merging    Fix the login redirect              maestro       Dec 08
+○ Todo 2
+  MAE-1                 Write the README                    maestro       Dec 08
+  WOR-1                 Clean the inbox                     workbench     Dec 08
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+Fix the login redirect
+MAE-2 · ◐ in progress · maestro · ⠋ merging
+PR #12 · ○ open · https://github.com/o/r/pull/12
+No comments

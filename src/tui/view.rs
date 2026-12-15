@@ -369,7 +369,7 @@ impl Model {
             let pr = self.prs.get(&k).and_then(|s| s.pr.as_ref());
             if let Some(pr) = pr.filter(|_| launched && !done) {
                 keys.push("p pr".into());
-                if pr.state == gh::STATE_OPEN && !pr.is_draft && !self.merging.contains(&k) {
+                if pr.state == gh::STATE_OPEN && !pr.is_draft && !self.merging.contains_key(&k) {
                     keys.push("m merge".into());
                 }
             }

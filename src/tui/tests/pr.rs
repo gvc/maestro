@@ -298,6 +298,129 @@ fn test_merge_refusals() {
     assert!(!hints(&p.m).contains("m merge"), "{}", hints(&p.m));
 }
 
+/// Runs each command of `cmds` once, without the timers, and returns what the messages start.
+fn step(p: &mut PrModel, cmds: Vec<Cmd>) -> Vec<Cmd> {
+    let mut next = Vec::new();
+    for cmd in cmds {
+        if let Cmd::Run(work) = cmd {
+            next.extend(p.m.update(work()));
+        }
+    }
+    next
+}
+
+/// Presses m, then y, and returns the merge, which has not run yet.
+fn start_merge(p: &mut PrModel) -> Vec<Cmd> {
+    press(&mut p.m, &["m"]);
+    p.m.update(key("y"))
+}
+
+const MERGING: &str = "MAE-2 · ◐ in progress · maestro · ⠋ merging";
+
+#[test]
+fn a_merge_spins_until_a_check_finds_the_pr_merged() {
+    let (_dir, f) = new_pr_fixture();
+    set_pr(&f, pr12());
+    set_agent(&f.store, "MAE-2", "ready");
+    let mut p = open_pr(&f);
+    assert!(selected_line(&p.m).starts_with("› MAE-2    ✓ ready      Fix"));
+
+    let merge = start_merge(&mut p);
+    let row = selected_line(&p.m);
+    assert!(row.starts_with("› MAE-2    ⠋ merging    Fix"), "{row:?}");
+    assert_eq!(detail(&p.m)[1], MERGING);
+    check_widths(&p.m, 80, 24);
+    assert!(!p.m.update(Msg::Spin).is_empty(), "no next tick");
+    assert!(selected_line(&p.m).contains("⠙ merging"));
+    p.m.spin_frame = 0;
+
+    // gh returned, and no check has seen the merged PR yet.
+    let load = step(&mut p, merge);
+    set_pr(&f, in_state(gh::STATE_MERGED));
+    let check = step(&mut p, load);
+    assert_eq!(detail(&p.m)[1], MERGING);
+    assert_eq!(
+        work_line(&p.m),
+        "PR #12 · ○ open · https://github.com/o/r/pull/12"
+    );
+    assert!(!hints(&p.m).contains("m merge"), "{}", hints(&p.m));
+    press(&mut p.m, &["m"]);
+    assert_eq!(err_line(&p.m), "error: MAE-2: PR #12 is merging");
+
+    let done = step(&mut p, check);
+    assert!(p.m.merging.is_empty());
+    run(&mut p.m, done, false);
+    assert_eq!(f.store.get("MAE-2").unwrap().status, Status::Done);
+    assert!(p.m.update(Msg::Spin).is_empty(), "the spinner still turns");
+}
+
+/// With a merge queue, gh returns at once and GitHub merges the PR later.
+#[test]
+fn a_merge_stops_spinning_when_the_pr_stays_open() {
+    let (_dir, f) = new_pr_fixture();
+    set_pr(&f, pr12());
+    let mut p = open_pr(&f);
+    p.press("m");
+    p.press("y");
+    assert_eq!(f.calls().merged, ["maestro/MAE-2#12"]);
+    assert!(!selected_line(&p.m).contains("merging"));
+    assert!(!p.m.spin_timer, "the spinner timer still runs");
+    assert!(hints(&p.m).contains("m merge"), "{}", hints(&p.m));
+    let checks = f.calls().pr_checks.len();
+    p.poll();
+    assert_eq!(f.calls().pr_checks.len(), checks, "checked again at once");
+}
+
+#[test]
+fn a_failed_merge_stops_spinning() {
+    let (_dir, f) = new_pr_fixture();
+    set_pr(&f, pr12());
+    f.calls().merge_err = Some("gh pr merge: HTTP 502".into());
+    let mut p = open_pr(&f);
+    let merge = start_merge(&mut p);
+    step(&mut p, merge);
+    assert_eq!(err_line(&p.m), "error: merge MAE-2: gh pr merge: HTTP 502");
+    assert!(!selected_line(&p.m).contains("merging"));
+    assert!(p.m.update(Msg::Spin).is_empty(), "the spinner still turns");
+}
+
+/// A round of checks can start before y and return after the merge, with the PR still open.
+#[test]
+fn a_check_older_than_the_merge_does_not_end_it() {
+    let (_dir, f) = new_pr_fixture();
+    set_pr(&f, pr12());
+    let mut p = open_pr(&f);
+    p.advance(PR_INTERVAL);
+    let load = p.m.update(Msg::Tick);
+    let old_check = step(&mut p, load);
+    p.advance(std::time::Duration::from_secs(1));
+
+    let merge = start_merge(&mut p);
+    let load = step(&mut p, merge);
+    step(&mut p, load);
+    step(&mut p, old_check);
+    assert_eq!(detail(&p.m)[1], MERGING);
+
+    set_pr(&f, in_state(gh::STATE_MERGED));
+    p.poll();
+    assert!(p.m.merging.is_empty());
+    assert_eq!(f.store.get("MAE-2").unwrap().status, Status::Done);
+}
+
+#[test]
+fn a_task_marked_done_stops_merging() {
+    let (_dir, f) = new_pr_fixture();
+    set_pr(&f, pr12());
+    let mut p = open_pr(&f);
+    let merge = start_merge(&mut p);
+    f.store.set_status("MAE-2", Status::Done).unwrap();
+    p.poll();
+    assert!(p.m.merging.is_empty());
+    run(&mut p.m, merge, false);
+    assert!(p.m.merging.is_empty() && !p.m.spin_timer);
+    assert_eq!(err_line(&p.m), "");
+}
+
 /// Runs the PR flow with the real launcher, a real worktree, a fake gh and a fake rex: no PR,
 /// open PR with its pane once, merge after the question, merged PR, then done and cleaned up.
 // go: internal/tui TestPRFlowWithGHAndRex

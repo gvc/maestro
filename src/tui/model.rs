@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use jiff::ZonedDateTime;
 
-use super::actions::Question;
+use super::actions::{Merge, Question};
 use super::form::{Form, Kind};
 use super::key::Key;
 use super::theme::{Theme, status_look};
@@ -133,11 +133,11 @@ pub struct Model {
     /// The last agent check of each launched task, and the tasks whose check has not returned.
     pub(crate) checks: HashMap<TaskKey, AgentCheck>,
     pub(crate) agent_checking: Vec<TaskKey>,
-    /// The last PR check of each launched task, and the tasks whose check or merge has not
-    /// returned.
+    /// The last PR check of each launched task, and the tasks whose check has not returned.
     pub(crate) prs: HashMap<TaskKey, PrState>,
     pub(crate) pr_checking: Vec<TaskKey>,
-    pub(crate) merging: Vec<TaskKey>,
+    /// The tasks whose PR merges, until a PR check sees the outcome.
+    pub(crate) merging: HashMap<TaskKey, Merge>,
     /// The tasks whose PR is about to show beside the list.
     pub(crate) showing: Vec<TaskKey>,
     /// The PR number whose pane this session opened, or tried to open, on its own for each task.
@@ -213,7 +213,7 @@ impl Model {
             agent_checking: Vec::new(),
             prs: HashMap::new(),
             pr_checking: Vec::new(),
-            merging: Vec::new(),
+            merging: HashMap::new(),
             showing: Vec::new(),
             pr_opened: HashMap::new(),
             confirm: None,
@@ -354,8 +354,12 @@ impl Model {
             self.showing.retain(|x| *x != k);
         }
         if let Some(k) = wrote.merged {
-            self.merging.retain(|x| *x != k);
-            self.prs.remove(&k); // check it again
+            if failed {
+                self.merging.remove(&k);
+                self.prs.remove(&k); // check it again
+            } else if let Some(merge) = self.merging.get_mut(&k) {
+                *merge = Merge::Returned((self.now)().timestamp());
+            }
         }
         if let Some(k) = wrote.cleaned {
             self.cleaning.retain(|x| *x != k);
@@ -432,6 +436,12 @@ impl Model {
         }
         // A task cleaned up starts afresh with a new record.
         self.cleanups.retain(|k, _| self.launches.contains_key(k));
+        // Nothing checks the PR of a done task, or of one without a record.
+        let tasks = &self.tasks;
+        self.merging.retain(|k, _| {
+            let done = |t: &Task| t.status == Status::Done && key_of(t) == *k;
+            self.launches.contains_key(k) && !tasks.iter().any(done)
+        });
         self.reselect(self.sel_index);
     }
 

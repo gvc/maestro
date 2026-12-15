@@ -219,6 +219,13 @@ fn merge(size: (u16, u16)) -> State {
     state
 }
 
+/// The merge of MAE-2's PR, which has not returned.
+fn merging(size: (u16, u16)) -> State {
+    let mut state = merge(size);
+    press(&mut state.1, &["y"]);
+    state
+}
+
 /// MAE-2 done before the start, so its cleanup runs at once, then down to it.
 fn cleanup_kept(size: (u16, u16)) -> State {
     let mut state = pr_fixture(size, |f| {
@@ -255,7 +262,7 @@ fn stats(size: (u16, u16)) -> State {
 }
 
 /// The states, by name. A state whose golden file is pending has no builder yet.
-const STATES: [(&str, Build); 19] = [
+const STATES: [(&str, Build); 20] = [
     ("tasks", tasks),
     ("backlog", backlog),
     ("done", done),
@@ -272,6 +279,7 @@ const STATES: [(&str, Build); 19] = [
     ("stopped", stopped),
     ("pr", pr),
     ("merge", merge),
+    ("merging", merging),
     ("cleanup-kept", cleanup_kept),
     ("cleanup-failed", cleanup_failed),
     ("stats", stats),

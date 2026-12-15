@@ -356,6 +356,7 @@ no settings file. The hook maps each event to a state:
 | ready | moss `✓` | `SessionStart` (startup, resume, clear), `Stop`, `Notification` `idle_prompt` |
 | stopped | `■` | not a hook: the TUI found the agent's Rex pane gone |
 | launching, resuming | green spinner `⠋` | not a hook: `enter` or `g` started a launch or a resume, and the launcher has not returned yet (see Animations) |
+| merging | green spinner `⠋` | not a hook: `m` `y` started a merge, and no PR check has seen its outcome yet (see Pull requests) |
 
 `idle_prompt` covers the case where the user interrupts the agent, because `Stop` does not fire
 then.
@@ -380,6 +381,10 @@ drops out first, then the date, then the state.
 - `p` shows the PR beside the task list (below).
 - `m` `y` merges with `gh pr merge <url> --squash --match-head-commit <head>`. A push after the last
   check makes GitHub refuse the merge, and the next check shows the new head.
+- From `y` on, the task shows a spinner and `merging` in place of its agent state. When `gh`
+  returns, maestro checks the PR at once, and the spinner stops when that check returns. A merged PR
+  makes the task done. A PR that is still open, as in a merge queue, gets the regular checks. A
+  failed merge shows its error.
 
 `p` splits maestro's own pane to the right and shows the PR there. You stay in maestro's tab, and
 the agent does not have to run.
@@ -504,7 +509,8 @@ From the press of `enter` or `g` until the launcher returns, the task's row and 
 spinner where the agent state goes: a green braille glyph at 12 frames a second, then `launching`,
 or `resuming` for a stopped agent. The spinner stops when the launcher returns, and the agent's
 first state, usually `● working`, shows when its first hook fires. A failed launch shows its error
-instead. Tasks that launch at the same time spin in step.
+instead. A merge shows the same spinner with `merging` (see Pull requests). Tasks that spin at the
+same time spin in step.
 
 ### Recovery
 

@@ -33,7 +33,8 @@ const CLEANUP_TIMEOUT: Duration = Duration::from_secs(120);
 
 // The spinner. From the press of enter or g until the launcher returns, a task that launches or
 // resumes shows a spinning glyph and "launching" or "resuming" in its row and its details, where
-// its agent state shows later. Tasks that start at the same time spin in step.
+// its agent state shows later. A task whose PR merges shows "merging" there, from the answer y until
+// a PR check sees the outcome. Tasks that spin at the same time spin in step.
 const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 /// The time between two spinner frames: 12 frames a second.
@@ -48,6 +49,16 @@ pub struct PrState {
     pub(crate) at: Timestamp,
     /// The task's agent state when the check started.
     pub(crate) agent: Agent,
+}
+
+/// How far the merge of a task's PR is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Merge {
+    /// `gh` has not returned.
+    Running,
+    /// `gh` returned without an error at this time. Only a PR check that starts later tells whether
+    /// the PR is merged: with a merge queue, it is still open.
+    Returned(Timestamp),
 }
 
 /// The last check of the agent of a launched task.
@@ -193,8 +204,8 @@ impl Model {
     }
 
     /// Starts a PR check for each launched task that is due: never checked, checked
-    /// [`PR_INTERVAL`] ago or more, or whose agent turned ready since its last check. A task whose
-    /// check or merge is running is skipped, and so is a done task.
+    /// [`PR_INTERVAL`] ago or more, whose agent turned ready since its last check, or whose merge
+    /// returned. A task whose check or merge is running is skipped, and so is a done task.
     pub(crate) fn check_prs(&mut self) -> Vec<Cmd> {
         let Some(launcher) = self.launcher.clone() else {
             return Vec::new();
@@ -203,7 +214,8 @@ impl Model {
         let mut checks = Vec::new();
         for (k, rec) in &self.launches {
             let done = self.task(k).is_some_and(|t| t.status == Status::Done);
-            if done || self.pr_checking.contains(k) || self.merging.contains(k) {
+            let merge = self.merging.get(k);
+            if done || self.pr_checking.contains(k) || merge == Some(&Merge::Running) {
                 continue;
             }
             let last = self.prs.get(k);
@@ -211,7 +223,8 @@ impl Model {
             let turned_ready = agent.is_some_and(|a| {
                 a.state == AgentState::Ready && last.is_none_or(|l| *a != l.agent)
             });
-            if last.is_none_or(|l| due(now, l.at, PR_INTERVAL)) || turned_ready {
+            let merged = merge.is_some();
+            if last.is_none_or(|l| due(now, l.at, PR_INTERVAL)) || turned_ready || merged {
                 let state = PrState {
                     pr: None,
                     err: None,
@@ -306,6 +319,10 @@ impl Model {
         let keys: Vec<TaskKey> = results.iter().map(|(k, _)| k.clone()).collect();
         for (k, state) in results {
             self.pr_checking.retain(|x| *x != k);
+            // A check that started before the merge returned may still say open.
+            if matches!(self.merging.get(&k), Some(Merge::Returned(at)) if state.at >= *at) {
+                self.merging.remove(&k);
+            }
             self.prs.insert(k, state);
         }
         let mut cmds = Vec::new();
@@ -434,7 +451,7 @@ impl Model {
         let Some((key, rec, pr)) = self.selected_pr() else {
             return;
         };
-        if self.merging.contains(&key) {
+        if self.merging.contains_key(&key) {
             self.action_err = Some(format!("{}: PR #{} is merging", rec.id, pr.number));
         } else if pr.state != gh::STATE_OPEN {
             let word = pr_look(&pr).word;
@@ -466,15 +483,17 @@ impl Model {
         let Some(launcher) = self.launcher.clone() else {
             return Vec::new();
         };
-        self.merging.push(key.clone());
-        vec![Cmd::run(move || {
+        self.merging.insert(key.clone(), Merge::Running);
+        let mut cmds = vec![Cmd::run(move || {
             let merged = launcher.merge(Deadline::after(MERGE_TIMEOUT), &rec, &pr);
             wrote(Wrote {
                 err: merged.err().map(|e| format!("merge {}: {e}", rec.id)),
                 merged: Some(key),
                 ..Wrote::default()
             })
-        })]
+        })];
+        cmds.extend(self.spin());
+        cmds
     }
 
     /// Asks to mark the selected in-progress task done. On a done task that still has a launch
@@ -596,22 +615,24 @@ impl Model {
         })]
     }
 
-    /// The word of task `k` while it launches or resumes.
-    fn starting(&self, k: &TaskKey) -> Option<&'static str> {
+    /// The word of task `k` while it launches or resumes, or its PR merges.
+    fn busy(&self, k: &TaskKey) -> Option<&'static str> {
         if self.launching.contains(k) {
             Some("launching")
         } else if self.resuming.contains(k) {
             Some("resuming")
+        } else if self.merging.contains_key(k) {
+            Some("merging")
         } else {
             None
         }
     }
 
     fn spinning(&self) -> bool {
-        !self.launching.is_empty() || !self.resuming.is_empty()
+        !self.launching.is_empty() || !self.resuming.is_empty() || !self.merging.is_empty()
     }
 
-    /// Starts the spinner timer when a task launches or resumes and no timer runs yet.
+    /// Starts the spinner timer when a task launches, resumes or merges and no timer runs yet.
     pub(crate) fn spin(&mut self) -> Vec<Cmd> {
         if self.spin_timer || !self.spinning() {
             return Vec::new();
@@ -621,7 +642,7 @@ impl Model {
     }
 
     /// Moves the spinner one frame on, and returns the timer of the next frame while a task still
-    /// launches or resumes.
+    /// launches, resumes or merges.
     pub(crate) fn turn(&mut self) -> Vec<Cmd> {
         self.spin_timer = false;
         if !self.spinning() {
@@ -631,11 +652,11 @@ impl Model {
         self.spin()
     }
 
-    /// How the agent column and the details show task `k`: the spinner while the task launches or
-    /// resumes, else its agent state, which is stopped when its last check says so. The look has
-    /// no glyph when there is nothing to show.
+    /// How the agent column and the details show task `k`: the spinner while the task launches,
+    /// resumes or merges, else its agent state, which is stopped when its last check says so. The
+    /// look has no glyph when there is nothing to show.
     pub(crate) fn agent_shown(&self, k: &TaskKey) -> Look {
-        if let Some(word) = self.starting(k) {
+        if let Some(word) = self.busy(k) {
             return Look {
                 glyph: SPINNER_FRAMES[self.spin_frame],
                 word: word.into(),
