@@ -3,7 +3,7 @@
 use std::os::unix::fs::PermissionsExt;
 
 use super::*;
-use crate::store::{CONFIG_FILE, Launch, ProjectEdit, Status};
+use crate::store::{Backend, CONFIG_FILE, Launch, ProjectEdit, Status};
 
 /// A store whose user home holds the directories `code/app` and `code/other`. The two
 /// directories live as long as the returned guards.
@@ -367,6 +367,7 @@ projects:
         model: String::new(),
         keep_done_days: 3,
         archived: true,
+        backend: Backend::Files,
     };
     assert_eq!(cfg.project("app"), Some(&changed));
     let names: Vec<&str> = cfg.projects.iter().map(|p| p.name.as_str()).collect();

@@ -38,7 +38,7 @@ pub use run::run;
 use crate::error::Result;
 use crate::exec::Deadline;
 use crate::launch::{self, Check};
-use crate::store::{Agent, Launch, Project, Task};
+use crate::store::{Agent, Draft, Launch, Project, Task};
 use crate::{gh, usage};
 
 /// The input the TUI reads keys from. A terminal is read through its events; anything else, such
@@ -138,6 +138,8 @@ pub enum Msg {
     Tick,
     Loaded(Box<Loaded>),
     Wrote(Box<Wrote>),
+    /// The editor of a task's copy exited, with its error.
+    Edited(Box<Draft>, Option<String>),
     /// The results of one round of agent checks.
     Checks(Vec<(model::TaskKey, AgentCheck)>),
     /// The results of one round of PR checks.

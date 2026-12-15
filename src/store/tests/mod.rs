@@ -1,9 +1,11 @@
-//! Ports of the Go tests of `internal/store`, one file per Go test file, and the tables that pin
-//! the store's output to Go's.
+//! Ports of the Go tests of `internal/store`, one file per Go test file, the tables that pin the
+//! store's output to Go's, and the tests that every back-end must pass.
 
 mod agent;
+mod backend;
 mod config;
 mod differential;
+mod draft;
 mod launch;
 mod look;
 mod moves;
@@ -20,7 +22,8 @@ use jiff::tz::{Offset, TimeZone};
 use jiff::{SignedDuration, ZonedDateTime};
 use tempfile::TempDir;
 
-use super::{Clock, PROJECTS_DIR, Project, Store};
+use super::{AgentState, Clock, PROJECTS_DIR, Project, Store, TaskBackend};
+use crate::error::{Error, Result};
 
 /// 2026-12-08 18:30 at -03:00, the clock of every store test.
 fn fixed_now() -> ZonedDateTime {

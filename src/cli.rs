@@ -116,7 +116,7 @@ fn run(
                 return Err(Failure::Usage("title is empty".into()));
             }
             let store = open_store(getenv)?;
-            let cfg = store::load_config(&store.home, &store.user_home)?;
+            let cfg = store.config()?;
             let project = cfg.find(project)?;
             if project.archived {
                 return Err(Error::other(format!(
@@ -315,7 +315,7 @@ fn run_tui(
     getenv: &impl Fn(&str) -> String,
 ) -> Result<()> {
     let store = open_store(getenv)?;
-    let cfg = match store::load_config(&store.home, &store.user_home) {
+    let cfg = match store.config() {
         Ok(cfg) => cfg,
         Err(err) if err.kind() == ErrorKind::NotExist => Config::default(),
         Err(err) => return Err(err),
@@ -383,9 +383,14 @@ fn user_name(getenv: &impl Fn(&str) -> String) -> String {
     }
 }
 
+/// Returns the store, with the back-ends that the projects name. Without a readable `config.yml`,
+/// every project has its tasks in files: agents must still be able to write to their tasks.
 fn open_store(getenv: &impl Fn(&str) -> String) -> Result<Store> {
     let mut s = Store::new(store::home(getenv)?);
     s.user_home = getenv("HOME");
+    if let Ok(cfg) = s.config() {
+        s.open_backends(&cfg);
+    }
     Ok(s)
 }
 

@@ -73,6 +73,7 @@ projects:
     model: sonnet                      # optional; passed to claude as --model; default: opus
     keep_done_days: 14                 # optional; days done tasks stay in the Done view; default: 7
     archived: true                     # optional; hides the project and its tasks; default: false
+    backend: files                     # optional; where the project's tasks live; default: files
 ```
 
 - Unknown keys are an error. Prefixes must be unique.
@@ -83,6 +84,8 @@ projects:
   `--model`. `/model` inside the agent still switches the model for that session.
 - Without `keep_done_days`, or with `0`, a done task stays in the Done view for 7 days. Tasks of a
   project that is not in `config.yml` get 7 days too. A negative value is an error.
+- `files` is the only `backend` so far, and any other value is an error (see Back-ends). The forms
+  do not show the key.
 - `MAESTRO_HOME` moves the whole home away from `~/.maestro`.
 - `N` in the TUI adds a project. maestro appends the entry at the end of `projects:`, indented like
   the entries above it, and keeps the rest of the file as it is. It creates the file when missing
@@ -95,7 +98,8 @@ projects:
 
 ### Task files
 
-One file per task: `~/.maestro/projects/<project>/<ID>.md`. The file name is the ID (`MAE-12`).
+The `files` back-end keeps one file per task: `~/.maestro/projects/<project>/<ID>.md`. The file name
+is the ID (`MAE-12`).
 
 ```markdown
 ---
@@ -150,7 +154,7 @@ the file a new name.
 | `b` | todo task, Tasks view | move to backlog |
 | `t` | backlog task, Backlog view | move to todo |
 | `P` | todo or backlog task, not launched | move to another project (form: type to filter, `←` `→` pick, `enter` move, `esc` cancel) |
-| `e` | any task | open the file in `$EDITOR` (`vi` when unset) |
+| `e` | any task | open the task in `$EDITOR` (`vi` when unset): its file, or a copy when its back-end has no files (see Back-ends) |
 | `?` | anywhere | show every key; `?`, `esc` or `q` closes the list |
 | `c` | anywhere | turn the cyber look on or off (see Cyber look) |
 | `q`, `ctrl+c` | anywhere | quit |
@@ -347,6 +351,7 @@ maestro comment "$id" "Found while testing the signup page."
   launches/<project>/<ID>.json    one launch record per launched task
   reviews/<project>/<ID>.html     the page that `p` shows, until cleanup
   agents/<project>/<ID>.json      agent state, written by the hook
+  edits/<ID>-<number>.md          copies of tasks without a file, while `e` has them open
   look                            plain or cyber, written by `c`
 ```
 
@@ -355,6 +360,55 @@ maestro comment "$id" "Found while testing the signup page."
 - New IDs: the project prefix plus the highest number in use plus one.
 - The TUI reads the store every second. A read that started before a write is dropped, so it
   cannot undo the write.
+
+### Back-ends
+
+The TUI, the CLI and the launcher call `Store`, which passes projects and tasks on to back-ends. A
+back-end implements one of two traits in `src/store/backend.rs`:
+
+```
+ TUI, CLI, launcher ──> Store ──┬──> ProjectBackend ──> config.yml
+                                │         │ `backend` of each project
+                                │         v
+                                ├──> TaskBackend ─────> files
+                                └──> launches, agents, reviews, look
+```
+
+- `ProjectBackend` loads, adds and edits the projects. maestro has one, and it is `config.yml`.
+- `TaskBackend` lists, creates, changes and moves tasks. Each project names its own with `backend`.
+- Launch records, agent states, review pages and the look have no back-end. They describe this
+  computer, so they stay in the maestro home.
+
+A task back-end has to follow these rules:
+
+- IDs have the form `ABC-12`, with the project's prefix. They name worktrees, records and links. A
+  service with other IDs needs a mapping in its back-end.
+- Reads return at once, from local data, because the TUI lists all tasks every second. The back-end
+  of a service keeps a cache and decides when to refresh it. A write reaches the service before it
+  returns.
+- It supports every operation. A service without a status such as `in-progress` can store it as a
+  label or a section.
+
+`maestro hook` and `maestro waiting` run during the turn of an agent. They take the project of a
+launched task from its launch record and ask no back-end, so the agent does not wait for a service.
+
+`e` opens a task file directly. For a back-end without files, it opens a Markdown copy from
+`edits/`, and maestro saves the copy when the editor exits:
+
+- You can change the title, the status, the description and the checklist. Comments are read-only.
+- Only changed fields are saved. When an agent changed the same field in the meantime, maestro saves
+  nothing.
+- When maestro cannot save the copy, the copy stays, and the error line shows its path. A saved or
+  unchanged copy is deleted.
+
+To add a back-end:
+
+1. Implement `TaskBackend` in a new file under `src/store/`.
+2. Add it to the `Backend` enum, and open it in `Store::open_backends`. The compiler points to the
+   second place.
+3. Add the keys that link a project to the service to `Project` in `src/store/config.rs`.
+4. Run the tests of `src/store/tests/backend.rs` on it. They already run on the files and on a
+   back-end in memory.
 
 ### Launch
 
@@ -864,6 +918,11 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   line to fix its time.
 - maestro cannot rename or delete a project. To delete one, remove its entry from `config.yml` and
   its folder from `~/.maestro/projects/` by hand.
+- maestro does not delete or reopen a copy in `edits/` that it could not save. Copy your text from
+  it, then delete it.
+- Without a readable `config.yml`, the CLI looks for every task in files, so that agents can still
+  write to those. A task of another back-end is then an unknown task.
+- A task cannot move between projects with different back-ends.
 - Moving a project's newest task away frees its ID, and the next new task in that project takes
   it. Text that names the old ID, such as another task's comment, still names it.
 
@@ -920,6 +979,17 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - Each task is one Markdown file under `~/.maestro/`. Tasks stay editable by hand, and parallel
   agents write to separate files. One shared file would mean write conflicts.
 - Agents write through the CLI (`new`, `comment`, `check`, `done`) and never edit task files.
+- The back-ends are traits inside the binary. An HTTP server or plugins would each add a process to
+  manage, and maestro has no daemon.
+- Projects and tasks have separate traits, because maestro must read the entry of a project to know
+  which back-end has its tasks.
+- You add every project in maestro, even when its tasks live in a service. maestro needs the repo
+  and the Claude config folder of the project, and the service knows neither.
+- Every back-end supports every operation, so no screen or command has to handle a missing one.
+- maestro does not save an edit of a field that changed in the meantime, because the save would undo
+  the work of an agent without a message.
+- The tests run on back-ends in memory too. With files alone, a trait that only works for files
+  would pass.
 - `maestro new` needs the whole project name or prefix, while the TUI's project field takes a part of
   it. The TUI shows its choice before you press `enter`. A command cannot, so a loose match could
   file the task in the wrong project.

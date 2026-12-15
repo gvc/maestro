@@ -221,8 +221,7 @@ fn test_find_errors() {
         let err = s.find(id).unwrap_err();
         assert_eq!(err.kind(), want, "find({id:?}) error = {err}");
     }
-    let (_, project) = s.find("OTH-1").unwrap();
-    assert_eq!(project, "other");
+    assert_eq!(s.find("OTH-1").unwrap(), "other");
 }
 
 // go: internal/store TestFindWithNoProjectsDir

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use super::input::many_projects;
 use super::*;
+use crate::store::EDITS_DIR;
+use crate::store::memory::MemoryTasks;
 use crate::tui::form::{
     FORM_VALUE_COL, Kind, MAX_FIELD_ROWS, TASK_DESCRIPTION, TASK_PROJECT, TASK_TITLE,
 };
@@ -692,4 +694,31 @@ fn test_editor_defaults_to_vi() {
             path.as_os_str()
         ]
     );
+}
+
+#[test]
+fn e_edits_a_task_without_a_file_as_a_copy() {
+    let (_dir, mut s, cfg) = fixture();
+    s.set_task_backend("maestro", MemoryTasks::new(Arc::new(fixed_now)));
+    create(&s, &maestro(), "In memory", Status::InProgress);
+    let tools = tempfile::tempdir().unwrap();
+    let edited = "---\ntitle: Edited title\nstatus: in-progress\n---\n\nNew description.\n";
+    let (script, argv) = fake_editor(tools.path(), edited, 0);
+    let mut m = open_with_editor(&s, &cfg, script.to_str().unwrap());
+    press_run(&mut m, "e");
+    assert_eq!(detail(&m)[0], "Edited title");
+    assert_eq!(s.get("MAE-1").unwrap().description, "New description.");
+    let copy = fs::read_to_string(argv).unwrap();
+    assert!(!Path::new(copy.trim()).exists(), "{copy} stays");
+
+    // A copy that cannot be saved stays, and its path shows.
+    let (script, _) = fake_editor(tools.path(), "No front matter.\n", 0);
+    let mut m = open_with_editor(&s, &cfg, script.to_str().unwrap());
+    m.update(Msg::Size(300, 24));
+    press_run(&mut m, "e");
+    let line = &screen(&m)[2];
+    assert!(line.starts_with("error: your edit is in "), "{line}");
+    assert_eq!(detail(&m)[0], "Edited title");
+    let kept = fs::read_dir(s.home.join(EDITS_DIR)).unwrap().count();
+    assert_eq!(kept, 1);
 }

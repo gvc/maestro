@@ -157,7 +157,7 @@ impl Store {
                 quote(state.as_str())
             )));
         }
-        let (_, project) = self.find(id)?;
+        let project = self.project_of(id)?;
         let _lock = self.lock_records(AGENTS_DIR, &project)?;
 
         // A missing or broken file is (re)written: the new state is the truth.
@@ -196,7 +196,7 @@ impl Store {
     /// turn ends, [`Store::set_agent`] records the agent as waiting instead of ready. The agent
     /// runs a command to ask, so a task without an agent file gets one in the working state.
     pub fn ask(&self, id: &str) -> Result<()> {
-        let (_, project) = self.find(id)?;
+        let project = self.project_of(id)?;
         let _lock = self.lock_records(AGENTS_DIR, &project)?;
 
         let path = self.agent_path(&project, id);
