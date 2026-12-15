@@ -347,7 +347,7 @@ fn test_pr_flow_with_gh_and_rex() {
         "view",
         "dev/mae-1-fix",
         "--json",
-        "number,state,url,title,isDraft,headRefName,headRefOid",
+        "number,state,url,title,isDraft,baseRefName,headRefName,headRefOid",
     ];
     let call = |args: &[&str], dir: &str| GhCall {
         args: args.iter().map(|a| a.to_string()).collect(),

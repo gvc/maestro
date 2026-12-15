@@ -5,10 +5,11 @@ use std::ffi::CStr;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::claude::{self, Payload};
 use crate::error::{Error, ErrorKind, Result, quote};
-use crate::exec;
+use crate::exec::{self, Deadline};
 use crate::launch::Launcher;
 use crate::store::{self, Config, Status, Store, valid_id};
 use crate::{gh, rex, tui, usage};
@@ -21,6 +22,7 @@ pub const USAGE_TEXT: &str = "usage:
   maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
   maestro check <ID> <N>           tick checklist item N of the task
   maestro done <ID>                mark the task done; the TUI then closes its tab and removes its worktree
+  maestro review <ID>              make the review page of the task's PR, so that it is ready to show
   maestro waiting <ID>             show the task's agent as waiting for the user when its turn ends
   maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
 ";
@@ -29,6 +31,9 @@ pub const USAGE_TEXT: &str = "usage:
 const EXIT_OK: i32 = 0;
 const EXIT_ERROR: i32 = 1;
 const EXIT_USAGE: i32 = 2;
+
+/// How long `maestro review` may take: three calls of gh and one of scena.
+const REVIEW_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Why a command failed.
 enum Failure {
@@ -158,6 +163,21 @@ fn run(
             };
             Ok(open_store(getenv)?.set_status(id, Status::Done)?)
         }
+        "review" => {
+            let &[id] = rest else {
+                return Err(Failure::Usage("review needs exactly one task ID".into()));
+            };
+            let store = open_store(getenv)?;
+            let task = store.get(id)?;
+            let rec = match store.get_launch(&task.project, id) {
+                Err(err) if err.kind() == ErrorKind::NotExist => {
+                    return Err(Error::other(format!("{id} is not launched")).into());
+                }
+                rec => rec?,
+            };
+            let launcher = new_launcher(store, rex::Client::default(), getenv)?;
+            Ok(launcher.prepare_review(Deadline::after(REVIEW_TIMEOUT), &rec)?)
+        }
         "waiting" => {
             let &[id] = rest else {
                 return Err(Failure::Usage("waiting needs exactly one task ID".into()));
@@ -242,19 +262,13 @@ fn run_tui(
         Err(err) if err.kind() == ErrorKind::NotExist => Config::default(),
         Err(err) => return Err(err),
     };
-    let exe = std::env::current_exe()
-        .map_err(|e| Error::other(format!("find the maestro binary: {e}")))?;
     let pane = getenv(rex::PANE_ENV);
     // Inside Rex, focus goes to the app that shows the TUI.
     let client = rex::Client {
         caller: pane.clone(),
         ..rex::Client::default()
     };
-    let mut launcher = Launcher::new(store.clone(), client, exe.to_string_lossy());
-    launcher.gh = Some(gh::Client::default());
-    launcher.scena = find_program("scena");
-    launcher.terminal_browser = find_program("terminal-browser");
-    launcher.user = user_name(getenv);
+    let launcher = new_launcher(store.clone(), client, getenv)?;
     let editor = getenv("EDITOR");
     let model = tui::Model::new(store, cfg, &editor, Some(Arc::new(launcher))).with_usage(
         Arc::new(usage::Reader::default()),
@@ -267,6 +281,22 @@ fn run_tui(
     let ran = tui::run(model, stdin, stdout);
     let _ = rex::clear_status(stdout);
     ran
+}
+
+/// Returns a launcher that runs the programs in `PATH`.
+fn new_launcher(
+    store: Store,
+    client: rex::Client,
+    getenv: &impl Fn(&str) -> String,
+) -> Result<Launcher> {
+    let exe = std::env::current_exe()
+        .map_err(|e| Error::other(format!("find the maestro binary: {e}")))?;
+    let mut launcher = Launcher::new(store, client, exe.to_string_lossy());
+    launcher.gh = Some(gh::Client::default());
+    launcher.scena = find_program("scena");
+    launcher.terminal_browser = find_program("terminal-browser");
+    launcher.user = user_name(getenv);
+    Ok(launcher)
 }
 
 /// Returns the absolute path of the program `name`, or `None` when `PATH` has none.

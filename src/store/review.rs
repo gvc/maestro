@@ -30,6 +30,17 @@ impl Store {
         Ok(path)
     }
 
+    /// Returns the review page of task `id` in `project`, or `None` when there is none.
+    pub fn read_review(&self, project: &str, id: &str) -> Result<Option<String>> {
+        check_record_key(project, id)?;
+        let path = self.review_path(project, id);
+        match fs::read(&path) {
+            Ok(page) => Ok(Some(String::from_utf8_lossy(&page).into_owned())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Error::path("read", &path, &e)),
+        }
+    }
+
     /// Deletes the review page of task `id` in `project`. A missing page is not an error.
     pub fn remove_review(&self, project: &str, id: &str) -> Result<()> {
         check_record_key(project, id)?;

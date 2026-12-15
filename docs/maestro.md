@@ -20,7 +20,7 @@ The loop:
 The binary has two entry points. The TUI (`maestro` with no arguments) is where you create, launch
 and watch tasks, and where you see what their agents cost. With the CLI, agents and scripts create
 tasks (`maestro new`), and agents and Claude Code hooks write back to a task (`maestro comment`,
-`check`, `done`, `waiting`, `hook`). Both use the same files.
+`check`, `done`, `review`, `waiting`, `hook`). Both use the same files.
 
 Each agent is a Claude Code process in a Rex tab, and `gh` finds and merges the pull requests. No
 maestro process runs while the TUI is closed. Agents keep running in Rex, and the TUI rebuilds its view
@@ -227,13 +227,15 @@ maestro new <project> <title> [--backlog] [-]
 maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
 maestro check <ID> <N>           tick checklist item N of the task
 maestro done <ID>                mark the task done; the TUI then closes its tab and removes its worktree
+maestro review <ID>              make the review page of the task's PR, so that it is ready to show
 maestro waiting <ID>             show the task's agent as waiting for the user when its turn ends
 maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
 ```
 
 Exit codes: 0 success, 1 error (`maestro: <error>` on stderr), 2 usage error. `hook` never exits 2
 and never writes stdout: exit 2 would block Claude's prompt or tool call, and stdout of some hooks
-enters the agent's context. `waiting` writes no stdout either, since the agent runs it.
+enters the agent's context. `waiting` and `review` write no stdout either, since the agent runs
+them.
 
 `maestro new` creates a todo task, or a backlog task with `--backlog`. It prints only the new ID, so
 a script can use it:
@@ -316,7 +318,8 @@ on this branch, open a PR only when asked for new work and at most one, answer a
 without a PR as an HTML page, show pages for review with scena (a Claude artifact without scena),
 open web pages with terminal-browser (the default browser without it), keep the task ID and maestro
 out of commits and the PR, run `maestro waiting` before ending a turn with a question for the user,
-tick items with `maestro check`, and comment the PR link and a short summary with `maestro comment`.
+tick items with `maestro check`, comment the PR link and a short summary with `maestro comment`, and
+then make the PR's page with `maestro review`.
 A launch with `g` adds the grilling rules (below).
 
 ### Grilling
@@ -392,17 +395,26 @@ the agent does not have to run.
  └────────────────────────────┴──────────────────────────────┘
 ```
 
-1. maestro reads the PR and its diff with `gh` and writes the page
-   `~/.maestro/reviews/<project>/<ID>.html`.
-2. `scena open` takes the page, and `terminal-browser open` shows it in the new pane. The pane gets
-   the keys, so you can scroll at once. Until it opens, the details say `loading the diff`.
+1. The agent runs `maestro review <ID>` when it opens the PR and after each later push. maestro
+   reads the PR and its diff with `gh`, writes the page `~/.maestro/reviews/<project>/<ID>.html` and
+   gives it to scena with `scena open`. This opens no pane. A pane that shows the PR already gets
+   the new page at once.
+2. `p` uses that page when it is current. Otherwise maestro makes a new one first, as in step 1.
+3. `scena open` returns the link of the page, and `terminal-browser open` shows it in the new pane.
+   The pane gets the keys, so you can scroll at once. Until it opens, the details say
+   `loading the diff`.
+
+The page is current when the last PR check found the head commit, base, title and state that the
+page shows, and the task's comments on the PR are the same. The page holds a hash of these in its
+`review-of` tag. A page without its diff is never current.
 
 - "In short" holds the task's comments that name the PR's URL, oldest first. The launch prompt asks
   the agent for such a comment when it opens the PR and after each later push. Without one, the
   page opens the PR's description instead.
 - Each file folds. Lock files and files with more than 500 changed lines start folded.
-- `p` on the same PR focuses its pane and updates the page in place. `p` on another PR replaces the
-  pane. maestro knows the pane by its label, `PR #<number> · <ID>`, so it finds it after a restart.
+- `p` on the same PR focuses its pane, makes a new page and shows it in place. `p` on another PR
+  replaces the pane. maestro knows the pane by its label, `PR #<number> · <ID>`, so it finds it
+  after a restart.
 - You can comment on the page in scena, which keeps the comments when the page changes. maestro does
   not pass them to the agent.
 - Without `scena`, terminal-browser opens the page itself, in a new pane each time. Without
@@ -604,6 +616,10 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
   of up to 5 MiB. It says how many lines are missing.
 - The page has no clickable links to GitHub, because scena refuses a page that links outside itself.
   It shows addresses as text.
+- maestro does not notice a change of the PR's description alone, because the PR check does not read
+  it. The prompt tells the agent to run `maestro review` after such a change. If you edit the
+  description on GitHub, press `p` a second time to get a new page.
+- Agents launched before `maestro review` existed do not run it. `p` then makes the page.
 - scena keeps its copy of a page after cleanup deletes maestro's. scena 0.7.0 has no command that
   deletes a review.
 - Grilling has been seen live only up to the agent's first questions, with the task shown as
@@ -728,6 +744,11 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
 - The text above the diff is the comment that the agent writes when it opens the PR. The agent knows
   why it made the change, and the comment is ready when you press `p`. A summary from a new model
   call would cost tokens and a wait on each press.
+- The agent runs `maestro review`, so the page is there before you press `p`. Reading the PR and its
+  diff from GitHub takes about 3 seconds, and `p` used to do that on each press. maestro builds the
+  page, because an agent that writes it would spend tokens on the whole diff.
+- `p` checks that the page is current, because an agent can forget the command and you merge on what
+  the page shows.
 - maestro turns the diff into HTML itself, because scena shows pages and does not make them.
   `pulldown-cmark` reads the Markdown of comments and descriptions. maestro drops their HTML tags but
   keeps placeholders such as `<ID>` as text.

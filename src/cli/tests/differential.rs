@@ -616,15 +616,21 @@ const CLI: &[Case] = &[
     },
 ];
 
-/// The usage text of `new`, a command newer than the Go version. The test takes it out of the
-/// output, so the table keeps what Go printed.
-const USAGE_OF_NEW: &str = "  maestro new <project> <title> [--backlog] [-]
+/// The usage text of each command newer than the Go version. The test takes it out of the output,
+/// so the table keeps what Go printed.
+const NEWER_USAGE: [&str; 2] = [
+    "  maestro new <project> <title> [--backlog] [-]
                                    create a task and print its ID (with -, its description is read from stdin)
-";
+",
+    "  maestro review <ID>              make the review page of the task's PR, so that it is ready to show
+",
+];
 
 #[test]
 fn command_line_matches_go() {
-    assert!(USAGE_TEXT.contains(USAGE_OF_NEW));
+    for usage in NEWER_USAGE {
+        assert!(USAGE_TEXT.contains(usage), "{usage}");
+    }
     let e = new_env();
     let task = e.store.create(
         &Project {
@@ -656,8 +662,10 @@ fn command_line_matches_go() {
             },
         );
         let shown = |b| {
-            let text = String::from_utf8(b).unwrap();
-            text.replace(&e.home, "<home>").replace(USAGE_OF_NEW, "")
+            let text = String::from_utf8(b).unwrap().replace(&e.home, "<home>");
+            NEWER_USAGE
+                .iter()
+                .fold(text, |text, usage| text.replace(usage, ""))
         };
         let (out, err_out) = (shown(out), shown(err_out));
         let what = format!(

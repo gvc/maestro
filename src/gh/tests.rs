@@ -9,7 +9,7 @@ use crate::testkit::{Gh, GhCall};
 
 const OPEN_PR: &str = concat!(
     r#"{"number":12,"state":"OPEN","url":"https://github.com/o/r/pull/12","title":"Fix the login redirect (MAE-1)","#,
-    r#""isDraft":false,"headRefName":"dev/mae-1-fix","headRefOid":"0123abcd"}"#
+    r#""isDraft":false,"baseRefName":"main","headRefName":"dev/mae-1-fix","headRefOid":"0123abcd"}"#
 );
 
 const CTX: Deadline = Deadline::NONE;
@@ -42,7 +42,7 @@ fn call(args: &[&str], dir: &str) -> GhCall {
 fn test_pr_for_branch_no_pr() {
     let (c, f, _tmp, dir) = new_client();
     assert_eq!(c.pr_for_branch(CTX, &dir, "dev/mae-1-fix").unwrap(), None);
-    let fields = "number,state,url,title,isDraft,headRefName,headRefOid";
+    let fields = "number,state,url,title,isDraft,baseRefName,headRefName,headRefOid";
     assert_eq!(
         f.calls(),
         [call(
@@ -58,7 +58,7 @@ fn detail_and_diff_take_the_url_alone() {
     let (c, f, _tmp, _) = new_client();
     f.reply(
         "pr-view",
-        r#"{"number":12,"state":"OPEN","url":"https://github.com/o/r/pull/12","title":"Fix it","body":"Why.","author":{"login":"dev"},"baseRefName":"main","headRefName":"dev/fix","additions":3,"deletions":1,"changedFiles":2}"#,
+        r#"{"number":12,"state":"OPEN","url":"https://github.com/o/r/pull/12","title":"Fix it","body":"Why.","author":{"login":"dev"},"baseRefName":"main","headRefName":"dev/fix","headRefOid":"0123abcd","additions":3,"deletions":1,"changedFiles":2}"#,
     );
     f.reply("pr-diff", "diff --git a/x b/x\n");
     let want = Detail {
@@ -73,6 +73,7 @@ fn detail_and_diff_take_the_url_alone() {
         },
         base_ref_name: "main".into(),
         head_ref_name: "dev/fix".into(),
+        head_ref_oid: "0123abcd".into(),
         additions: 3,
         deletions: 1,
         changed_files: 2,
@@ -106,6 +107,7 @@ fn test_pr_for_branch_open_and_merged() {
         url: "https://github.com/o/r/pull/12".into(),
         title: "Fix the login redirect (MAE-1)".into(),
         is_draft: false,
+        base_ref_name: "main".into(),
         head_ref_name: "dev/mae-1-fix".into(),
         head_ref_oid: "0123abcd".into(),
     };
