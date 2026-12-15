@@ -69,12 +69,12 @@ def row(line, state):
         ch = line[pos]
         pos += 1
         style = tuple(sorted(state.items()))
-        if ch == " ":
+        if ch in " \t":
             # A blank shows only its background, reverse video and underline, not its text color.
             style = tuple((k, v) for k, v in style if k in ("bg", "a4", "a7", "a9"))
         if ch == "\t":
             while True:
-                cells.append((" ", ()))
+                cells.append((" ", style))
                 col += 1
                 if col % 8 == 0:
                     break

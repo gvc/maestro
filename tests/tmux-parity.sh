@@ -28,9 +28,6 @@ cargo build -q
 RUST="$ROOT/target/debug/maestro"
 test -x "$RUST"
 
-# TERM=linux keeps the Go renderer from moving over cells with hard tabs, which leaves them unpainted;
-# the Rust renderer paints every cell, and the panes should differ only where the programs do.
-
 # Fakes first on PATH: nothing here may reach a real rex, claude or gh.
 for tool in rex claude gh; do
 	printf '#!/bin/sh\necho "fake %s: not available" >&2\nexit 1\n' "$tool" >"$T/bin/$tool"
@@ -82,7 +79,7 @@ YML
 # start NAME BINARY HOME WIDTH HEIGHT
 start() {
 	tmux -L "$SOCK" -f "$T/tmux.conf" new-session -d -s "$1" -x "$4" -y "$5" \
-		"env -i HOME=$3/home MAESTRO_HOME=$3 PATH=$T/bin:/usr/bin:/bin EDITOR=$T/bin/editor TERM=linux COLORTERM=truecolor LANG=en_US.UTF-8 $2"
+		"env -i HOME=$3/home MAESTRO_HOME=$3 PATH=$T/bin:/usr/bin:/bin EDITOR=$T/bin/editor TERM=xterm-256color COLORTERM=truecolor LANG=en_US.UTF-8 $2"
 }
 
 pane() { tmux -L "$SOCK" "$@"; }
@@ -102,7 +99,9 @@ wait_for() { # session text
 # snap SESSION FILE: the text, the styled text and the cursor of a pane
 snap() {
 	{
-		pane capture-pane -e -p -t "$1" | python3 "$ROOT/tests/tmux-cells.py"
+		# The Stats view shows when each program read the usage, which can be a second apart.
+		pane capture-pane -e -p -t "$1" | python3 "$ROOT/tests/tmux-cells.py" |
+			sed '/Read.*at/s/[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/HH:MM:SS/'
 		echo "--- cursor"
 		# The cursor shows only in a text field; a hidden cursor has no place to compare.
 		pane display-message -p -t "$1" '#{cursor_flag} #{cursor_x},#{cursor_y}' | sed 's/^0 .*/hidden/'
