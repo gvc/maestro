@@ -31,6 +31,10 @@ pub(crate) const HEADER_ROWS: usize = 2;
 pub(crate) const DETAIL_ROWS: usize = 4;
 pub(crate) const MIN_LIST_ROWS: usize = 1;
 
+/// A screen with fewer rows than this has no blank lines around the tasks of a group: the tasks get
+/// them.
+const PADDED_HEIGHT: usize = 20;
+
 /// One tab of the TUI: the task statuses it shows, one group per status, top to bottom, or the
 /// stats. The in-progress tasks whose agent sleeps get a group of their own, right under the rest.
 pub(crate) struct View {
@@ -109,6 +113,15 @@ pub(crate) struct Group<'a> {
     /// The glyph and the heading over the tasks.
     pub look: Look,
     pub tasks: Vec<&'a Task>,
+}
+
+/// A line of the task list.
+pub(crate) enum ListLine<'a> {
+    /// The heading of a group, and the number of its tasks.
+    Heading(Look, usize),
+    /// The padding above the first task of a group and below the last one.
+    Blank,
+    Task(&'a Task),
 }
 
 /// The TUI state. It reads the store on a timer. Writes run in commands and are followed by a
@@ -613,6 +626,21 @@ impl Model {
         groups
     }
 
+    /// The lines of the list, those off screen too: the groups one below the other. Each has a blank
+    /// line above and below its tasks, unless the screen is too short for it.
+    pub(crate) fn list(&self) -> Vec<ListLine<'_>> {
+        let (_, height) = self.size();
+        let padding = || (height >= PADDED_HEIGHT).then_some(ListLine::Blank);
+        let mut lines = Vec::new();
+        for g in self.groups() {
+            lines.push(ListLine::Heading(g.look, g.tasks.len()));
+            lines.extend(padding());
+            lines.extend(g.tasks.into_iter().map(ListLine::Task));
+            lines.extend(padding());
+        }
+        lines
+    }
+
     /// Whether the current view lists done task `t`: the Done view while `t` is kept, the Tasks
     /// view while `t` has a launch record.
     fn lists_done(&self, t: &Task) -> bool {
@@ -784,7 +812,7 @@ impl Model {
     }
 
     /// Moves the list window so the selected row is visible, with its group heading when it is the
-    /// first row of its group.
+    /// first row of its group, and with the padding below when it is the last one.
     fn clamp_scroll(&mut self) {
         if self.help {
             let last = self
@@ -801,29 +829,26 @@ impl Model {
             self.offset = self.offset.min(last);
             return;
         }
-        let mut line = None;
-        let mut total = 0;
-        let mut first = false;
-        for g in self.groups() {
-            total += 1; // the heading
-            for (i, t) in g.tasks.iter().enumerate() {
-                if key_of(t) == self.selected {
-                    line = Some(total);
-                    first = i == 0;
-                }
-                total += 1;
-            }
+        let lines = self.list();
+        let total = lines.len();
+        let mut offset = self.offset;
+        if let Some(line) = self.list_line(&self.selected) {
+            let above = lines[..line]
+                .iter()
+                .rposition(|l| !matches!(l, ListLine::Blank));
+            let top = above
+                .filter(|i| matches!(lines[*i], ListLine::Heading(..)))
+                .unwrap_or(line);
+            let padded = matches!(lines.get(line + 1), Some(ListLine::Blank));
+            let bottom = line + usize::from(padded);
+            // In a window too short for all of them, the row goes before the heading, and the
+            // heading before the padding.
+            offset = offset
+                .max((bottom + 1).saturating_sub(height))
+                .min(top)
+                .max((line + 1).saturating_sub(height));
         }
-        if let Some(line) = line {
-            let top = if line > 0 && first { line - 1 } else { line };
-            if top < self.offset {
-                self.offset = top;
-            }
-            if line >= self.offset + height {
-                self.offset = line + 1 - height;
-            }
-        }
-        self.offset = self.offset.min(total.saturating_sub(height));
+        self.offset = offset.min(total.saturating_sub(height));
     }
 }
 

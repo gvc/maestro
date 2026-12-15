@@ -153,6 +153,9 @@ The hints row lists only the keys that apply to the selected task. When the row 
 `↑↓ select`. `N` and `?` show at the right end of the tabs row. When that row is too narrow, `N`
 drops out first, then `?`.
 
+In the task views, each group has a blank line above and below its tasks. On a screen of fewer than
+20 rows the tasks get these lines.
+
 `?` replaces the task list and the task details with every key, grouped by where it works: the
 task list, the forms, the project field and the yes or no questions. The groups sit in two
 columns when they fit, as at 80 columns, and in one column on a narrower screen. When they are
@@ -553,10 +556,14 @@ choice in `~/.maestro/look`, for the next start and for the PR pages.
 ▌1 TASKS▐  2 BACKLOG   3 DONE   4 STATS   / all projects   N new project  ? keys
 / project  ↑↓ select  n new  enter focus  d done  e edit  q quit
 ┏━ ◐ IN PROGRESS 2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 進行中 ━┓
+┃                                                                              ┃
 ┃► MAE-2    ● working    ▰▰▱▱▱  Fix the login redirect    maestro       Dec 08 ┃
 ┃  WOR-2    ◆ waiting    ▰▰▰▰▰  Clean the inbox rules     workbench     Dec 08 ┃
+┃                                                                              ┃
 ┣━ ○ TODO 1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 未着手 ━┫
+┃                                                                              ┃
 ┃  MAE-1                        Write the README          maestro       Dec 08 ┃
+┃                                                                              ┃
 ┃                                       ﾇ                                      ┃
 ┃                                       ｷ                                      ┃
 ┣━ MAE-2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫

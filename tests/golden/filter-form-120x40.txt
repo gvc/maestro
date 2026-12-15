@@ -1,8 +1,8 @@
  1 Tasks   2 Backlog   3 Done   4 Stats   / workbench                                              N new project  ? keys
 filter by project · type filter  ←/→ project  enter apply  esc cancel
 ○ Todo 1
-› WOR-1    Clean the inbox                                                                          workbench     Dec 08
 
+› WOR-1    Clean the inbox                                                                          workbench     Dec 08
 
 
 

@@ -1,6 +1,5 @@
 ▌1 TASKS▐  2 BACKLOG   3 DONE   4 STATS   / all projects   N new project  ? keys
 / project  n new  enter launch  g grill  b backlog  P move  e edit  q quit
-┃  WOR-26   Scroll task 25                                workbench     Dec 08 ┃
 ┃  WOR-27   Scroll task 26                                workbench     Dec 08 ┃
 ┃  WOR-28   Scroll task 27                                workbench     Dec 08 ┃
 ┃  WOR-29   Scroll task 28                                workbench     Dec 08 ┃
@@ -16,6 +15,7 @@
 ┃  WOR-39   Scroll task 38                                workbench     Dec 08 ┃
 ┃  WOR-40   Scroll task 39                                workbench     Dec 08 ┃
 ┃► WOR-41   Scroll task 40                                workbench     Dec 08 ┃
+┃                                                                              ┃
 ┣━ WOR-41 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫
 ┃ Scroll task 40                                                               ┃
 ┃ ○ todo · workbench                                                           ┃

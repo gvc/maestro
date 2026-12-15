@@ -1,6 +1,5 @@
  1 Tasks   2 Backlog   3 Done   4 Stats   / all projects                                           N new project  ? keys
 / project  ↑↓ select  n new  enter launch  g grill  b backlog  P move  e edit  q quit
-  WOR-9    Scroll task 08                                                                           workbench     Dec 08
   WOR-10   Scroll task 09                                                                           workbench     Dec 08
   WOR-11   Scroll task 10                                                                           workbench     Dec 08
   WOR-12   Scroll task 11                                                                           workbench     Dec 08
@@ -33,6 +32,7 @@
   WOR-39   Scroll task 38                                                                           workbench     Dec 08
   WOR-40   Scroll task 39                                                                           workbench     Dec 08
 › WOR-41   Scroll task 40                                                                           workbench     Dec 08
+
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 Scroll task 40
 WOR-41 · ○ todo · workbench

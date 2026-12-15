@@ -4,7 +4,9 @@
 //! ▌1 TASKS▐  2 BACKLOG   3 DONE   4 STATS   / all projects
 //! / project  ↑↓ select  n new
 //! ┏━ ◐ IN PROGRESS 1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 進行中 ━┓
+//! ┃                                                       ┃
 //! ┃► MAE-2    ● working    ▰▰▱▱▱  Fix the login redirect  ┃
+//! ┃                                                       ┃
 //! ┣━ MAE-2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫
 //! ┃ Fix the login redirect                                ┃
 //! ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 電脳 ━┛
@@ -22,7 +24,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::{Effect, Kind, Tone, progress};
 use crate::store::{AgentState, Task};
 use crate::tui::anim::{FPS, Target};
-use crate::tui::model::{HEADER_ROWS, Model, VIEWS, key_of};
+use crate::tui::model::{HEADER_ROWS, ListLine, Model, VIEWS, key_of};
 use crate::tui::stats::{StatsLine, StatsTable, StatsView, fit_right};
 use crate::tui::text::{clean, fit, line_width, span, truncate, truncate_line, width};
 use crate::tui::theme::{Palette, Role, Theme, mix};
@@ -466,53 +468,45 @@ impl Model {
             self.draw_heading(c, top, top, cells, note("LOADING…"));
             return top + 1;
         }
-        let groups = self.groups();
-        if groups.is_empty() {
+        let list = self.list();
+        if list.is_empty() {
             self.draw_heading(c, top, top, cells, note("NO TASKS"));
             return top + 1;
         }
-        let listed = || groups.iter().flat_map(|g| &g.tasks);
-        let agents = listed().any(|t| !self.agent_shown(&key_of(t)).glyph.is_empty());
-        let gauges = listed().any(|t| progress(t).is_some());
+        let agents = self.lists_agents(&list);
+        let gauges = list
+            .iter()
+            .any(|l| matches!(l, ListLine::Task(t) if progress(t).is_some()));
         let (cols, gauges) = cyber_columns(self.list_cells(), agents, gauges);
 
-        let shown = self.offset..self.offset + self.list_height();
-        let (mut line, mut end) = (0, top);
-        for g in &groups {
-            if shown.contains(&line) {
-                let y = top + line - self.offset;
-                let look = &g.look;
-                let glyph = if look.role == Role::Done {
-                    th.done
-                } else {
-                    th.key
-                };
-                let count = g.tasks.len().to_string();
-                let heading = Line::from(vec![
-                    span(format!(" {} ", look.glyph), glyph),
-                    span(clean(&look.heading).to_uppercase(), th.heading),
-                    span(format!(" {count} "), th.text.fg(th.palette.ink2)),
-                ]);
-                let used = self.heading_left() + line_width(&heading);
-                self.draw_heading(c, y, top, cells, heading);
-                let name = format!(" {} ", look.japanese);
-                let x = cells.saturating_sub(self.heading_left() + width(&name));
-                if th.dark && cells >= JAPANESE_WIDTH && width(&name) > 2 && x > used {
-                    c.text(x, y, &name, th.rule.fg(th.palette.faint));
+        let mut y = top;
+        for line in list.iter().skip(self.offset).take(self.list_height()) {
+            match line {
+                ListLine::Heading(look, count) => {
+                    let glyph = if look.role == Role::Done {
+                        th.done
+                    } else {
+                        th.key
+                    };
+                    let heading = Line::from(vec![
+                        span(format!(" {} ", look.glyph), glyph),
+                        span(clean(&look.heading).to_uppercase(), th.heading),
+                        span(format!(" {count} "), th.text.fg(th.palette.ink2)),
+                    ]);
+                    let used = self.heading_left() + line_width(&heading);
+                    self.draw_heading(c, y, top, cells, heading);
+                    let name = format!(" {} ", look.japanese);
+                    let x = cells.saturating_sub(self.heading_left() + width(&name));
+                    if th.dark && cells >= JAPANESE_WIDTH && width(&name) > 2 && x > used {
+                        c.text(x, y, &name, th.rule.fg(th.palette.faint));
+                    }
                 }
-                end = y + 1;
+                ListLine::Blank => {}
+                ListLine::Task(t) => self.draw_row(c, y, t, cols, gauges),
             }
-            line += 1;
-            for t in &g.tasks {
-                if shown.contains(&line) {
-                    let y = top + line - self.offset;
-                    self.draw_row(c, y, t, cols, gauges);
-                    end = y + 1;
-                }
-                line += 1;
-            }
+            y += 1;
         }
-        end
+        y
     }
 
     /// Draws the row of task `t`: the cells of the plain row, and the gauge of its checklist.

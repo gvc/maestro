@@ -1,15 +1,15 @@
  1 Tasks   2 Backlog   3 Done   4 Stats   / all projects
 / project  n new  enter resume  s sleep  d done  e edit
 ◐ In progress 2
+
   MAE-2    ● working    Fix the login…  maestro       Dec 08
 › MAE-5    ■ stopped    Resume the st…  maestro       Dec 08
+
 ○ Todo 3
+
   MAE-1    ◆ waiting    Write the REA…  maestro       Dec 08
   MAE-6                 Grill the plan  maestro       Dec 08
   WOR-1    ✓ ready      Clean the inb…  workbench     Dec 08
-
-
-
 
 
 

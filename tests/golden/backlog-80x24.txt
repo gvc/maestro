@@ -1,8 +1,8 @@
  1 Tasks   2 Backlog   3 Done   4 Stats   / all projects   N new project  ? keys
 / project  n new  enter launch  g grill  t todo  P move  e edit  q quit
 ◌ Backlog 1
-› MAE-3    Try a dark theme                                 maestro       Dec 08
 
+› MAE-3    Try a dark theme                                 maestro       Dec 08
 
 
 
