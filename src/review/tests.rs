@@ -18,6 +18,7 @@ fn detail() -> gh::Detail {
         body: "## Summary\n\nWhy it changed.\n".into(),
         base_ref_name: "main".into(),
         head_ref_name: "dev/fix".into(),
+        head_ref_oid: "0123abcd".into(),
         author: gh::Author {
             login: "dev".into(),
         },
@@ -68,6 +69,47 @@ diff --git a/run me.sh b/run me.sh
 old mode 100644
 new mode 100755
 "#;
+
+#[test]
+fn page_is_current_until_the_pull_request_changes() {
+    let explainer = comment(0, &format!("Keeps ?next=. {URL}"));
+    let comments = [explainer.clone()];
+    let html = page(&detail(), &comments, Ok(DIFF));
+    let pr = detail().pr();
+    assert!(is_current(&html, &pr, &comments));
+
+    let changed = |change: fn(&mut gh::Pr)| {
+        let mut pr = detail().pr();
+        change(&mut pr);
+        pr
+    };
+    for pr in [
+        changed(|pr| pr.head_ref_oid = "4567cdef".into()),
+        changed(|pr| pr.base_ref_name = "next".into()),
+        changed(|pr| pr.state = gh::STATE_MERGED.into()),
+        changed(|pr| pr.is_draft = true),
+        changed(|pr| pr.title = "Fix it".into()),
+    ] {
+        assert!(!is_current(&html, &pr, &comments), "{pr:?}");
+    }
+
+    // A comment that does not name the pull request is not on the page.
+    let other = comment(1, "Started.");
+    assert!(is_current(&html, &pr, &[explainer.clone(), other]));
+    let second = comment(1, &format!("Renames it. {URL}"));
+    assert!(!is_current(&html, &pr, &[explainer, second]));
+}
+
+#[test]
+fn page_without_a_diff_or_a_head_is_not_current() {
+    let html = page(&detail(), &[], Err("HTTP 502"));
+    assert!(!is_current(&html, &detail().pr(), &[]));
+
+    let mut headless = detail();
+    headless.head_ref_oid = String::new();
+    let html = page(&headless, &[], Ok(DIFF));
+    assert!(!is_current(&html, &headless.pr(), &[]));
+}
 
 #[test]
 fn diff_is_parsed() {

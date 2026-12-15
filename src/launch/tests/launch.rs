@@ -666,6 +666,8 @@ Work rules:
 - When the pull request is open, comment a short summary with its link: '/opt/maestro tools/maestro' comment MAE-12 "<summary and link>"
   (or pipe the text into '/opt/maestro tools/maestro' comment MAE-12)
   The user reads this summary above the diff. Say what changes, why, and what to check first. After a later push, comment what it changes, with the link again.
+- After each of these comments, run this: '/opt/maestro tools/maestro' review MAE-12
+  It makes the page that the user reads in maestro, with your summary, the description and the diff of the pull request, so that it is ready to open. Run it again when you change the title or the description. Do not open this page or make another one for the pull request.
 "#;
     assert_eq!(got, want);
 

@@ -1,5 +1,7 @@
 //! The review pane: the pull request of a task, shown beside the task list.
 
+use std::path::PathBuf;
+
 use super::Launcher;
 use crate::error::{Error, Result};
 use crate::exec::Deadline;
@@ -19,7 +21,8 @@ impl Launcher {
     /// The pane shows the review page (see [`review::page`]) in terminal-browser, through scena
     /// when there is one. Without terminal-browser it runs `gh pr view`. maestro's tab has one
     /// review pane at a time, known by its label, so it is found again after a restart. When it
-    /// shows `pr` already, scena gives it the new page in place. Otherwise a new pane replaces it.
+    /// shows `pr` already, scena gives it a new page in place. Otherwise a new pane replaces it,
+    /// with the page that [`Launcher::prepare_review`] left, if that one is current.
     ///
     /// Outside Rex maestro has no tab, so this shows `pr` beside the agent instead, as
     /// [`Launcher::open_pr`] does.
@@ -60,6 +63,20 @@ impl Launcher {
         Ok(())
     }
 
+    /// Makes the review page of the launched task's pull request and gives it to scena, so that
+    /// [`Launcher::show_pr`] finds it ready. A review that is open shows the new page at once. It
+    /// opens nothing.
+    pub fn prepare_review(&self, deadline: Deadline, rec: &Launch) -> Result<()> {
+        let pr = self
+            .pr(deadline, rec)?
+            .ok_or_else(|| Error::other(format!("{}: {} has no PR", rec.id, rec.branch)))?;
+        let page = self.write_review(deadline, rec, &pr)?;
+        if let Some(scena) = &self.scena {
+            scena::open(deadline, scena, &page)?;
+        }
+        Ok(())
+    }
+
     /// Returns the command of a new review pane for `pr`.
     fn review_command(
         &self,
@@ -71,7 +88,10 @@ impl Launcher {
         let Some(browser) = &self.terminal_browser else {
             return self.gh_view(pr, &dir);
         };
-        let page = self.write_review(deadline, rec, pr)?;
+        let page = match self.ready_review(rec, pr)? {
+            Some(page) => page,
+            None => self.write_review(deadline, rec, pr)?,
+        };
         let address = match &self.scena {
             Some(scena) => scena::open(deadline, scena, &page)?,
             None => page.to_string_lossy().into_owned(),
@@ -83,14 +103,19 @@ impl Launcher {
         })
     }
 
+    /// Returns the path of the task's review page when it shows `pr` as it is now.
+    fn ready_review(&self, rec: &Launch, pr: &gh::Pr) -> Result<Option<PathBuf>> {
+        let Some(page) = self.store.read_review(&rec.project, &rec.id)? else {
+            return Ok(None);
+        };
+        let task = self.store.get(&rec.id)?;
+        Ok(review::is_current(&page, pr, &task.comments)
+            .then(|| self.store.review_path(&rec.project, &rec.id)))
+    }
+
     /// Writes the review page of `pr` and returns its path. A diff that gh does not give, such as
     /// one too large for GitHub, leaves a page that says why.
-    fn write_review(
-        &self,
-        deadline: Deadline,
-        rec: &Launch,
-        pr: &gh::Pr,
-    ) -> Result<std::path::PathBuf> {
+    fn write_review(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<PathBuf> {
         let gh = self.gh_client()?;
         let detail = gh.detail(deadline, &pr.url)?;
         let diff = gh.diff(deadline, &pr.url).map_err(|e| e.to_string());

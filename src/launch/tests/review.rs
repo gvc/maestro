@@ -9,7 +9,7 @@ use crate::testkit::{Gh, Tool};
 
 const URL: &str = "https://github.com/o/r/pull/12";
 const LAUNCHER_URL: &str = "file:///state/scena/r1.html";
-const DETAIL: &str = r#"{"number":12,"state":"OPEN","url":"https://github.com/o/r/pull/12","title":"Fix the login redirect","headRefName":"dev/fix","baseRefName":"main"}"#;
+const DETAIL: &str = r#"{"number":12,"state":"OPEN","url":"https://github.com/o/r/pull/12","title":"Fix the login redirect","headRefName":"dev/fix","headRefOid":"0123abcd","baseRefName":"main"}"#;
 const DIFF: &str = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n";
 
 fn pr12() -> gh::Pr {
@@ -142,6 +142,61 @@ fn show_pr_splits_beside_maestro() {
     }
     // The record of the pane beside the agent stays as it was.
     assert_eq!(e.store.get_launch("maestro", "MAE-1").unwrap(), rec);
+}
+
+#[test]
+fn show_pr_opens_the_page_that_the_agent_prepared() {
+    let mut e = Env::new();
+    let (mut rec, f) = launched(&mut e);
+    rec.worktree = e.project.repo.clone();
+    e.launcher.prepare_review(CTX, &rec).unwrap();
+    assert_eq!(f.scena.calls().len(), 1, "scena did not get the page");
+    assert!(e.rex.calls().is_empty() && f.browser.calls().is_empty());
+    let args: Vec<_> = f.gh.calls().into_iter().map(|c| c.args).collect();
+    assert_eq!(args.len(), 3, "{args:?}");
+    assert_eq!(args[0][..3], strings(&["pr", "view", "dev/fix"]));
+
+    // The last check of the pull request found what the page shows: gh does not run again.
+    let mut pr = e.launcher.pr(CTX, &rec).unwrap().unwrap();
+    let home = maestro_tab(&[]);
+    e.rex.reply(1, &home);
+    e.launcher.show_pr(CTX, &rec, &pr).unwrap();
+    assert_eq!(f.gh.calls().len(), 4, "{:?}", f.gh.calls());
+    assert_eq!(
+        e.rex.calls()[1],
+        split(&e, &[], &[&f.browser.path, "open", LAUNCHER_URL])
+    );
+
+    // After a push that the agent made no page for, show_pr makes it.
+    pr.head_ref_oid = "4567cdef".into();
+    f.gh.reply("pr-view", &DETAIL.replace("0123abcd", "4567cdef"));
+    f.gh.reply("pr-diff", &DIFF.replace("+new", "+newer"));
+    e.rex.reply(3, &home);
+    e.launcher.show_pr(CTX, &rec, &pr).unwrap();
+    assert_eq!(f.gh.calls().len(), 6, "{:?}", f.gh.calls());
+    let page = fs::read_to_string(e.store.review_path("maestro", "MAE-1")).unwrap();
+    assert!(page.contains("+newer"), "{page}");
+}
+
+#[test]
+fn prepare_review_needs_a_pr_but_not_scena() {
+    let mut e = Env::new();
+    let (mut rec, f) = launched(&mut e);
+    rec.worktree = e.project.repo.clone();
+    e.launcher.scena = None;
+    e.launcher.prepare_review(CTX, &rec).unwrap();
+    let page = e.store.review_path("maestro", "MAE-1");
+    assert!(page.exists());
+
+    e.store.remove_review("maestro", "MAE-1").unwrap();
+    f.gh.fail(
+        "pr-view",
+        1,
+        "no pull requests found for branch \"dev/fix\"\n",
+    );
+    let err = e.launcher.prepare_review(CTX, &rec).unwrap_err();
+    assert_eq!(err.to_string(), "MAE-1: dev/fix has no PR");
+    assert!(!page.exists());
 }
 
 #[test]

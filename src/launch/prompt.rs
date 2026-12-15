@@ -45,6 +45,8 @@ Work rules:
 - When the pull request is open, comment a short summary with its link: {cli} comment {id} "<summary and link>"
   (or pipe the text into {cli} comment {id})
   The user reads this summary above the diff. Say what changes, why, and what to check first. After a later push, comment what it changes, with the link again.
+- After each of these comments, run this: {cli} review {id}
+  It makes the page that the user reads in maestro, with your summary, the description and the diff of the pull request, so that it is ready to open. Run it again when you change the title or the description. Do not open this page or make another one for the pull request.
 "#
     );
     b

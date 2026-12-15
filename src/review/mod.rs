@@ -12,6 +12,7 @@ mod tests;
 
 use std::collections::HashSet;
 use std::fmt::Write;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::gh;
 use crate::store::Comment;
@@ -48,9 +49,14 @@ pub fn page(pr: &gh::Detail, comments: &[Comment], diff: Result<&str, &str>) -> 
         b,
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <title>#{} {title}</title>\n<style>\n{CSS}</style>\n</head>\n<body>\n<header>\n",
+         <title>#{} {title}</title>\n",
         pr.number
     );
+    // A page without its diff is never ready, so the next look tries again.
+    if diff.is_ok() {
+        let _ = writeln!(b, "{}", stamp(&pr.pr(), comments));
+    }
+    let _ = write!(b, "<style>\n{CSS}</style>\n</head>\n<body>\n<header>\n");
     let _ = write!(
         b,
         "<p class=\"meta\">#{} · {} · {} → {}</p>\n<h1>{title}</h1>\n\
@@ -107,6 +113,25 @@ pub fn page(pr: &gh::Detail, comments: &[Comment], diff: Result<&str, &str>) -> 
     }
     b.push_str("</body>\n</html>\n");
     b
+}
+
+/// Reports whether `page` still shows pull request `pr` as it is: it holds the diff, and neither
+/// `pr` nor the comments that explain it changed since. An edit of the description alone does not
+/// show in `pr`, so it goes unseen.
+pub fn is_current(page: &str, pr: &gh::Pr, comments: &[Comment]) -> bool {
+    // Only maestro writes a tag: the page escapes the text of the pull request.
+    !pr.head_ref_oid.is_empty() && page.contains(&stamp(pr, comments))
+}
+
+/// Returns the tag that says what a page was made from. A new Rust version may hash in another
+/// way. Pages then get made once more.
+fn stamp(pr: &gh::Pr, comments: &[Comment]) -> String {
+    let mut h = DefaultHasher::new();
+    pr.hash(&mut h);
+    for c in comments.iter().filter(|c| names(&c.text, &pr.url)) {
+        (c.time.timestamp(), &c.text).hash(&mut h);
+    }
+    format!("<meta name=\"review-of\" content=\"{:016x}\">", h.finish())
 }
 
 /// Writes the list of `files`, then the diff of each.

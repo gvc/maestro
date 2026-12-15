@@ -135,6 +135,33 @@ fn test_done() {
     assert_eq!(got.status, Status::Done);
 }
 
+/// A review that reaches gh is tested with a fake gh, in the tests of the launcher.
+#[test]
+fn review_needs_a_launched_task() {
+    let e = new_env();
+    let task = e.create("maestro", "MAE", "Task");
+    for (args, want_code, want) in [
+        (
+            &["review"][..],
+            2,
+            "maestro: review needs exactly one task ID\n",
+        ),
+        (
+            &["review", &task.id, "MAE-2"],
+            2,
+            "maestro: review needs exactly one task ID\n",
+        ),
+        (&["review", "MAE-99"], 1, "maestro: unknown task MAE-99\n"),
+        (&["review", &task.id], 1, "maestro: MAE-1 is not launched\n"),
+    ] {
+        let (code, out, err_out) = e.run("", args);
+        assert!(
+            code == want_code && out.is_empty() && err_out.starts_with(want),
+            "{args:?}: exit {code}, stdout {out:?}, stderr {err_out:?}"
+        );
+    }
+}
+
 // go: internal/cli TestParallelCommentsOnTwoTasks
 #[test]
 fn test_parallel_comments_on_two_tasks() {

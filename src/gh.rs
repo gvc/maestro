@@ -26,7 +26,7 @@ pub const STATE_CLOSED: &str = "CLOSED";
 pub const STATE_MERGED: &str = "MERGED";
 
 /// The part of a pull request that maestro reads.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Pr {
     #[serde(deserialize_with = "or_default")]
@@ -41,6 +41,8 @@ pub struct Pr {
     #[serde(deserialize_with = "or_default")]
     pub is_draft: bool,
     #[serde(deserialize_with = "or_default")]
+    pub base_ref_name: String,
+    #[serde(deserialize_with = "or_default")]
     pub head_ref_name: String,
     /// The commit at the head of the pull request.
     #[serde(deserialize_with = "or_default")]
@@ -48,7 +50,7 @@ pub struct Pr {
 }
 
 /// The `--json` fields of [`Pr`].
-const PR_FIELDS: &str = "number,state,url,title,isDraft,headRefName,headRefOid";
+const PR_FIELDS: &str = "number,state,url,title,isDraft,baseRefName,headRefName,headRefOid";
 
 /// What the review page shows of a pull request, besides its diff.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -74,12 +76,31 @@ pub struct Detail {
     pub base_ref_name: String,
     #[serde(deserialize_with = "or_default")]
     pub head_ref_name: String,
+    /// As [`Pr::head_ref_oid`].
+    #[serde(deserialize_with = "or_default")]
+    pub head_ref_oid: String,
     #[serde(deserialize_with = "or_default")]
     pub additions: usize,
     #[serde(deserialize_with = "or_default")]
     pub deletions: usize,
     #[serde(deserialize_with = "or_default")]
     pub changed_files: usize,
+}
+
+impl Detail {
+    /// The part that a check of the pull request reads too.
+    pub fn pr(&self) -> Pr {
+        Pr {
+            number: self.number,
+            state: self.state.clone(),
+            url: self.url.clone(),
+            title: self.title.clone(),
+            is_draft: self.is_draft,
+            base_ref_name: self.base_ref_name.clone(),
+            head_ref_name: self.head_ref_name.clone(),
+            head_ref_oid: self.head_ref_oid.clone(),
+        }
+    }
 }
 
 /// The GitHub user who opened a pull request.
@@ -91,7 +112,7 @@ pub struct Author {
 }
 
 /// The `--json` fields of [`Detail`].
-const DETAIL_FIELDS: &str = "number,state,url,title,body,isDraft,author,baseRefName,headRefName,additions,deletions,changedFiles";
+const DETAIL_FIELDS: &str = "number,state,url,title,body,isDraft,author,baseRefName,headRefName,headRefOid,additions,deletions,changedFiles";
 
 /// The `gh pr merge` option maestro merges with.
 pub const MERGE_METHOD: &str = "--squash";
