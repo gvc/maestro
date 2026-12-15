@@ -1,8 +1,9 @@
 //! The animations. When a task moves to another tab while its row is on screen, a badge with the
-//! glyph of its new status and its ID flies from the row to that tab, and the tab lights up when
-//! the badge lands: todo and in-progress tasks go to Tasks, backlog tasks to Backlog, done tasks
-//! to Done. When the row is not on screen, the tab lights up at once. A task created with the form
-//! flies, faster, from the form's title line to its row, and the row lights up.
+//! glyph of its new status and its ID flies from the row to that tab, partly transparent, and the
+//! tab lights up in full color when the badge lands: todo and in-progress tasks go to Tasks,
+//! backlog tasks to Backlog, done tasks to Done. When the row is not on screen, the tab lights up
+//! at once. A task created with the form flies, faster, from the form's title line to its row, and
+//! the row lights up.
 
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -307,7 +308,7 @@ impl Model {
             let y = lerp(f.from as isize, to_y, t);
             if y >= 0 && (y as usize) < lines.len() {
                 let line = std::mem::take(&mut lines[y as usize]);
-                lines[y as usize] = overlay(line, x as usize, span(badge, self.theme.badge));
+                lines[y as usize] = overlay(line, x as usize, span(badge, self.theme.flight));
             }
         }
     }
