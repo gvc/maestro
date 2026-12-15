@@ -49,23 +49,25 @@ const HINT_DROPS: [&str; 3] = ["↑↓ select", "q quit", "/ project"];
 /// The layout of a task row at one terminal width. A zero width drops the column.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub(super) struct Columns {
+    pub(super) agent: usize,
     pub(super) title: usize,
     pub(super) project: usize,
-    pub(super) agent: usize,
     pub(super) date: usize,
 }
 
-/// Fits the columns to `cells`. When the title would get fewer than [`MIN_TITLE`] columns, it
-/// drops the project, then the date, then the agent state.
-pub(super) fn columns(cells: usize) -> Columns {
+/// Fits the columns to `cells`. The agent state has a column only when a listed task has one
+/// (`agents`): it sits before the title, so a blank one would push every title away from its ID.
+/// When the title would get fewer than [`MIN_TITLE`] columns, it drops the project, then the date,
+/// then the agent state.
+pub(super) fn columns(cells: usize, agents: bool) -> Columns {
     let mut c = Columns {
+        agent: if agents { AGENT_WIDTH } else { 0 },
         title: 0,
         project: PROJECT_WIDTH,
-        agent: AGENT_WIDTH,
         date: DATE_WIDTH,
     };
     let fixed = |c: &Columns| {
-        [c.project, c.agent, c.date]
+        [c.agent, c.project, c.date]
             .iter()
             .filter(|w| **w > 0)
             .fold(MARKER_WIDTH + ID_WIDTH + 1, |n, w| n + COL_GAP + w)
@@ -401,7 +403,11 @@ impl Model {
         if groups.is_empty() {
             return vec![Line::from(span("No tasks", th.muted))];
         }
-        let cols = columns(cells);
+        let agents = groups
+            .iter()
+            .flat_map(|g| &g.tasks)
+            .any(|t| !self.agent_shown(&key_of(t)).glyph.is_empty());
+        let cols = columns(cells, agents);
         let kept = VIEWS[self.view].kept;
         let mut lines = Vec::new();
         for g in groups {
@@ -588,20 +594,20 @@ impl Theme {
             cell(mark, MARKER_WIDTH, self.text),
             cell(&t.id, ID_WIDTH, self.muted),
             cell("", 1, self.muted),
-            cell(&t.title, cols.title, title),
         ];
-        if cols.project > 0 {
-            spans.push(gap.clone());
-            spans.push(cell(&t.project, cols.project, self.muted));
-        }
         if cols.agent > 0 {
-            spans.push(gap.clone());
             if agent.glyph.is_empty() {
                 spans.push(cell("", cols.agent, self.text));
             } else {
                 spans.push(cell(agent.glyph, 1, self.style(agent.role)));
                 spans.push(cell(&format!(" {}", agent.word), cols.agent - 1, self.text));
             }
+            spans.push(gap.clone());
+        }
+        spans.push(cell(&t.title, cols.title, title));
+        if cols.project > 0 {
+            spans.push(gap.clone());
+            spans.push(cell(&t.project, cols.project, self.muted));
         }
         if cols.date > 0 {
             spans.push(gap);

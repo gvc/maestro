@@ -186,12 +186,10 @@ fn test_truncation_at_80_columns() {
     assert!(row.contains("a-very-long…"), "project column: {row:?}");
     let row = &lines[index_of(&lines, "MAE-1")];
     assert_eq!(width(row), 80, "{row:?}");
-    // The blank agent column (11) sits between the project and the date.
-    let want = format!(
-        "  MAE-1    Refactor the session handling cod…  maestro{}Dec 08",
-        " ".repeat(20)
+    assert_eq!(
+        row,
+        "  MAE-1    Refactor the session handling code Refactor th…  maestro       Dec 08"
     );
-    assert_eq!(row, &want);
     check_widths(&m, 80, 24);
 
     press(&mut m, &["down"]); // MAE-1
