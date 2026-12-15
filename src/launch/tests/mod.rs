@@ -4,6 +4,7 @@ mod cleanup;
 mod launch;
 mod pr;
 mod recover;
+mod review;
 
 use std::fs;
 use std::path::Path;

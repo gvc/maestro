@@ -6,6 +6,7 @@ mod git;
 mod name;
 mod prompt;
 mod recover;
+mod review;
 
 use std::sync::Mutex;
 
@@ -29,6 +30,10 @@ pub struct Launcher {
     pub rex: rex::Client,
     /// Reads and merges pull requests. `None` refuses PR actions.
     pub gh: Option<gh::Client>,
+    /// The scena binary. `None` shows review pages without scena.
+    pub scena: Option<String>,
+    /// The absolute path of terminal-browser. `None` shows pull requests with gh alone.
+    pub terminal_browser: Option<String>,
     /// The absolute path of the maestro binary. The agent's hooks and the launch prompt run it.
     pub maestro: String,
     /// The claude binary. Empty means `claude`, looked up in `PATH` at launch. Rex gets an
@@ -42,6 +47,8 @@ pub struct Launcher {
     pub now: Option<Clock>,
     /// Runs cleanups one at a time, so two cleanups never write to one repository's refs at once.
     pub(crate) clean: Mutex<()>,
+    /// Changes the review pane for one pull request at a time, so maestro's tab never gets two.
+    pub(crate) review: Mutex<()>,
 }
 
 /// The Claude model of agents whose project sets none. It is an alias, so agents get the latest
@@ -55,12 +62,15 @@ impl Launcher {
             store,
             rex,
             gh: None,
+            scena: None,
+            terminal_browser: None,
             maestro: maestro.into(),
             claude: String::new(),
             user: String::new(),
             git_env: Vec::new(),
             now: None,
             clean: Mutex::new(()),
+            review: Mutex::new(()),
         }
     }
 
@@ -226,7 +236,7 @@ impl Launcher {
     /// and runs `gh pr view` in the new pane, on the right, without taking focus; the pane stays
     /// open after gh exits. The record keeps the PR number and the pane.
     pub fn open_pr(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()> {
-        let gh = self.gh_client()?;
+        let cmd = self.gh_view(pr, &rec.worktree)?;
         if rec.rex.pane.is_empty() {
             return Err(self.missing(rec, "pane"));
         }
@@ -236,27 +246,31 @@ impl Launcher {
         {
             return self.focus(deadline, rec);
         }
-        let cmd = rex::Command {
-            args: vec![
-                gh.bin()?,
-                "pr".into(),
-                "view".into(),
-                pr.url.clone(),
-                "--comments".into(),
-            ],
-            env: Vec::new(),
-            dir: rec.worktree.clone(),
-            keep_open: true,
-        };
         let label = format!("PR #{}", pr.number);
         let agent = agent_pane(&rec.rex);
-        let pane = self.rex.split(deadline, &agent, &label, &cmd)?;
+        let pane = self.rex.split(deadline, &agent, &label, &cmd, false)?;
         self.store.update_launch(&rec.project, &rec.id, |r| {
             r.pr = PrPane {
                 number: pr.number,
                 pane: pane.id.clone(),
             };
             Ok(())
+        })
+    }
+
+    /// Returns the command that prints `pr` with its comments in a pane in `dir`.
+    fn gh_view(&self, pr: &gh::Pr, dir: &str) -> Result<rex::Command> {
+        Ok(rex::Command {
+            args: vec![
+                self.gh_client()?.bin()?,
+                "pr".into(),
+                "view".into(),
+                pr.url.clone(),
+                "--comments".into(),
+            ],
+            env: Vec::new(),
+            dir: dir.to_owned(),
+            keep_open: true,
         })
     }
 
@@ -276,7 +290,7 @@ impl Launcher {
         Ok(tabs
             .iter()
             .find(|tab| tab.id == agent.tab)
-            .is_some_and(|tab| tab.panes.iter().any(|p| p == pane)))
+            .is_some_and(|tab| tab.panes.iter().any(|p| p.id == pane)))
     }
 
     /// Merges pull request `pr` with [`gh::MERGE_METHOD`], only while its head is still the

@@ -161,7 +161,7 @@ fn test_start_reconciles_every_record() {
     p.select("MAE-2");
     assert_eq!(
         hints(&p.m),
-        format!("{nav}enter resume  m merge  d done  e edit  q quit")
+        format!("{nav}enter resume  p pr  m merge  d done  e edit  q quit")
     );
     assert_eq!(
         detail(&p.m)[1],
@@ -208,11 +208,15 @@ fn test_enter_resumes_a_stopped_agent() {
         work_line(&p.m),
         "dev/mae-2-fix · no uncommitted changes · PR #12 ○ open"
     );
-    p.press("p");
-    assert_eq!(
-        err_line(&p.m),
-        "error: MAE-2: its agent is stopped: enter resumes it"
+    // Its PR shows beside the list all the same.
+    assert!(
+        hints(&p.m).contains("enter resume  p pr"),
+        "{}",
+        hints(&p.m)
     );
+    p.press("p");
+    assert_eq!(f.calls().shown, ["maestro/MAE-2#12"]);
+    assert_eq!(err_line(&p.m), "");
     let checks = f.calls().checked.len();
 
     p.press("enter");

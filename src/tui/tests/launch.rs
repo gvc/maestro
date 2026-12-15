@@ -32,6 +32,8 @@ pub(super) struct Calls {
     pub pr_checks: Vec<String>,
     pub opened: Vec<String>, // project/ID#number
     pub open_err: Option<String>,
+    pub shown: Vec<String>, // project/ID#number
+    pub show_err: Option<String>,
     pub merged: Vec<String>, // project/ID#number
     pub merge_err: Option<String>,
 
@@ -161,6 +163,13 @@ impl Launcher for Fake {
             };
             Ok(())
         })
+    }
+
+    fn show_pr(&self, _: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()> {
+        let mut calls = self.calls();
+        let shown = format!("{}/{}#{}", rec.project, rec.id, pr.number);
+        calls.shown.push(shown);
+        fail(&calls.show_err)
     }
 
     fn merge(&self, _: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()> {

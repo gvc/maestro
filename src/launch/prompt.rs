@@ -44,6 +44,7 @@ Work rules:
 - When you finish a checklist item, tick it: {cli} check {id} <item number>
 - When the pull request is open, comment a short summary with its link: {cli} comment {id} "<summary and link>"
   (or pipe the text into {cli} comment {id})
+  The user reads this summary above the diff. Say what changes, why, and what to check first. After a later push, comment what it changes, with the link again.
 "#
     );
     b

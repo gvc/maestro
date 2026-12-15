@@ -1,0 +1,295 @@
+//! Renders a pull request as one HTML page to read beside the task list: the agent's explainer,
+//! the description and the diff.
+//!
+//! scena shows the page, so it names nothing outside itself: scena refuses a page with an address
+//! in a link. An `id` with `data-scena-anchor` is a place that a scena comment can name.
+
+mod diff;
+mod markdown;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashSet;
+use std::fmt::Write;
+
+use crate::gh;
+use crate::store::Comment;
+use diff::{Change, File, Line};
+
+const CSS: &str = include_str!("page.css");
+
+/// The most bytes of HTML for the diff of the page. scena takes a page of up to 5 MiB.
+const DIFF_LIMIT: usize = 4 << 20;
+/// The most bytes of HTML for the diff of one file.
+const FILE_LIMIT: usize = 512 << 10;
+/// A file with more changed lines starts folded.
+const FOLD_LINES: usize = 500;
+
+/// Lock files start folded: a tool writes them.
+const LOCK_FILES: [&str; 8] = [
+    "Cargo.lock",
+    "Gemfile.lock",
+    "bun.lock",
+    "go.sum",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "poetry.lock",
+    "yarn.lock",
+];
+
+/// Returns the page of pull request `pr`. `comments` are the comments of its task: those that name
+/// the pull request explain it. `diff` is its unified diff, or why there is none.
+pub fn page(pr: &gh::Detail, comments: &[Comment], diff: Result<&str, &str>) -> String {
+    let mut b = String::new();
+    let title = escape(&pr.title);
+    // Writing to a String cannot fail.
+    let _ = write!(
+        b,
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <title>#{} {title}</title>\n<style>\n{CSS}</style>\n</head>\n<body>\n<header>\n",
+        pr.number
+    );
+    let _ = write!(
+        b,
+        "<p class=\"meta\">#{} · {} · {} → {}</p>\n<h1>{title}</h1>\n\
+         <p class=\"meta\">{} in {} · by {} · {}</p>\n</header>\n",
+        pr.number,
+        state(pr),
+        escape(&pr.head_ref_name),
+        escape(&pr.base_ref_name),
+        stat(pr.additions, pr.deletions),
+        count(pr.changed_files, "file"),
+        escape(&pr.author.login),
+        escape(&pr.url),
+    );
+
+    let explainer: Vec<&Comment> = comments
+        .iter()
+        .filter(|c| names(&c.text, &pr.url))
+        .collect();
+    if !explainer.is_empty() {
+        b.push_str(
+            "<section id=\"explainer\" class=\"explainer prose\" data-scena-anchor>\n\
+             <h2>In short</h2>\n",
+        );
+        for c in &explainer {
+            if explainer.len() > 1 {
+                let time = c.time.strftime("%b %d, %H:%M");
+                let _ = writeln!(b, "<p class=\"meta\">{time}</p>");
+            }
+            b.push_str(&markdown::to_html(&shorten(&c.text, &pr.url, pr.number)));
+        }
+        b.push_str("</section>\n");
+    }
+    if !pr.body.trim().is_empty() {
+        // Without an explainer, the description explains the change.
+        let open = if explainer.is_empty() { " open" } else { "" };
+        let _ = write!(
+            b,
+            "<details id=\"description\" class=\"description\" data-scena-anchor{open}>\n\
+             <summary>Description</summary>\n<div class=\"prose\">\n{}</div>\n</details>\n",
+            markdown::to_html(&pr.body)
+        );
+    }
+
+    match diff {
+        Ok(diff) => files(&mut b, &diff::parse(diff)),
+        Err(why) => {
+            let _ = writeln!(
+                b,
+                "<p class=\"note\">No diff: {}. See {}/files.</p>",
+                escape(why),
+                escape(&pr.url)
+            );
+        }
+    }
+    b.push_str("</body>\n</html>\n");
+    b
+}
+
+/// Writes the list of `files`, then the diff of each.
+fn files(b: &mut String, files: &[File]) {
+    if files.is_empty() {
+        b.push_str("<p class=\"note\">The diff is empty.</p>\n");
+        return;
+    }
+    let mut used = HashSet::new();
+    let ids: Vec<String> = files.iter().map(|f| file_id(&f.path, &mut used)).collect();
+    b.push_str("<nav aria-label=\"Files\">\n<ul>\n");
+    for (f, id) in files.iter().zip(&ids) {
+        let _ = writeln!(
+            b,
+            "<li><a href=\"#{id}\">{}</a> {}</li>",
+            escape(&f.path),
+            stat(f.additions, f.deletions)
+        );
+    }
+    b.push_str("</ul>\n</nav>\n");
+
+    let mut left = DIFF_LIMIT;
+    for (f, id) in files.iter().zip(&ids) {
+        let name = f.path.rsplit('/').next().unwrap_or_default();
+        let folded = f.additions + f.deletions > FOLD_LINES || LOCK_FILES.contains(&name);
+        let path = match f.change {
+            Change::Renamed => format!("{} → {}", escape(&f.old_path), escape(&f.path)),
+            _ => escape(&f.path),
+        };
+        let word = match f.change {
+            Change::Modified => "",
+            Change::Added => "<span class=\"word\">new</span> ",
+            Change::Deleted => "<span class=\"word\">deleted</span> ",
+            Change::Renamed => "<span class=\"word\">renamed</span> ",
+        };
+        let _ = writeln!(
+            b,
+            "<details id=\"{id}\" class=\"file\" data-scena-anchor{}>\n\
+             <summary><span class=\"path\">{path}</span> {word}{}</summary>",
+            if folded { "" } else { " open" },
+            stat(f.additions, f.deletions)
+        );
+        let start = b.len();
+        file(b, f, left.min(FILE_LIMIT));
+        left = left.saturating_sub(b.len() - start);
+        b.push_str("</details>\n");
+    }
+}
+
+/// Writes the hunks of `f` in at most `limit` bytes or so: it stops at the first line past them.
+fn file(b: &mut String, f: &File, limit: usize) {
+    if f.hunks.is_empty() {
+        let note = if f.binary {
+            "Binary file."
+        } else {
+            "No changed lines."
+        };
+        let _ = writeln!(b, "<p class=\"note\">{note}</p>");
+        return;
+    }
+    let start = b.len();
+    let lines: usize = f.hunks.iter().map(|h| h.lines.len()).sum();
+    let mut shown = 0;
+    b.push_str(
+        "<table class=\"diff\">\n<colgroup><col class=\"n\"><col class=\"n\"><col></colgroup>\n",
+    );
+    'hunks: for h in &f.hunks {
+        let _ = writeln!(
+            b,
+            "<tr class=\"hunk\"><td colspan=\"3\">{}</td></tr>",
+            escape(h.header)
+        );
+        for line in &h.lines {
+            let text = match line {
+                Line::Context(_, _, text)
+                | Line::Added(_, text)
+                | Line::Deleted(_, text)
+                | Line::Note(text) => text,
+            };
+            if b.len() - start + text.len() > limit {
+                break 'hunks;
+            }
+            shown += 1;
+            // The numbers come from CSS, so a copy of the lines leaves them out.
+            let _ = match line {
+                Line::Context(old, new, _) => {
+                    write!(b, "<tr><td data-n=\"{old}\"><td data-n=\"{new}\"><td> ")
+                }
+                Line::Added(new, _) => {
+                    write!(b, "<tr class=\"add\"><td><td data-n=\"{new}\"><td>+")
+                }
+                Line::Deleted(old, _) => {
+                    write!(b, "<tr class=\"del\"><td data-n=\"{old}\"><td><td>-")
+                }
+                Line::Note(_) => write!(b, "<tr class=\"hunk\"><td><td><td>"),
+            };
+            b.push_str(&escape(text));
+            b.push('\n');
+        }
+    }
+    b.push_str("</table>\n");
+    if shown < lines {
+        let _ = writeln!(
+            b,
+            "<p class=\"note\">Too large: {} more not shown.</p>",
+            count(lines - shown, "line")
+        );
+    }
+}
+
+fn state(pr: &gh::Detail) -> &'static str {
+    match pr.state.as_str() {
+        gh::STATE_MERGED => "merged",
+        gh::STATE_CLOSED => "closed",
+        _ if pr.is_draft => "draft",
+        _ => "open",
+    }
+}
+
+fn stat(additions: usize, deletions: usize) -> String {
+    format!(
+        "<span class=\"stat\"><span class=\"plus\">+{additions}</span> \
+         <span class=\"minus\">−{deletions}</span></span>"
+    )
+}
+
+fn count(n: usize, what: &str) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    format!("{n} {what}{s}")
+}
+
+/// Returns the ID of the section of the file at `path`. It is the same on every version of the
+/// page, as scena asks of an anchor.
+fn file_id(path: &str, used: &mut HashSet<String>) -> String {
+    let slug: String = path
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let id = format!("file-{slug}");
+    let mut unique = id.clone();
+    for n in 2.. {
+        if used.insert(unique.clone()) {
+            break;
+        }
+        unique = format!("{id}-{n}");
+    }
+    unique
+}
+
+/// Returns the places in `text` that name the pull request at `url`, and not one whose number
+/// starts with the same digits.
+fn places<'a>(text: &'a str, url: &'a str) -> impl Iterator<Item = usize> + 'a {
+    text.match_indices(url)
+        .map(|(i, _)| i)
+        .filter(move |i| !text[i + url.len()..].starts_with(|c: char| c.is_ascii_digit()))
+}
+
+fn names(text: &str, url: &str) -> bool {
+    !url.is_empty() && places(text, url).next().is_some()
+}
+
+/// Returns `text` with `#<number>` in place of `url`.
+fn shorten(text: &str, url: &str, number: i64) -> String {
+    let mut out = String::new();
+    let mut end = 0;
+    for i in places(text, url) {
+        let _ = write!(out, "{}#{number}", &text[end..i]);
+        end = i + url.len();
+    }
+    out.push_str(&text[end..]);
+    out
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    out
+}

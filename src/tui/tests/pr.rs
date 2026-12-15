@@ -168,9 +168,10 @@ fn test_pr_pane_is_not_retried_on_its_own() {
     );
     later(&mut p);
     assert_eq!(f.calls().opened.len(), 1, "want one try");
-    f.calls().open_err = None;
+    // p shows the PR beside the list, whatever happened beside the agent.
     p.press("p");
-    assert_eq!(f.calls().opened.len(), 2);
+    assert_eq!(f.calls().shown, ["maestro/MAE-2#12"]);
+    assert_eq!(f.calls().opened.len(), 1);
     assert_eq!(err_line(&p.m), "");
 }
 
@@ -184,10 +185,32 @@ fn test_p_key() {
     set_pr(&f, pr12());
     later(&mut p);
     p.press("p");
-    assert_eq!(f.calls().opened, ["maestro/MAE-2#12"]);
+    assert_eq!(f.calls().shown, ["maestro/MAE-2#12"]);
+    assert!(f.calls().opened.is_empty() && f.calls().focused.is_empty());
     p.press("down");
     p.press("p");
     assert_eq!(err_line(&p.m), "error: MAE-1 is not launched");
+}
+
+#[test]
+fn p_shows_that_the_diff_loads() {
+    let (_dir, f) = new_pr_fixture();
+    set_pr(&f, pr12());
+    let mut p = open_pr(&f);
+    let cmds = p.m.update(key("p")); // gh has not answered
+    assert_eq!(work_line(&p.m), "PR #12 · loading the diff");
+    assert!(p.m.update(key("p")).is_empty(), "p ran twice");
+
+    f.calls().show_err = Some("gh pr view: HTTP 502".into());
+    run(&mut p.m, cmds, false);
+    assert_eq!(f.calls().shown.len(), 1);
+    assert_eq!(err_line(&p.m), "error: PR pane MAE-2: gh pr view: HTTP 502");
+    assert_eq!(
+        work_line(&p.m),
+        "PR #12 · ○ open · https://github.com/o/r/pull/12"
+    );
+    p.press("p");
+    assert_eq!(f.calls().shown.len(), 2, "no second try");
 }
 
 // go: internal/tui TestHintsWithAPR

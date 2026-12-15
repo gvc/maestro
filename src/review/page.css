@@ -1,0 +1,77 @@
+/* The Midori colors of src/tui/theme.rs. */
+:root {
+  color-scheme: dark;
+  --page: #0c1410;
+  --surface: #15221b;
+  --ink: #cfe3d4;
+  --muted: #7a9a86;
+  --green: #3fd49a;
+  --moss: #a8d468;
+  --red: #ff4d5e;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --page: #e7e4d6;
+    --surface: #ddd9c7;
+    --ink: #33372a;
+    --muted: #5b5f4c;
+    --green: #1c6941;
+    --moss: #416620;
+    --red: #ac2e39;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 24px 20px 64px;
+  background: var(--page);
+  color: var(--ink);
+  font: 15px/1.5 ui-sans-serif, system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+header, .explainer, .description, nav, .note { max-width: 80ch; }
+h1 { margin: 4px 0; font-size: 22px; line-height: 1.25; text-wrap: balance; }
+p { margin: 0 0 8px; }
+.meta { margin: 0; color: var(--muted); font-size: 13px; }
+.stat { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plus { color: var(--moss); }
+.minus { color: var(--red); }
+.explainer { margin: 20px 0; padding: 14px 16px; border-radius: 6px; background: var(--surface); }
+.explainer h2 { margin: 0 0 6px; color: var(--green); font-size: 14px; }
+.prose > :last-child { margin-bottom: 0; }
+.prose :is(h3, h4, h5, h6) { margin: 16px 0 6px; font-size: 15px; }
+.prose :is(ul, ol) { margin: 0 0 8px; padding-left: 22px; }
+.prose :is(th, td) { padding: 3px 12px 3px 0; text-align: left; vertical-align: top; }
+.prose pre { margin: 0 0 8px; padding: 10px 12px; overflow-x: auto; background: var(--surface); }
+code, pre, table.diff, .path, nav { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+summary { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.description { margin: 16px 0; }
+.description > summary { color: var(--green); font-weight: 600; }
+.description > .prose { padding-top: 10px; }
+nav { margin: 20px 0 28px; }
+nav ul { margin: 0; padding: 0; list-style: none; }
+nav a { color: inherit; text-decoration: none; }
+nav a:hover { color: var(--green); text-decoration: underline; }
+.file { margin: 0 0 16px; scroll-margin-top: 4px; }
+.file > summary {
+  position: sticky;
+  top: 0;
+  padding: 7px 10px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.path { margin-left: 4px; font-weight: 600; }
+.word { color: var(--muted); }
+.note { margin: 10px; color: var(--muted); }
+table.diff { width: 100%; border-collapse: collapse; table-layout: fixed; line-height: 1.45; }
+.diff .n { width: 5.5ch; }
+.diff td { padding: 0 8px 0 4px; vertical-align: top; white-space: pre-wrap; tab-size: 4; }
+.diff td[data-n]::before { content: attr(data-n); display: block; color: var(--muted); text-align: right; }
+/* A wrapped line goes on under its text, not under its sign. */
+.diff tr:not(.hunk) td:last-child { padding-left: 2ch; text-indent: -1ch; }
+.diff .add { background: color-mix(in srgb, var(--moss) 16%, transparent); }
+.diff .del { background: color-mix(in srgb, var(--red) 16%, transparent); }
+.diff .hunk { color: var(--muted); }
+.diff .hunk td { padding: 6px 8px; }

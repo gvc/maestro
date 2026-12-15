@@ -138,6 +138,8 @@ pub struct Model {
     pub(crate) prs: HashMap<TaskKey, PrState>,
     pub(crate) pr_checking: Vec<TaskKey>,
     pub(crate) merging: Vec<TaskKey>,
+    /// The tasks whose PR is about to show beside the list.
+    pub(crate) showing: Vec<TaskKey>,
     /// The PR number whose pane this session opened, or tried to open, on its own for each task.
     pub(crate) pr_opened: HashMap<TaskKey, i64>,
     pub(crate) confirm: Option<Question>,
@@ -211,6 +213,7 @@ impl Model {
             prs: HashMap::new(),
             pr_checking: Vec::new(),
             merging: Vec::new(),
+            showing: Vec::new(),
             pr_opened: HashMap::new(),
             confirm: None,
             cleaning: Vec::new(),
@@ -346,6 +349,9 @@ impl Model {
             self.checks.remove(&k);
             self.pr_opened.remove(&k);
         }
+        if let Some(k) = wrote.shown {
+            self.showing.retain(|x| *x != k);
+        }
         if let Some(k) = wrote.merged {
             self.merging.retain(|x| *x != k);
             self.prs.remove(&k); // check it again
@@ -443,7 +449,7 @@ impl Model {
                 cmds.extend(self.spin());
                 return cmds;
             }
-            "p" => return self.open_pr_selected(),
+            "p" => return self.show_pr_selected(),
             "m" => self.ask_merge(),
             "d" => return self.done_selected(),
             "up" | "k" => self.move_by(-1),
