@@ -238,13 +238,16 @@ open maestro://task/MAE-12
 - `make install` also builds `~/Applications/Maestro Link.app` on macOS. `make install-link` builds
   only the app; it takes the same `BINDIR` and `APPDIR` as `install`. The app is an AppleScript
   app, because macOS hands a URL to an app as an Apple Event, not as an argument. It has no Dock
-  icon. It runs `<BINDIR>/maestro open <URL>` in a login shell, so `rex` and `gh` come from your
-  login `PATH`. When that succeeds, the app brings the Rex app to the front.
+  icon. It runs `<BINDIR>/maestro open <URL>`, then brings the Rex app to the front.
+- Rex puts `rex` on the `PATH` only inside its own panes. When the `PATH` has no `rex`,
+  `maestro open` runs the one that the Rex app keeps under `~/Library/Application Support`.
 - `maestro open` uses the focus of `enter`. It runs outside a Rex pane, so it asks Rex's default
   app. Rex has a default only when exactly one app is connected, and that app needs Remote Control
   on (see Other devices and computers).
 - A link to a task that does not exist, or that is not launched, fails. The app then shows the
-  error in a dialog.
+  error in an alert and leaves Rex where it is.
+- To test a link from a Rex pane, use `env -i HOME="$HOME" /usr/bin/open <URL>`. `open` passes its
+  environment to the app, so a plain `open` there hides problems that a browser would have.
 - A link has no query or fragment, and the ID is in upper case.
 
 ### CLI

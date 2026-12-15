@@ -135,7 +135,7 @@ fi
 
 /// Logs each call next to itself as [`FAKE_GH`] does. It prints `out` when that file exists, and
 /// prints `err` and fails when that one does.
-const FAKE_TOOL: &str = r#"#!/bin/sh
+pub const FAKE_TOOL: &str = r#"#!/bin/sh
 set -eu
 dir=$(dirname "$0")
 printf '%s\0' "$#" "$@" >>"$dir/calls"

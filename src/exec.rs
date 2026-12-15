@@ -182,7 +182,8 @@ pub(crate) fn look_path(name: &str) -> Result<PathBuf> {
     look_in(name, &path)
 }
 
-fn look_in(name: &str, path: &std::ffi::OsStr) -> Result<PathBuf> {
+/// Returns the file `name` in the first directory of `path`, a `PATH` value, as [`look_path`].
+pub(crate) fn look_in(name: &str, path: &std::ffi::OsStr) -> Result<PathBuf> {
     for dir in env::split_paths(path) {
         let dir = if dir.as_os_str().is_empty() {
             PathBuf::from(".")

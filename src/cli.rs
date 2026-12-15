@@ -186,7 +186,12 @@ fn run(
             let id = task_in_url(url)?;
             let store = open_store(getenv)?;
             let rec = launched(&store, id)?;
-            let launcher = new_launcher(store, rex::Client::default(), getenv)?;
+            // The link app, a browser and Terminal run this outside Rex, where PATH has no rex.
+            let client = rex::Client {
+                path: rex::find(&getenv("PATH"), &getenv("HOME")),
+                ..rex::Client::default()
+            };
+            let launcher = new_launcher(store, client, getenv)?;
             Ok(launcher.focus(Deadline::after(OPEN_TIMEOUT), &rec)?)
         }
         "waiting" => {

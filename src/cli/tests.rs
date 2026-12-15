@@ -6,6 +6,7 @@ mod tui;
 
 use std::fs;
 use std::io::Cursor;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::thread;
 
@@ -13,6 +14,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::store::{AgentState, Project, Task};
+use crate::testkit;
 
 /// A maestro home in a temporary directory, and a store on it.
 struct Env {
@@ -218,6 +220,58 @@ fn open_needs_a_link_to_a_launched_task() {
             "{args:?}: exit {code}, stdout {out:?}, stderr {err_out:?}"
         );
     }
+}
+
+/// A browser or Terminal opens a link outside Rex, where `PATH` has no rex.
+#[test]
+fn open_shows_the_tab_without_rex_in_path() {
+    let e = new_env();
+    let task = e.create("maestro", "MAE", "Task");
+    e.store
+        .create_launch(&store::Launch {
+            project: "maestro".into(),
+            id: task.id.clone(),
+            rex: store::RexPane {
+                session: "session:1".into(),
+                tab: "window:2".into(),
+                pane: "block:3".into(),
+            },
+            ..store::Launch::default()
+        })
+        .unwrap();
+    let user_home = tempfile::tempdir().unwrap();
+    let rex = user_home.path().join(rex::INSTALLED);
+    let dir = rex.parent().unwrap();
+    fs::create_dir_all(dir).unwrap();
+    fs::write(&rex, testkit::FAKE_TOOL).unwrap();
+    fs::set_permissions(&rex, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut err_out = Vec::new();
+    let code = main(
+        &["open", "maestro://task/MAE-1"],
+        Cursor::new(String::new()),
+        Vec::new(),
+        &mut err_out,
+        |k| match k {
+            "HOME" => user_home.path().to_str().unwrap().into(),
+            "PATH" => "/usr/bin:/bin".into(),
+            _ => e.getenv(k),
+        },
+    );
+    assert_eq!(code, 0, "stderr {:?}", String::from_utf8_lossy(&err_out));
+    assert_eq!(
+        testkit::read_calls(dir),
+        [
+            &["window", "focus", "-s", "session:1", "window:2"][..],
+            &[
+                "do",
+                "session.select",
+                "--timeout=5s",
+                "session_id=session:1",
+                "window_id=window:2"
+            ],
+        ]
+    );
 }
 
 // go: internal/cli TestParallelCommentsOnTwoTasks

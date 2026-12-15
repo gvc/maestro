@@ -6,6 +6,7 @@
 
 mod status;
 
+use std::path::Path;
 use std::process::Command as Process;
 use std::sync::Mutex;
 
@@ -27,6 +28,24 @@ const FOCUS_TIMEOUT: &str = "5s";
 /// The environment variable that holds the ID of the pane a program runs in. Rex sets it in
 /// every pane.
 pub const PANE_ENV: &str = "REX_BLOCK";
+
+/// Where the Rex app keeps the rex of its running server, under the user's home. Rex adds this
+/// directory to `PATH` only for the programs in its own panes.
+pub(crate) const INSTALLED: &str = "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex";
+
+/// Returns the rex binary for a program that can run outside Rex: the one in `path`, a `PATH`
+/// value, else the one that the Rex app installed under `home`. Returns an empty string, which
+/// [`Client::path`] takes as `rex`, when there is neither.
+pub fn find(path: &str, home: &str) -> String {
+    if let Ok(found) = exec::look_in("rex", path.as_ref()) {
+        return found.to_string_lossy().into_owned();
+    }
+    let installed = Path::new(home).join(INSTALLED);
+    if !home.is_empty() && installed.is_file() {
+        return installed.to_string_lossy().into_owned();
+    }
+    String::new()
+}
 
 /// Reports whether a rex command failed because a session, tab or pane it named does not exist.
 pub fn is_not_found(err: &Error) -> bool {
