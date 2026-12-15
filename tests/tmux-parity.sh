@@ -4,6 +4,9 @@
 # Each binary gets its own copy of one temporary home. rex, claude and gh are fakes, and $EDITOR
 # rewrites a task title. The script never touches ~/.maestro or ~/bin.
 #
+# The Go tree is gone from this repo, so the script builds Go from the baseline commit. A change of
+# behavior after the port shows up here as a difference.
+#
 # It needs tmux, go, cargo and python3 (tests/tmux-cells.py reads the styled panes).
 #
 # Usage: sh tests/tmux-parity.sh [size ...]    sizes are WxH; the default is 80x24 and 120x40
@@ -23,7 +26,9 @@ trap cleanup EXIT INT TERM
 
 cd "$ROOT"
 mkdir -p "$T/bin"
-go build -o "$T/maestro-go" ./cmd/maestro
+mkdir -p "$T/go-src"
+git archive c0de052 cmd internal go.mod go.sum | tar -x -C "$T/go-src"
+go build -C "$T/go-src" -o "$T/maestro-go" ./cmd/maestro
 cargo build -q
 RUST="$ROOT/target/debug/maestro"
 test -x "$RUST"
