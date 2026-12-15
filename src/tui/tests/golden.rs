@@ -7,11 +7,11 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 
-use super::launch::Fake;
+use super::launch::{Fake, pr12};
 use super::recover::{record, set_agent};
 use super::*;
 use crate::launch::Check;
-use crate::store::Cleanup;
+use crate::store::{Cleanup, Launch, RexPane};
 
 const SIZES: [(u16, u16); 3] = [(80, 24), (60, 20), (120, 40)];
 
@@ -185,8 +185,60 @@ fn stopped(size: (u16, u16)) -> State {
     state
 }
 
+/// The fixture with MAE-2 launched and selected, its PR open, unless `edit` changes the store or
+/// the fake.
+fn pr_fixture(size: (u16, u16), edit: fn(&Fake)) -> State {
+    let (dir, s, cfg) = fixture();
+    let f = Arc::new(Fake::new(&s));
+    f.calls().prs.insert("maestro/MAE-2".into(), pr12());
+    s.create_launch(&Launch {
+        project: "maestro".into(),
+        id: "MAE-2".into(),
+        worktree: "/r/maestro/.claude/worktrees/MAE-2".into(),
+        branch: "dev/mae-2-fix".into(),
+        rex: RexPane {
+            session: "session:1".into(),
+            tab: "window:1".into(),
+            pane: "block:1".into(),
+        },
+        ..Launch::default()
+    })
+    .unwrap();
+    edit(&f);
+    begin(dir, &s, cfg, Some(f), size)
+}
+
+fn pr(size: (u16, u16)) -> State {
+    pr_fixture(size, |_| {})
+}
+
+fn merge(size: (u16, u16)) -> State {
+    let mut state = pr_fixture(size, |_| {});
+    keys(&mut state, &["m"]);
+    state
+}
+
+/// MAE-2 done before the start, so its cleanup runs at once, then down to it.
+fn cleanup_kept(size: (u16, u16)) -> State {
+    let mut state = pr_fixture(size, |f| {
+        f.store.set_status("MAE-2", Status::Done).unwrap();
+        f.calls().kept = "uncommitted changes in 2 files".into();
+    });
+    select(&mut state, "MAE-2");
+    state
+}
+
+fn cleanup_failed(size: (u16, u16)) -> State {
+    let mut state = pr_fixture(size, |f| {
+        f.store.set_status("MAE-2", Status::Done).unwrap();
+        f.calls().clean_err = Some("rex window close: server not running".into());
+    });
+    select(&mut state, "MAE-2");
+    state
+}
+
 /// The states, by name. A state whose golden file is pending has no builder yet.
-const STATES: [(&str, Build); 14] = [
+const STATES: [(&str, Build); 18] = [
     ("tasks", tasks),
     ("backlog", backlog),
     ("done", done),
@@ -201,6 +253,10 @@ const STATES: [(&str, Build); 14] = [
     ("help", help),
     ("agents", agents),
     ("stopped", stopped),
+    ("pr", pr),
+    ("merge", merge),
+    ("cleanup-kept", cleanup_kept),
+    ("cleanup-failed", cleanup_failed),
 ];
 
 /// The screen as a golden file holds it: no styles, no spaces at the ends of lines.

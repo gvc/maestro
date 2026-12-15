@@ -88,8 +88,8 @@
     {
       "id": "P14",
       "title": "Pull requests, done, cleanup and the Done view",
-      "status": "todo",
-      "description": "depends_on: P13. Goal: PR checks, the PR pane, merge, done and cleanup behave like Go. Port PR checks (first sight, every 30 s, on ready), auto-open of the PR pane once per PR, `p`, `m` `y` merge question, `d` `y` / `d` retry, merged → done → cleanup, cleanup progress and errors on the work line, the Done view (keep days, done time, fallback to file time). Tests: port `pr_test.go` (9), `done_test.go` (10), `doneview_test.go` (2). Remove the matching golden states from pending. Acceptance: bar green; 21 ledger lines leave pending."
+      "status": "done",
+      "description": "21 PR, done and cleanup tests ported; their golden screens match."
     },
     {
       "id": "P15",
