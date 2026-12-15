@@ -8,6 +8,7 @@
 
 mod draw;
 
+use std::hash::{BuildHasher, RandomState};
 use std::time::Duration;
 
 use ratatui::buffer::Buffer;
@@ -37,6 +38,30 @@ const LIGHT_STEP: u64 = 33;
 const LIGHT_PERIOD: u64 = 7000;
 const LIGHT_RUN: u64 = 1500;
 
+/// What the strip of a launch or a resume can say. The agent does not run yet, so the words only
+/// announce it. None is wider than `BATTLE ROUTINE, SET!`, so each fits where the others do.
+pub(crate) const LAUNCH_WORDS: &[&str] = &[
+    "JACK IN!!",
+    "PLUG IN!!",
+    "NET DIVE!!",
+    "LINK START!!",
+    "BOOT UP!!",
+    "NAVI, DEPLOY!!",
+    "ENTER THE NET!!",
+    "OPEN THE GATE!!",
+];
+/// What the strip of an agent that started can say.
+pub(crate) const STARTED_WORDS: &[&str] = &[
+    "BATTLE ROUTINE, SET!",
+    "BATTLE START!!",
+    "MISSION START!!",
+    "FULL SYNCHRO!!",
+    "NAVI ONLINE!!",
+    "GHOST ONLINE!!",
+    "LINK ESTABLISHED!!",
+    "ALL SYSTEMS GO!!",
+];
+
 /// The state of the cyber look.
 pub(crate) struct Cyber {
     pub on: bool,
@@ -48,6 +73,36 @@ pub(crate) struct Cyber {
     timer: bool,
     /// What the last events still show.
     pub effects: Vec<Effect>,
+    launch_words: Words,
+    started_words: Words,
+}
+
+/// The words that the strip of an event can say, two or more, and the ones it said last.
+struct Words {
+    all: &'static [&'static str],
+    last: usize,
+}
+
+impl Words {
+    fn new(all: &'static [&'static str]) -> Words {
+        Words {
+            all,
+            last: random(all.len()),
+        }
+    }
+
+    /// Picks words at random, but never the same twice in a row.
+    fn next(&mut self) -> &'static str {
+        let step = 1 + random(self.all.len() - 1);
+        self.last = (self.last + step) % self.all.len();
+        self.all[self.last]
+    }
+}
+
+/// A random number from 0 up to `end`.
+fn random(end: usize) -> usize {
+    // A fresh RandomState is randomly keyed: its hash of nothing is a random number.
+    (RandomState::new().hash_one(()) % end as u64) as usize
 }
 
 /// An effect and the frame it is at.
@@ -118,6 +173,8 @@ impl Cyber {
             clock: 0,
             timer: false,
             effects: Vec::new(),
+            launch_words: Words::new(LAUNCH_WORDS),
+            started_words: Words::new(STARTED_WORDS),
         }
     }
 
@@ -278,8 +335,9 @@ impl Model {
 
     /// Shows that task `k` launches, or that its agent resumes.
     pub(super) fn show_launch(&mut self, k: &TaskKey) {
+        let words = self.cyber.launch_words.next();
         self.cyber.play(Kind::Strip {
-            words: "JACK IN!!",
+            words,
             about: format!("{}.EXE", k.id),
             tone: Tone::Cool,
         });
@@ -287,8 +345,9 @@ impl Model {
 
     /// Shows that the agent of task `k` started.
     pub(super) fn show_started(&mut self, k: &TaskKey) {
+        let words = self.cyber.started_words.next();
         self.cyber.play(Kind::Strip {
-            words: "BATTLE ROUTINE, SET!",
+            words,
             about: format!("{} EXECUTE", k.id),
             tone: Tone::Gold,
         });

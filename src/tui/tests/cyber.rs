@@ -12,7 +12,7 @@ use super::recover::{record, set_agent};
 use super::stats::{FakeUsage, open_stats, stats_reports};
 use super::*;
 use crate::store::{AgentState, Cleanup, LOOK_FILE, Look};
-use crate::tui::cyber::{Kind, Tone};
+use crate::tui::cyber::{Kind, LAUNCH_WORDS, STARTED_WORDS, Tone};
 use crate::tui::model::TaskKey;
 use crate::tui::theme::{MIDORI_DARK, MIDORI_LIGHT, Theme};
 
@@ -70,9 +70,12 @@ fn row_of(m: &Model, id: &str) -> usize {
     lines.iter().position(row).unwrap()
 }
 
-fn has_strip(m: &Model, words: &str) -> bool {
-    let mut effects = m.cyber.effects.iter();
-    effects.any(|e| matches!(&e.kind, Kind::Strip { words: w, .. } if *w == words))
+/// The words of the strip that shows, when they are some of `words`.
+fn strip(m: &Model, words: &[&str]) -> Option<&'static str> {
+    m.cyber.effects.iter().find_map(|e| match &e.kind {
+        Kind::Strip { words: w, .. } if words.contains(w) => Some(*w),
+        _ => None,
+    })
 }
 
 fn flashes(m: &Model, id: &str) -> Vec<Tone> {
@@ -372,7 +375,7 @@ fn test_a_sleeping_agent_has_its_own_group() {
     check_widths(&m, 80, 24);
 
     m.update(key("enter"));
-    assert!(has_strip(&m, "JACK IN!!"));
+    assert!(strip(&m, LAUNCH_WORDS).is_some());
 }
 
 /// The last state of an agent that sleeps can be working.
@@ -462,13 +465,13 @@ fn test_a_launch_jacks_in_and_its_agent_starts() {
     let mut m = open_with_launcher(&s, &cfg, f.clone());
     press(&mut m, &["down", "down"]); // MAE-1, todo
     let mut cmds = m.update(key("enter"));
-    assert!(has_strip(&m, "JACK IN!!"));
+    let words = strip(&m, LAUNCH_WORDS).expect("no strip for the launch");
     assert!(cmds.iter().any(|c| matches!(c, Cmd::Frame)));
     for _ in 0..30 {
         m.update(Msg::Frame);
     }
     let lines = screen(&m);
-    let y = index_of(&lines, "JACK IN!!   MAE-1.EXE");
+    let y = index_of(&lines, &format!("{words}   MAE-1.EXE"));
     assert!(lines[y - 1].contains('▀') && lines[y + 1].contains('▄'));
 
     cmds.retain(|c| matches!(c, Cmd::Run(_)));
@@ -476,8 +479,14 @@ fn test_a_launch_jacks_in_and_its_agent_starts() {
         panic!("no launch");
     };
     m.update(launch());
-    assert!(has_strip(&m, "BATTLE ROUTINE, SET!") && !has_strip(&m, "JACK IN!!"));
+    let words = strip(&m, STARTED_WORDS).expect("no strip for the agent");
+    assert_eq!(strip(&m, LAUNCH_WORDS), None);
     assert_eq!(flashes(&m, "MAE-1"), [Tone::Gold]);
+
+    for _ in 0..30 {
+        m.update(Msg::Frame);
+    }
+    index_of(&screen(&m), &format!("{words}   MAE-1 EXECUTE"));
 
     // A launch that fails starts no agent.
     finish(&mut m);
@@ -485,7 +494,7 @@ fn test_a_launch_jacks_in_and_its_agent_starts() {
     press(&mut m, &["down"]);
     let cmds = m.update(key("enter"));
     run_frames(&mut m, cmds, false, false);
-    assert!(!has_strip(&m, "BATTLE ROUTINE, SET!"));
+    assert_eq!(strip(&m, STARTED_WORDS), None);
     let mut effects = m.cyber.effects.iter();
     assert!(effects.any(|e| matches!(e.kind, Kind::Glitch)));
 }
@@ -511,7 +520,7 @@ fn test_the_strip_lies_over_the_middle_of_the_groups() {
                 m.update(Msg::Frame);
             }
             let lines = screen(&m);
-            let y = index_of(&lines, "JACK IN!!   MAE-1.EXE");
+            let y = index_of(&lines, "!!   MAE-1.EXE");
             assert_eq!(y - 1, first, "view {view}, {tasks} tasks: {lines:#?}");
             assert!(lines[2].starts_with("┏━ "), "{:?}", lines[2]);
         }
@@ -522,14 +531,42 @@ fn test_the_strip_lies_over_the_middle_of_the_groups() {
 fn test_a_small_screen_gets_the_words_on_one_line() {
     let (_dir, _s, mut m) = still(40, 24);
     m.show_launch(&mae("MAE-1"));
+    let words = strip(&m, LAUNCH_WORDS).unwrap();
     for _ in 0..30 {
         m.update(Msg::Frame);
     }
-    assert!(screen(&m).concat().contains("JACK IN!!   MAE-1.EXE"));
+    index_of(&screen(&m), &format!("{words}   MAE-1.EXE"));
     m.update(Msg::Size(40, 10));
     let lines = screen(&m);
-    index_of(&lines, "JACK IN!! MAE-1.EXE");
+    index_of(&lines, &format!("{words} MAE-1.EXE"));
     assert!(!lines.concat().contains('▀'));
+}
+
+/// Each start has other words than the one before, and in time all of them show.
+#[test]
+fn test_the_words_of_a_start_change() {
+    let (_dir, _s, mut m) = still(80, 24);
+    type Start = fn(&mut Model);
+    let starts: [(Start, &[&str]); 2] = [
+        (|m| m.show_launch(&mae("MAE-1")), LAUNCH_WORDS),
+        (|m| m.show_started(&mae("MAE-1")), STARTED_WORDS),
+    ];
+    for (start, all) in starts {
+        let mut seen = BTreeSet::new();
+        let mut last = None;
+        for _ in 0..1000 {
+            start(&mut m);
+            let words = strip(&m, all);
+            assert!(words.is_some() && words != last, "{words:?} after {last:?}");
+            seen.extend(words);
+            last = words;
+        }
+        assert_eq!(seen, BTreeSet::from_iter(all.iter().copied()));
+        assert_eq!(seen.len(), all.len(), "the same words twice in {all:?}");
+        for words in all {
+            assert!(width(words) <= 20, "{words:?} is too wide");
+        }
+    }
 }
 
 #[test]
@@ -538,7 +575,7 @@ fn test_a_done_task_jacks_out() {
     let y = row_of(&m, "MAE-2");
     s.set_status("MAE-2", Status::Done).unwrap();
     refresh(&mut m);
-    assert!(has_strip(&m, "JACK OUT"));
+    assert!(strip(&m, &["JACK OUT"]).is_some());
     // The row breaks up where it was, and the badge flies as in the plain look.
     let old = |m: &Model| {
         let mut effects = m.cyber.effects.iter();
