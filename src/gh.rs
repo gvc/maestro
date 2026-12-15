@@ -50,6 +50,49 @@ pub struct Pr {
 /// The `--json` fields of [`Pr`].
 const PR_FIELDS: &str = "number,state,url,title,isDraft,headRefName,headRefOid";
 
+/// What the review page shows of a pull request, besides its diff.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Detail {
+    #[serde(deserialize_with = "or_default")]
+    pub number: i64,
+    /// As [`Pr::state`].
+    #[serde(deserialize_with = "or_default")]
+    pub state: String,
+    #[serde(deserialize_with = "or_default")]
+    pub url: String,
+    #[serde(deserialize_with = "or_default")]
+    pub title: String,
+    /// The description, in Markdown.
+    #[serde(deserialize_with = "or_default")]
+    pub body: String,
+    #[serde(deserialize_with = "or_default")]
+    pub is_draft: bool,
+    #[serde(deserialize_with = "or_default")]
+    pub author: Author,
+    #[serde(deserialize_with = "or_default")]
+    pub base_ref_name: String,
+    #[serde(deserialize_with = "or_default")]
+    pub head_ref_name: String,
+    #[serde(deserialize_with = "or_default")]
+    pub additions: usize,
+    #[serde(deserialize_with = "or_default")]
+    pub deletions: usize,
+    #[serde(deserialize_with = "or_default")]
+    pub changed_files: usize,
+}
+
+/// The GitHub user who opened a pull request.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Author {
+    #[serde(deserialize_with = "or_default")]
+    pub login: String,
+}
+
+/// The `--json` fields of [`Detail`].
+const DETAIL_FIELDS: &str = "number,state,url,title,body,isDraft,author,baseRefName,headRefName,additions,deletions,changedFiles";
+
 /// The `gh pr merge` option maestro merges with.
 pub const MERGE_METHOD: &str = "--squash";
 
@@ -78,15 +121,24 @@ impl Client {
         Ok(Some(pr))
     }
 
+    /// Returns what the review page shows of the pull request at `url`.
+    pub fn detail(&self, deadline: Deadline, url: &str) -> Result<Detail> {
+        check_url(url)?;
+        let out = self.run(deadline, "", &["pr", "view", url, "--json", DETAIL_FIELDS])?;
+        gojson::decode(&out).map_err(|e| e.wrap("gh pr view: parse output"))
+    }
+
+    /// Returns the unified diff of the pull request at `url`. GitHub refuses a very large one.
+    pub fn diff(&self, deadline: Deadline, url: &str) -> Result<String> {
+        check_url(url)?;
+        let out = self.run(deadline, "", &["pr", "diff", url, "--color", "never"])?;
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
     /// Merges the pull request at `url` with [`MERGE_METHOD`]. A non-empty `head_oid` makes
     /// GitHub refuse the merge when the head moved past it.
     pub fn merge(&self, deadline: Deadline, dir: &str, url: &str, head_oid: &str) -> Result<()> {
-        if url.is_empty() || url.starts_with('-') {
-            return Err(Error::other(format!(
-                "gh: invalid pull request URL {}",
-                crate::error::quote(url)
-            )));
-        }
+        check_url(url)?;
         let mut args = vec!["pr", "merge", url, MERGE_METHOD];
         if !head_oid.is_empty() {
             args.extend(["--match-head-commit", head_oid]);
@@ -131,6 +183,17 @@ impl Client {
         }
         Err(failed(msg))
     }
+}
+
+/// Refuses a URL that gh would read as an option, or as "the pull request of this branch".
+fn check_url(url: &str) -> Result<()> {
+    if url.is_empty() || url.starts_with('-') {
+        return Err(Error::other(format!(
+            "gh: invalid pull request URL {}",
+            crate::error::quote(url)
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

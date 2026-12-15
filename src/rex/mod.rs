@@ -77,8 +77,15 @@ pub struct Tab {
     /// The window ID.
     pub id: String,
     pub label: String,
-    /// The block IDs, in the order rex lists them.
-    pub panes: Vec<String>,
+    /// The blocks, in the order rex lists them.
+    pub panes: Vec<TabPane>,
+}
+
+/// A Rex block, as its tab lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TabPane {
+    pub id: String,
+    pub label: String,
 }
 
 /// A Rex block, with the tab and session that hold it.
@@ -142,6 +149,8 @@ struct Layer {
 struct Block {
     #[serde(deserialize_with = "or_default")]
     block_id: String,
+    #[serde(deserialize_with = "or_default")]
+    label: String,
 }
 
 /// The `--json` output of `rex window new` and `rex split` (which has no `window_id`), and one
@@ -223,7 +232,10 @@ impl Client {
                     .layers
                     .into_iter()
                     .flat_map(|l| l.blocks)
-                    .map(|b| b.block_id)
+                    .map(|b| TabPane {
+                        id: b.block_id,
+                        label: b.label,
+                    })
                     .collect(),
             })
             .collect())
@@ -337,14 +349,28 @@ impl Client {
         Ok(owner)
     }
 
-    /// Opens a pane named `label` that runs `cmd`, on the right of `anchor`. Focus stays where it
-    /// was. Returns the new pane.
+    /// Returns the tab that holds the caller's pane, or `None` without a caller and when its pane is
+    /// gone.
+    pub fn caller_tab(&self, deadline: Deadline) -> Result<Option<Tab>> {
+        if self.caller.is_empty() {
+            return Ok(None);
+        }
+        // -s takes a pane ID too and names the session that holds it.
+        let tabs = self.tabs(deadline, &self.caller)?;
+        Ok(tabs
+            .into_iter()
+            .find(|tab| tab.panes.iter().any(|p| p.id == self.caller)))
+    }
+
+    /// Opens a pane named `label` that runs `cmd`, on the right of `anchor`. Focus goes to the new
+    /// pane when `focus` is set, and else stays where it was. Returns the new pane.
     pub fn split(
         &self,
         deadline: Deadline,
         anchor: &Pane,
         label: &str,
         cmd: &Command,
+        focus: bool,
     ) -> Result<Pane> {
         anchor.check_tab()?;
         check_id("pane", &anchor.id)?;
@@ -353,6 +379,7 @@ impl Client {
         }
         let argv = cmd.argv()?;
         let label = format!("--label={label}");
+        let focus = format!("--focus={focus}");
         let mut args = vec![
             "split",
             "-s",
@@ -360,7 +387,7 @@ impl Client {
             "-b",
             &anchor.id,
             "--split=right",
-            "--focus=false",
+            &focus,
             &label,
             "-c",
             &cmd.dir,
@@ -378,6 +405,26 @@ impl Client {
             }),
             _ => Err(Error::other("rex split: no block in output")),
         }
+    }
+
+    /// Makes the pane the one of its tab that takes the keys.
+    pub fn focus_pane(&self, deadline: Deadline, p: &Pane) -> Result<()> {
+        self.block(deadline, "focus", p)
+    }
+
+    /// Closes the pane. A pane that is already gone is not an error.
+    pub fn close_pane(&self, deadline: Deadline, p: &Pane) -> Result<()> {
+        match self.block(deadline, "close", p) {
+            Err(e) if !is_not_found(&e) => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    fn block(&self, deadline: Deadline, command: &str, p: &Pane) -> Result<()> {
+        check_id("session", &p.session)?;
+        check_id("pane", &p.id)?;
+        self.run(deadline, &["block", command, "-s", &p.session, &p.id])?;
+        Ok(())
     }
 
     /// Closes the pane's tab and every pane in it. A tab that is already gone is not an error.

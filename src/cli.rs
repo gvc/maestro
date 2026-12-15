@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use crate::claude::{self, Payload};
 use crate::error::{Error, ErrorKind, Result, quote};
+use crate::exec;
 use crate::launch::Launcher;
 use crate::store::{self, Config, Status, Store, valid_id};
 use crate::{gh, rex, tui, usage};
@@ -251,6 +252,8 @@ fn run_tui(
     };
     let mut launcher = Launcher::new(store.clone(), client, exe.to_string_lossy());
     launcher.gh = Some(gh::Client::default());
+    launcher.scena = find_program("scena");
+    launcher.terminal_browser = find_program("terminal-browser");
     launcher.user = user_name(getenv);
     let editor = getenv("EDITOR");
     let model = tui::Model::new(store, cfg, &editor, Some(Arc::new(launcher))).with_usage(
@@ -264,6 +267,12 @@ fn run_tui(
     let ran = tui::run(model, stdin, stdout);
     let _ = rex::clear_status(stdout);
     ran
+}
+
+/// Returns the absolute path of the program `name`, or `None` when `PATH` has none.
+fn find_program(name: &str) -> Option<String> {
+    let found = exec::look_path(name).ok()?;
+    exec::absolute(&found.to_string_lossy()).ok()
 }
 
 /// The login name that starts branch names: `$USER`, else the current user's.

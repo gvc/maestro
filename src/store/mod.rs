@@ -9,6 +9,7 @@ mod launch;
 mod moves;
 mod project;
 pub(crate) mod record;
+mod review;
 mod task;
 mod yaml;
 
@@ -31,6 +32,7 @@ pub use config::{
 pub use home::{HOME_ENV, home};
 pub(crate) use launch::launched_error;
 pub use launch::{Cleanup, LAUNCHES_DIR, Launch, PrPane, RexPane};
+pub use review::REVIEWS_DIR;
 pub use task::{ChecklistItem, Comment, Status, Task, parse, valid_id};
 
 use crate::error::{Error, ErrorKind, Result, quote};

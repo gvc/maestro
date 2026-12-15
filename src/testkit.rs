@@ -1,5 +1,5 @@
-//! A fake rex, a fake claude, a fake gh and real temporary git repositories. Tests never run the
-//! real rex, claude or gh. The scripts are the Go test kit's, byte for byte.
+//! A fake rex, a fake claude, a fake gh, fakes of other programs and real temporary git repositories. Tests never run the
+//! real rex, claude or gh. The scripts of those three are the Go test kit's, byte for byte.
 
 #![allow(
     dead_code,
@@ -131,6 +131,16 @@ if [ "$sub" = pr-view ]; then
 	printf 'no pull requests found for branch "%s"\n' "${3-}" >&2
 	exit 1
 fi
+"#;
+
+/// Logs each call next to itself as [`FAKE_GH`] does. It prints `out` when that file exists, and
+/// prints `err` and fails when that one does.
+const FAKE_TOOL: &str = r#"#!/bin/sh
+set -eu
+dir=$(dirname "$0")
+printf '%s\0' "$#" "$@" >>"$dir/calls"
+if [ -f "$dir/err" ]; then cat "$dir/err" >&2; exit 1; fi
+if [ -f "$dir/out" ]; then cat "$dir/out"; fi
 "#;
 
 /// Writes an executable `script` named `name` in a new temporary directory, and returns the
@@ -370,6 +380,36 @@ impl Gh {
                 dir: dir.to_owned(),
             })
             .collect()
+    }
+}
+
+/// A fake of a program that only gets arguments, such as scena or terminal-browser.
+pub struct Tool {
+    tmp: TempDir,
+    /// The absolute path of the fake.
+    pub path: String,
+}
+
+impl Tool {
+    /// Writes a fake of the program `name` into a temporary directory.
+    pub fn new(name: &str) -> Tool {
+        let (tmp, path) = script_dir(name, FAKE_TOOL);
+        Tool { tmp, path }
+    }
+
+    /// Makes every call print `stdout` and succeed.
+    pub fn reply(&self, stdout: &str) {
+        fs::write(self.tmp.path().join("out"), stdout).unwrap();
+    }
+
+    /// Makes every call print `stderr` and fail.
+    pub fn fail(&self, stderr: &str) {
+        fs::write(self.tmp.path().join("err"), stderr).unwrap();
+    }
+
+    /// Returns the arguments of every call so far.
+    pub fn calls(&self) -> Vec<Vec<String>> {
+        read_calls(self.tmp.path())
     }
 }
 

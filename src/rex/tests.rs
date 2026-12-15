@@ -98,6 +98,16 @@ fn path_of(dir: &TempDir) -> String {
     dir.path().to_str().unwrap().to_owned()
 }
 
+/// The panes with the given IDs, labelled as Rex labels a pane without a label of its own.
+fn shells(ids: &[&str]) -> Vec<TabPane> {
+    ids.iter()
+        .map(|&id| TabPane {
+            id: id.into(),
+            label: "shell".into(),
+        })
+        .collect()
+}
+
 /// The call that reads the owner of `pane`.
 fn size_call(pane: &str) -> Vec<String> {
     let call = format!(r#"{{"block_id":"{pane}","method":"size"}}"#);
@@ -131,7 +141,7 @@ fn test_tabs_parses_captured_output() {
         session: HOME_SESSION.into(),
         id: id.into(),
         label: label.into(),
-        panes: strings(&[pane]),
+        panes: shells(&[pane]),
     };
     assert_eq!(
         got,
@@ -162,7 +172,7 @@ fn test_tabs_parses_split_tab() {
             session: SPLIT_SESSION.into(),
             id: "window:01a213ef-72d1-71c9-aaa7-beb7b5931447".into(),
             label: "Window b5931447".into(),
-            panes: strings(&[
+            panes: shells(&[
                 "block:01a213ef-72b2-7b33-b5ca-53a2445bd35e",
                 "block:01a21d53-ddf0-7403-811b-ea09c49e66e6",
             ]),
@@ -457,6 +467,67 @@ fn test_focus_stops_when_tab_is_gone() {
     assert_eq!(f.calls().len(), 1);
 }
 
+#[test]
+fn test_split_with_focus() {
+    let f = Fake::new();
+    let tmp = tempfile::tempdir().unwrap();
+    f.reply(1, r#"{"block_ids":["block:pr"]}"#);
+    let anchor = pane("session:m", "window:w", "block:b");
+    f.c.split(CTX, &anchor, "PR #4", &claude(&path_of(&tmp)), true)
+        .unwrap();
+    assert!(f.calls()[0].contains(&"--focus=true".to_owned()));
+}
+
+#[test]
+fn test_caller_tab() {
+    let window = |id: &str, block: &str| {
+        format!(
+            r#"{{"window_id":"{id}","layers":[{{"blocks":[{{"block_id":"{block}","label":"shell"}}]}}]}}"#
+        )
+    };
+    let tabs = format!(
+        r#"{{"session_id":"session:m","windows":[{},{}]}}"#,
+        window("window:a", "block:other"),
+        window("window:b", "block:me")
+    );
+    let mut f = Fake::new();
+    assert_eq!(f.c.caller_tab(CTX).unwrap(), None);
+    assert!(f.calls().is_empty(), "asked rex without a caller");
+
+    f.c.caller = "block:me".into();
+    f.reply(1, &tabs);
+    let got = f.c.caller_tab(CTX).unwrap().unwrap();
+    f.want_calls(&[&["window", "ls", "-s", "block:me", "--json"]]);
+    assert_eq!(
+        (got.session.as_str(), got.id.as_str()),
+        ("session:m", "window:b")
+    );
+    assert_eq!(got.panes, shells(&["block:me"]));
+
+    f.fail(2, 3, "Error: session target \"block:me\" not found\n");
+    assert_eq!(f.c.caller_tab(CTX).unwrap(), None);
+}
+
+#[test]
+fn test_focus_and_close_pane() {
+    let f = Fake::new();
+    let p = pane("session:m", "window:w", "block:pr");
+    f.c.focus_pane(CTX, &p).unwrap();
+    f.c.close_pane(CTX, &p).unwrap();
+    f.want_calls(&[
+        &["block", "focus", "-s", "session:m", "block:pr"],
+        &["block", "close", "-s", "session:m", "block:pr"],
+    ]);
+    // A pane that is gone cannot get the focus, but it is closed.
+    for n in [3, 4] {
+        f.fail(n, 3, "Error: block target \"block:pr\" not found\n");
+    }
+    assert!(is_not_found(&f.c.focus_pane(CTX, &p).unwrap_err()));
+    f.c.close_pane(CTX, &p).unwrap();
+    f.fail(5, 1, "Error: cannot connect to the server\n");
+    assert!(f.c.close_pane(CTX, &p).is_err());
+}
+
 // go: internal/rex TestSplit
 #[test]
 fn test_split() {
@@ -474,7 +545,7 @@ fn test_split() {
         dir: dir.clone(),
         keep_open: false,
     };
-    let got = f.c.split(CTX, &anchor, "PR #4", &cmd).unwrap();
+    let got = f.c.split(CTX, &anchor, "PR #4", &cmd, false).unwrap();
     assert_eq!(got, pane("session:m", "window:w", "block:pr"));
     f.want_calls(&[&[
         "split",
@@ -514,7 +585,7 @@ fn test_keep_open() {
     let new = r#"{"session_id":"session:n","initial_windows":[{"window_id":"window:w","block_ids":["block:b"]}]}"#;
     f.reply(1, r#"{"block_ids":["block:pr"]}"#);
     let anchor = pane("session:m", "window:w", "block:b");
-    f.c.split(CTX, &anchor, "PR #4", &cmd).unwrap();
+    f.c.split(CTX, &anchor, "PR #4", &cmd, false).unwrap();
     f.reply(
         2,
         r#"{"sessions":[{"session_id":"session:m","label":"maestro"}]}"#,
@@ -689,18 +760,18 @@ fn test_invalid_input_calls_nothing() {
         ),
         (
             "split no anchor",
-            Box::new(|c| c.split(CTX, &Pane::default(), "PR", &cmd).is_err()),
+            Box::new(|c| c.split(CTX, &Pane::default(), "PR", &cmd, false).is_err()),
         ),
         (
             "split no pane ID",
             Box::new(|c| {
-                c.split(CTX, &pane("session:m", "window:w", ""), "PR", &cmd)
+                c.split(CTX, &pane("session:m", "window:w", ""), "PR", &cmd, false)
                     .is_err()
             }),
         ),
         (
             "split empty label",
-            Box::new(|c| c.split(CTX, &p, "", &cmd).is_err()),
+            Box::new(|c| c.split(CTX, &p, "", &cmd, false).is_err()),
         ),
         (
             "focus no tab",

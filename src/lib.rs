@@ -12,7 +12,9 @@ pub mod gh;
 mod gojson;
 mod gotime;
 pub mod launch;
+pub mod review;
 pub mod rex;
+pub mod scena;
 pub mod store;
 #[cfg(test)]
 mod testkit;

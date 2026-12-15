@@ -16,7 +16,8 @@ impl Launcher {
     /// writes its progress to the launch record after each step, so an interrupted cleanup
     /// resumes where it stopped:
     ///
-    /// 1. the Rex tab, closed with the agent and the PR pane in it, and the agent state file;
+    /// 1. the Rex tab, closed with the agent and the PR pane in it, the agent state file, and the
+    ///    review pane beside maestro with its page;
     /// 2. the worktree, removed only when git status shows no change. Else the worktree stays,
     ///    the record says why, and cleanup stops there without an error;
     /// 3. the branch, deleted only when its pull request is merged and holds the branch's last
@@ -56,6 +57,7 @@ impl Launcher {
                 self.rex.close_tab(deadline, &agent_pane(&rec.rex))?;
             }
             self.store.remove_agent(&p.name, id)?;
+            self.close_review(deadline, &p.name, id)?;
             c.tab_closed = true;
             progress(&c)?;
         }

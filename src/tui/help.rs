@@ -26,7 +26,7 @@ pub(super) static COLUMNS: [&[Section]; 2] = [
             ("N", "new project"),
             ("enter", "launch, focus or resume"),
             ("g", "launch, grill first"),
-            ("p", "open the PR pane"),
+            ("p", "show the PR here"),
             ("m", "merge the PR"),
             ("d", "mark done, or clean up"),
             ("b", "todo task to backlog"),

@@ -134,7 +134,7 @@ the file a new name.
 | `enter` | todo or backlog task | launch |
 | `enter` | launched task | focus its agent tab, or resume a stopped agent |
 | `g` | todo or backlog task | launch with an agent that grills you before it builds (see Grilling) |
-| `p` | launched task with a PR | open or focus the PR pane |
+| `p` | launched task with a PR | show the PR beside the task list: the summary and the diff (see Pull requests) |
 | `m`, then `y` | open, non-draft PR | squash-merge the PR |
 | `d`, then `y` | in-progress task | mark done and close its tab |
 | `d` | done task with a launch record | run its cleanup again |
@@ -200,9 +200,9 @@ the iPhone app, or the Rex app of another computer.
  Mac app ─────┘    (one computer)
 ```
 
-- `enter` and `p` show the agent's tab on the device you are using. maestro reads `REX_BLOCK`, its
-  own pane, and asks Rex for the pane's owner: the app whose size the pane uses. An app takes the
-  pane when it shows the pane and you work in it.
+- `enter` shows the agent's tab on the device you are using. maestro reads `REX_BLOCK`, its own
+  pane, and asks Rex for the pane's owner: the app whose size the pane uses. An app takes the pane
+  when it shows the pane and you work in it.
 - That app needs Remote Control on. Otherwise focus fails with Rex's message, such as `Rex for iOS
   is not accepting actions`.
 - With no owner, or outside Rex (as over SSH), maestro asks Rex's default app. Rex has a default
@@ -263,6 +263,7 @@ maestro comment "$id" "Found while testing the signup page."
   config.yml
   projects/<project>/<ID>.md      task files
   launches/<project>/<ID>.json    one launch record per launched task
+  reviews/<project>/<ID>.html     the page that `p` shows, until cleanup
   agents/<project>/<ID>.json      agent state, written by the hook
 ```
 
@@ -314,8 +315,8 @@ on this branch, open a PR only when asked for new work and at most one, answer a
 without a PR as an HTML page, show pages for review with scena (a Claude artifact without scena),
 open web pages with terminal-browser (the default browser without it), keep the task ID and maestro
 out of commits and the PR, run `maestro waiting` before ending a turn with a question for the user,
-tick items with `maestro check`, and comment the PR link with `maestro comment`. A launch with `g`
-adds the grilling rules (below).
+tick items with `maestro check`, and comment the PR link and a short summary with `maestro comment`.
+A launch with `g` adds the grilling rules (below).
 
 ### Grilling
 
@@ -371,9 +372,42 @@ drops out first, then the date, then the state.
 - The TUI looks up each launched task's PR with `gh pr view <branch>` in its worktree: at first
   sight, every 30 seconds, and as soon as the agent turns ready.
 - When the agent is ready and the PR is open, maestro splits the agent's pane to the right and runs
-  `gh pr view <url> --comments` there. It does this once per PR. `p` brings the pane back.
+  `gh pr view <url> --comments` there. It does this once per PR.
+- `p` shows the PR beside the task list (below).
 - `m` `y` merges with `gh pr merge <url> --squash --match-head-commit <head>`. A push after the last
   check makes GitHub refuse the merge, and the next check shows the new head.
+
+`p` splits maestro's own pane to the right and shows the PR there. You stay in maestro's tab, and
+the agent does not have to run.
+
+```
+ ┌ maestro's tab ─────────────┬──────────────────────────────┐
+ │ ◐ In progress 1            │ #12 · open · dev/fix → main  │
+ │ › MAE-2  ✓ ready  Fix the… │ Fix the login redirect       │
+ │                            │ In short: …                  │
+ │                            │ ▸ Description                │
+ │                            │ src/auth.rs +40 −2           │
+ │                            │ ▾ src/auth.rs  (the diff)    │
+ └────────────────────────────┴──────────────────────────────┘
+```
+
+1. maestro reads the PR and its diff with `gh` and writes the page
+   `~/.maestro/reviews/<project>/<ID>.html`.
+2. `scena open` takes the page, and `terminal-browser open` shows it in the new pane. The pane gets
+   the keys, so you can scroll at once. Until it opens, the details say `loading the diff`.
+
+- "In short" holds the task's comments that name the PR's URL, oldest first. The launch prompt asks
+  the agent for such a comment when it opens the PR and after each later push. Without one, the
+  page opens the PR's description instead.
+- Each file folds. Lock files and files with more than 500 changed lines start folded.
+- `p` on the same PR focuses its pane and updates the page in place. `p` on another PR replaces the
+  pane. maestro knows the pane by its label, `PR #<number> · <ID>`, so it finds it after a restart.
+- You can comment on the page in scena, which keeps the comments when the page changes. maestro does
+  not pass them to the agent.
+- Without `scena`, terminal-browser opens the page itself, in a new pane each time. Without
+  `terminal-browser`, the pane runs `gh pr view <url> --comments`. maestro looks for both in `PATH`
+  when it starts.
+- Outside Rex maestro has no pane to split, so `p` opens or focuses the pane beside the agent.
 
 ### Moving a task to another project
 
@@ -396,7 +430,8 @@ The TUI then selects the moved task. With a project filter on, the filter follow
 A task becomes done when a PR check returns merged, on `d` `y`, or on `maestro done`. The TUI then
 cleans it up, saving progress in the launch record after each step:
 
-1. Close the Rex tab (this ends the agent) and remove the agent state file.
+1. Close the Rex tab (this ends the agent), remove the agent state file, and close the PR's pane
+   beside maestro with its page.
 2. Remove the worktree, but only when `git status --porcelain` is empty. Otherwise the worktree
    stays, the reason (`uncommitted changes in N files`) shows on the task, and cleanup stops there.
    Commit or discard, then press `d` to finish.
@@ -561,6 +596,14 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
 - An empty `.claude/worktrees/` folder stays in the repo (ignored).
 - `/clear` inside an agent starts a new Claude session; resume reopens the session in the record.
 - Resume does not close an old tab that still holds the PR pane.
+- GitHub gives no diff of more than 20,000 lines. The page then shows the error in place of the
+  diff.
+- The page cuts a file's diff at 512 KiB of HTML, and all diffs at 4 MiB, because scena takes pages
+  of up to 5 MiB. It says how many lines are missing.
+- The page has no clickable links to GitHub, because scena refuses a page that links outside itself.
+  It shows addresses as text.
+- scena keeps its copy of a page after cleanup deletes maestro's. scena 0.7.0 has no command that
+  deletes a review.
 - Grilling has been seen live only up to the agent's first questions, with the task shown as
   `◆ waiting`. No live run has reached a confirmed record or the build that follows it.
 - The grilling record is a comment, and its build steps stay in it. They are not checklist items
@@ -613,8 +656,8 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
   styles and cursor. It builds the Go binary from `c0de052`, so it needs Go and that commit. It is
   not part of `cargo test`. It reports every screen with task rows as different, because the Go
   version shows the agent state after the project.
-- Tests never run the real `rex`, `claude` or `gh`. Scripts stand in for them, next to real temporary
-  git repositories.
+- Tests never run the real `rex`, `claude`, `gh`, `scena` or `terminal-browser`. Scripts stand in for
+  them, next to real temporary git repositories.
 - Commands run on threads and send their results as messages over a channel to one loop, which also
   handles keys and timers. There is no async runtime: the work is subprocesses and file access that
   block, so a runtime would add async signatures for no gain. The TUI keeps Bubble Tea's shape of
@@ -678,6 +721,16 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
   the default browser. With both commands, `scena open --no-browser --json <file>` prints the
   review's `launcher_url`, and the agent opens that link with terminal-browser. `scena open` alone
   would start the desktop browser.
+- `p` opens the PR in maestro's tab because you review and merge from the task list. It used to
+  switch to the agent's tab, and you had to find your way back for each PR.
+- The text above the diff is the comment that the agent writes when it opens the PR. The agent knows
+  why it made the change, and the comment is ready when you press `p`. A summary from a new model
+  call would cost tokens and a wait on each press.
+- maestro turns the diff into HTML itself, because scena shows pages and does not make them.
+  `pulldown-cmark` reads the Markdown of comments and descriptions. maestro drops their HTML tags but
+  keeps placeholders such as `<ID>` as text.
+- The pane beside the agent still opens on its own and runs `gh pr view`, which also shows the
+  review comments from GitHub.
 - Merges are squash merges, so each task lands on `main` as one commit.
 - Only todo and backlog tasks without a launch record move between projects. A launched task's
   worktree, branch, launch record and agent state hang on its ID and its project's repo, and a

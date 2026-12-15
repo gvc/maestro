@@ -364,9 +364,7 @@ impl Model {
             }
             let pr = self.prs.get(&k).and_then(|s| s.pr.as_ref());
             if let Some(pr) = pr.filter(|_| launched && !done) {
-                if stopped.is_none() {
-                    keys.push("p pr".into());
-                }
+                keys.push("p pr".into());
                 if pr.state == gh::STATE_OPEN && !pr.is_draft && !self.merging.contains(&k) {
                     keys.push("m merge".into());
                 }
@@ -481,8 +479,8 @@ impl Model {
     }
 
     /// Shows where the task's work is: not launched, its branch, its pull request with number,
-    /// state and URL, what is left of a stopped agent's worktree, or, for a done task, how its
-    /// cleanup goes.
+    /// state and URL, that the diff loads, what is left of a stopped agent's worktree, or, for a
+    /// done task, how its cleanup goes.
     fn work_line(&self, t: &Task) -> Line<'static> {
         let th = &self.theme;
         let k = key_of(t);
@@ -509,6 +507,13 @@ impl Model {
             return note("cleanup pending");
         }
         let state = self.prs.get(&k);
+        if self.showing.contains(&k)
+            && let Some(pr) = state.and_then(|s| s.pr.as_ref())
+        {
+            let loading = span("loading the diff", th.muted);
+            let number = span(format!("PR #{}", pr.number), th.text);
+            return Line::from(vec![number, sep, loading]);
+        }
         if let Some(check) = self.checks.get(&k)
             && check.pane == rec.rex
             && let Some(err) = &check.err

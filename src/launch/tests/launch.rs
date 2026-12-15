@@ -665,6 +665,7 @@ Work rules:
 - When you finish a checklist item, tick it: '/opt/maestro tools/maestro' check MAE-12 <item number>
 - When the pull request is open, comment a short summary with its link: '/opt/maestro tools/maestro' comment MAE-12 "<summary and link>"
   (or pipe the text into '/opt/maestro tools/maestro' comment MAE-12)
+  The user reads this summary above the diff. Say what changes, why, and what to check first. After a later push, comment what it changes, with the link again.
 "#;
     assert_eq!(got, want);
 

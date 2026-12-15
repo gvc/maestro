@@ -27,6 +27,7 @@ const LAUNCH_TIMEOUT: Duration = Duration::from_secs(120);
 const FOCUS_TIMEOUT: Duration = Duration::from_secs(15);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 const PR_TIMEOUT: Duration = Duration::from_secs(30);
+const SHOW_TIMEOUT: Duration = Duration::from_secs(60);
 const MERGE_TIMEOUT: Duration = Duration::from_secs(60);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -401,22 +402,26 @@ impl Model {
         None
     }
 
-    /// Opens, or focuses, the PR pane of the selected task.
-    pub(crate) fn open_pr_selected(&mut self) -> Vec<Cmd> {
+    /// Shows the PR of the selected task beside the list.
+    pub(crate) fn show_pr_selected(&mut self) -> Vec<Cmd> {
         if self.launcher.is_none() {
             return Vec::new();
         }
         let Some((k, rec, pr)) = self.selected_pr() else {
             return Vec::new();
         };
-        if self.stopped(&k).is_some() {
-            self.action_err = Some(format!(
-                "{}: its agent is stopped: enter resumes it",
-                rec.id
-            ));
+        let Some(launcher) = self.launcher.clone().filter(|_| !self.showing.contains(&k)) else {
             return Vec::new();
-        }
-        self.open_pr(rec, pr)
+        };
+        self.showing.push(k.clone());
+        vec![Cmd::run(move || {
+            let shown = launcher.show_pr(Deadline::after(SHOW_TIMEOUT), &rec, &pr);
+            wrote(Wrote {
+                err: shown.err().map(|e| format!("PR pane {}: {e}", rec.id)),
+                shown: Some(k),
+                ..Wrote::default()
+            })
+        })]
     }
 
     /// Opens the merge question for the selected task's open PR.

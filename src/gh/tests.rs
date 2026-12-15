@@ -52,6 +52,48 @@ fn test_pr_for_branch_no_pr() {
     );
 }
 
+#[test]
+fn detail_and_diff_take_the_url_alone() {
+    const URL: &str = "https://github.com/o/r/pull/12";
+    let (c, f, _tmp, _) = new_client();
+    f.reply(
+        "pr-view",
+        r#"{"number":12,"state":"OPEN","url":"https://github.com/o/r/pull/12","title":"Fix it","body":"Why.","author":{"login":"dev"},"baseRefName":"main","headRefName":"dev/fix","additions":3,"deletions":1,"changedFiles":2}"#,
+    );
+    f.reply("pr-diff", "diff --git a/x b/x\n");
+    let want = Detail {
+        number: 12,
+        state: STATE_OPEN.into(),
+        url: URL.into(),
+        title: "Fix it".into(),
+        body: "Why.".into(),
+        is_draft: false,
+        author: Author {
+            login: "dev".into(),
+        },
+        base_ref_name: "main".into(),
+        head_ref_name: "dev/fix".into(),
+        additions: 3,
+        deletions: 1,
+        changed_files: 2,
+    };
+    assert_eq!(c.detail(CTX, URL).unwrap(), want);
+    assert_eq!(c.diff(CTX, URL).unwrap(), "diff --git a/x b/x\n");
+    let calls = f.calls();
+    assert_eq!(calls[0].args[..4], ["pr", "view", URL, "--json"]);
+    assert_eq!(calls[1].args, ["pr", "diff", URL, "--color", "never"]);
+
+    f.fail("pr-diff", 1, "could not find pull request diff: HTTP 406\n");
+    assert_eq!(
+        c.diff(CTX, URL).unwrap_err().to_string(),
+        "gh pr diff: could not find pull request diff: HTTP 406"
+    );
+    for url in ["", "--web"] {
+        assert!(c.detail(CTX, url).is_err() && c.diff(CTX, url).is_err());
+    }
+    assert_eq!(f.calls().len(), 3, "gh ran without a URL");
+}
+
 // go: internal/gh TestPRForBranchOpenAndMerged
 #[test]
 fn test_pr_for_branch_open_and_merged() {

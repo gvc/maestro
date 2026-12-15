@@ -66,6 +66,7 @@ pub trait Launcher: Send + Sync {
     fn resume(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch>;
     fn pr(&self, deadline: Deadline, rec: &Launch) -> Result<Option<gh::Pr>>;
     fn open_pr(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()>;
+    fn show_pr(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()>;
     fn merge(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()>;
     fn cleanup(&self, deadline: Deadline, p: &Project, id: &str) -> Result<()>;
 }
@@ -91,6 +92,9 @@ impl Launcher for launch::Launcher {
     }
     fn open_pr(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()> {
         self.open_pr(deadline, rec, pr)
+    }
+    fn show_pr(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()> {
+        self.show_pr(deadline, rec, pr)
     }
     fn merge(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()> {
         self.merge(deadline, rec, pr)
@@ -160,6 +164,8 @@ pub struct Wrote {
     pub(crate) launch: Option<model::TaskKey>,
     /// The task whose resume ran.
     pub(crate) resume: Option<model::TaskKey>,
+    /// The task whose PR was asked to show beside the list.
+    pub(crate) shown: Option<model::TaskKey>,
     /// The task whose PR merge ran.
     pub(crate) merged: Option<model::TaskKey>,
     /// The task whose cleanup ran, and its error: it shows in the work line, not the error line.
