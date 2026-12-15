@@ -162,6 +162,64 @@ fn review_needs_a_launched_task() {
     }
 }
 
+#[test]
+fn open_needs_a_link_to_a_launched_task() {
+    let e = new_env();
+    let task = e.create("maestro", "MAE", "Task");
+    let link = format!("maestro://task/{}", task.id);
+    for (args, want_code, want) in [
+        (&["open"][..], 2, "maestro: open needs exactly one URL\n"),
+        (
+            &["open", &link, &link],
+            2,
+            "maestro: open needs exactly one URL\n",
+        ),
+        (
+            &["open", "MAE-1"],
+            2,
+            "maestro: \"MAE-1\" is not a maestro://task/<ID> URL\n",
+        ),
+        (
+            &["open", "https://task/MAE-1"],
+            2,
+            "maestro: \"https://task/MAE-1\" is not a maestro://task/<ID> URL\n",
+        ),
+        (
+            &["open", "maestro://session/MAE-1"],
+            2,
+            "maestro: \"maestro://session/MAE-1\" is not a maestro://task/<ID> URL\n",
+        ),
+        (
+            &["open", "maestro://task/mae-1"],
+            2,
+            "maestro: \"maestro://task/mae-1\" is not a maestro://task/<ID> URL\n",
+        ),
+        (
+            &["open", "maestro://task/MAE-1?x=1"],
+            2,
+            "maestro: \"maestro://task/MAE-1?x=1\" is not a maestro://task/<ID> URL\n",
+        ),
+        (
+            &["open", "maestro://task/MAE-99"],
+            1,
+            "maestro: unknown task MAE-99\n",
+        ),
+        (&["open", &link], 1, "maestro: MAE-1 is not launched\n"),
+        // The scheme is not case sensitive, and a trailing slash is allowed.
+        (
+            &["open", "MAESTRO://task/MAE-1/"],
+            1,
+            "maestro: MAE-1 is not launched\n",
+        ),
+    ] {
+        let (code, out, err_out) = e.run("", args);
+        assert!(
+            code == want_code && out.is_empty() && err_out.starts_with(want),
+            "{args:?}: exit {code}, stdout {out:?}, stderr {err_out:?}"
+        );
+    }
+}
+
 // go: internal/cli TestParallelCommentsOnTwoTasks
 #[test]
 fn test_parallel_comments_on_two_tasks() {

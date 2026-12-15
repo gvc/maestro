@@ -23,6 +23,7 @@ pub const USAGE_TEXT: &str = "usage:
   maestro check <ID> <N>           tick checklist item N of the task
   maestro done <ID>                mark the task done; the TUI then closes its tab and removes its worktree
   maestro review <ID>              make the review page of the task's PR, so that it is ready to show
+  maestro open <URL>               show the agent tab of the task in a maestro://task/<ID> link
   maestro waiting <ID>             show the task's agent as waiting for the user when its turn ends
   maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
 ";
@@ -34,6 +35,12 @@ const EXIT_USAGE: i32 = 2;
 
 /// How long `maestro review` may take: three calls of gh and one of scena.
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// How long `maestro open` may take to show a tab.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The URL scheme that the maestro app bundle registers (see the Makefile).
+const URL_SCHEME: &str = "maestro";
 
 /// Why a command failed.
 enum Failure {
@@ -168,15 +175,19 @@ fn run(
                 return Err(Failure::Usage("review needs exactly one task ID".into()));
             };
             let store = open_store(getenv)?;
-            let task = store.get(id)?;
-            let rec = match store.get_launch(&task.project, id) {
-                Err(err) if err.kind() == ErrorKind::NotExist => {
-                    return Err(Error::other(format!("{id} is not launched")).into());
-                }
-                rec => rec?,
-            };
+            let rec = launched(&store, id)?;
             let launcher = new_launcher(store, rex::Client::default(), getenv)?;
             Ok(launcher.prepare_review(Deadline::after(REVIEW_TIMEOUT), &rec)?)
+        }
+        "open" => {
+            let &[url] = rest else {
+                return Err(Failure::Usage("open needs exactly one URL".into()));
+            };
+            let id = task_in_url(url)?;
+            let store = open_store(getenv)?;
+            let rec = launched(&store, id)?;
+            let launcher = new_launcher(store, rex::Client::default(), getenv)?;
+            Ok(launcher.focus(Deadline::after(OPEN_TIMEOUT), &rec)?)
         }
         "waiting" => {
             let &[id] = rest else {
@@ -187,6 +198,41 @@ fn run(
         "hook" => Ok(run_hook(rest, stdin, getenv)?),
         _ => Err(Failure::Usage(format!("unknown command {}", quote(cmd)))),
     }
+}
+
+/// Returns the launch record of task `id`, or an error when the task does not exist or has not
+/// been launched.
+fn launched(store: &Store, id: &str) -> Result<store::Launch> {
+    let task = store.get(id)?;
+    match store.get_launch(&task.project, id) {
+        Err(err) if err.kind() == ErrorKind::NotExist => {
+            Err(Error::other(format!("{id} is not launched")))
+        }
+        rec => rec,
+    }
+}
+
+/// Returns the task ID in a `maestro://task/<ID>` URL. The scheme is not case sensitive. A
+/// trailing slash is allowed. A query or a fragment is not.
+fn task_in_url(url: &str) -> Result<&str, Failure> {
+    let wrong = || {
+        Failure::Usage(format!(
+            "{} is not a {URL_SCHEME}://task/<ID> URL",
+            quote(url)
+        ))
+    };
+    let (scheme, rest) = url.split_once("://").ok_or_else(wrong)?;
+    if !scheme.eq_ignore_ascii_case(URL_SCHEME) {
+        return Err(wrong());
+    }
+    let id = rest
+        .strip_prefix("task/")
+        .ok_or_else(wrong)?
+        .trim_end_matches('/');
+    if !valid_id(id) {
+        return Err(wrong());
+    }
+    Ok(id)
 }
 
 /// Reads the text of a `what`, such as a comment, from stdin to its end.
