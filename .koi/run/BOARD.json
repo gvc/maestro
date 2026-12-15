@@ -94,8 +94,8 @@
     {
       "id": "P15",
       "title": "Stats view",
-      "status": "todo",
-      "description": "depends_on: P14. Goal: the Stats view renders like Go. Port `internal/tui/stats.go`: reads on open and every 10 s, project and config rows, filter splits, Total row, column drops (Input, Sessions, Cache write, Cache read, Output), count and cost formats with `≥`, unpriced models line, scrolling, detail lines. Tests: port `stats_test.go` (11). Remove the Stats golden states from pending. Acceptance: bar green; 11 ledger lines leave pending."
+      "status": "done",
+      "description": "Stats view added; 11 tests ported; stats screens match."
     },
     {
       "id": "P16",

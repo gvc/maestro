@@ -214,11 +214,16 @@ pub(super) struct PrModel {
 }
 
 /// Sizes the model, runs its first read and everything it starts.
-pub(super) fn start_pr(mut m: Model) -> PrModel {
+pub(super) fn start_pr(m: Model) -> PrModel {
+    start_pr_at(m, 80, 24)
+}
+
+/// [`start_pr`] at the given screen size.
+pub(super) fn start_pr_at(mut m: Model, width: u16, height: u16) -> PrModel {
     let clock = Arc::new(Mutex::new(fixed_now()));
     let now = clock.clone();
     m.now = Arc::new(move || now.lock().unwrap().clone());
-    m.update(Msg::Size(80, 24));
+    m.update(Msg::Size(width, height));
     let cmds = m.init();
     run(&mut m, cmds, true);
     PrModel { m, clock }

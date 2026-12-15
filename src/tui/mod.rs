@@ -14,6 +14,7 @@ mod input;
 mod key;
 mod model;
 mod run;
+mod stats;
 mod text;
 mod theme;
 mod view;
@@ -121,6 +122,11 @@ pub enum Msg {
     Prs(Vec<(model::TaskKey, PrState)>),
     /// The spinner timer fired.
     Spin,
+    /// The result of one read of the stats: the reports by Claude config folder, and the error.
+    Stats(
+        std::collections::BTreeMap<String, usage::Report>,
+        Option<String>,
+    ),
 }
 
 /// The result of one store read: tasks, agent states and launch records.

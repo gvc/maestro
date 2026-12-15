@@ -145,6 +145,9 @@ pub struct Model {
     /// with its error. A task in `cleanups` is not cleaned up again on its own: d tries again.
     pub(crate) cleaning: Vec<TaskKey>,
     pub(crate) cleanups: HashMap<TaskKey, Option<String>>,
+    /// The reader of the Stats view, and the last read.
+    pub(crate) usage: Option<super::stats::UsageSource>,
+    pub(crate) stats: super::stats::StatsState,
     pub(crate) load_err: Option<String>,
     pub(crate) loaded: bool,
     /// Counts finished writes. A read requested before the last write finished is stale and
@@ -207,6 +210,8 @@ impl Model {
             confirm: None,
             cleaning: Vec::new(),
             cleanups: HashMap::new(),
+            usage: None,
+            stats: Default::default(),
             load_err: None,
             loaded: false,
             generation: 0,
@@ -294,11 +299,16 @@ impl Model {
                     cmds.extend(self.check_prs());
                     cmds.extend(self.check_agents());
                     cmds.extend(self.start_cleanups());
+                    cmds.extend(self.read_stats());
                 }
             }
             Msg::Checks(results) => cmds = self.checked(results),
             Msg::Prs(results) => cmds = self.pr_checked(results),
             Msg::Spin => cmds = self.turn(),
+            Msg::Stats(reports, err) => {
+                (self.stats.reports, self.stats.err) = (reports, err);
+                (self.stats.reading, self.stats.read) = (false, true);
+            }
             Msg::Wrote(wrote) => {
                 self.wrote(*wrote);
                 cmds.push(self.load(false));
@@ -345,6 +355,7 @@ impl Model {
                 self.config = wrote.config;
                 self.filter = project;
                 self.offset = 0;
+                self.stats.at = None;
             }
             None => {
                 self.form = Form::default();
@@ -423,6 +434,7 @@ impl Model {
                 if let Some(i) = VIEWS.iter().position(|v| v.key == name) {
                     self.set_view(i);
                 }
+                return self.read_stats().into_iter().collect();
             }
         }
         Vec::new()
@@ -703,7 +715,9 @@ impl Model {
         }
         let height = self.list_height();
         if VIEWS[self.view].stats {
-            self.offset = 0;
+            let (width, _) = self.size();
+            let last = self.stats_lines(width).len().saturating_sub(height);
+            self.offset = self.offset.min(last);
             return;
         }
         let mut line = None;

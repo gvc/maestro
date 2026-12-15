@@ -1,5 +1,8 @@
 //! Ports of `internal/tui/help_test.go`.
 
+use std::sync::Arc;
+
+use super::stats::{FakeUsage, open_stats, stats_reports};
 use super::*;
 use crate::tui::form::TASK_TITLE;
 use crate::tui::help::COLUMNS;
@@ -153,14 +156,13 @@ fn test_question_mark_types_in_form() {
 // go: internal/tui TestKeyHelpFromTheStatsView
 #[test]
 fn test_key_help_from_the_stats_view() {
-    let (_dir, s, cfg) = fixture();
-    let mut m = open(&s, &cfg, 80, 24);
-    press(&mut m, &["4"]);
-    let stats_hints = screen(&m)[1].clone();
-    press(&mut m, &["?"]);
-    assert_eq!(screen(&m)[1], "keys · esc close");
-    assert!(is_help_title(&screen(&m)[2]));
-    check_widths(&m, 80, 24);
-    press(&mut m, &["esc"]);
-    assert_eq!(screen(&m)[1], stats_hints);
+    let f = Arc::new(FakeUsage::new(stats_reports()));
+    let mut p = open_stats(&f, 80, 24);
+    let stats_hints = screen(&p.m)[1].clone();
+    p.press("?");
+    assert_eq!(screen(&p.m)[1], "keys · esc close");
+    assert!(is_help_title(&screen(&p.m)[2]));
+    check_widths(&p.m, 80, 24);
+    p.press("esc");
+    assert_eq!(screen(&p.m)[1], stats_hints);
 }

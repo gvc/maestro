@@ -13,6 +13,7 @@ mod pr;
 mod project;
 mod recover;
 mod spinner;
+mod stats;
 mod theme;
 mod write;
 
