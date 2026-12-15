@@ -31,13 +31,17 @@ fn g_shows_only_in_projects_with_the_grilling_skill() {
         hints(&p.m),
         "/ project  ↑↓ select  n new  enter launch  b backlog  P move  e edit  q quit"
     );
+    // There g does nothing and says nothing.
+    let before = screen(&p.m);
     press_run(&mut p.m, "g");
-    assert_eq!(
-        err_line(&p.m),
-        "error: MAE-1: to use g, install the grilling skill for maestro"
-    );
+    assert_eq!(screen(&p.m), before);
     assert!(f.calls().grilled.is_empty());
     assert!(p.m.launching.is_empty());
+
+    // The key help lists every key, g too.
+    press(&mut p.m, &["?"]);
+    index_of(&screen(&p.m), "launch, grill first");
+    press(&mut p.m, &["?"]);
 
     press(&mut p.m, &["down"]); // WOR-1, todo
     assert!(

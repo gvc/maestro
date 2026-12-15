@@ -194,8 +194,10 @@ impl Model {
             ));
             return Vec::new();
         };
-        if grill && let Some(refusal) = self.grill_refusal(&project) {
-            self.action_err = Some(format!("{}: {refusal}", t.id));
+        if grill && !self.can_grill(&project) {
+            self.action_err = self
+                .grill_problem(&project)
+                .map(|problem| format!("{}: {problem}", t.id));
             return Vec::new();
         }
         self.launching.push(k.clone());
@@ -436,21 +438,23 @@ impl Model {
 
     /// Whether g launches the tasks of `p`: the last check found the grilling skill.
     pub(crate) fn can_grill(&self, p: &Project) -> bool {
-        self.grill_refusal(p).is_none()
+        self.grill_found(p) == Some(&Ok(true))
     }
 
-    /// Why g does not launch the tasks of `p`, or `None` when it does.
-    fn grill_refusal(&self, p: &Project) -> Option<String> {
-        let check = self.grilling.get(&p.name).filter(|c| c.covers(p));
-        match check.map(|c| &c.found) {
-            Some(Ok(true)) => None,
-            Some(Ok(false)) => Some(format!(
-                "to use g, install the grilling skill for {}",
-                p.name
-            )),
+    /// Why maestro does not know whether the agents of `p` have the grilling skill. It is `None`
+    /// when they have none: g then does nothing.
+    fn grill_problem(&self, p: &Project) -> Option<String> {
+        match self.grill_found(p) {
+            Some(Ok(_)) => None,
             Some(Err(e)) => Some(format!("look for the grilling skill: {e}")),
             None => Some("still looking for the grilling skill: try g again".into()),
         }
+    }
+
+    /// What the last check of `p` found, or `None` before the first one that covers it.
+    fn grill_found(&self, p: &Project) -> Option<&Result<bool, String>> {
+        let check = self.grilling.get(&p.name).filter(|c| c.covers(p));
+        check.map(|c| &c.found)
     }
 
     /// Takes the results of a round of agent checks.

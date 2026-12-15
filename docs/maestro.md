@@ -428,7 +428,7 @@ The rules are fixed text in `src/launch/prompt.rs`. junji's `plan` stays a separ
 inside a task when the work needs phases. maestro does not read `.koi/`.
 
 `g` works only in a project whose agents have a skill named `grilling`. In other projects the hints
-row leaves it out, and the key shows an error that says why. maestro looks in this order:
+row leaves it out and the key does nothing. `?` always lists it. maestro looks in this order:
 
 1. `.claude/skills/grilling/` in the project's repo.
 2. `skills/grilling/` in the project's Claude config folder: its `claude_config_dir`, else
@@ -438,7 +438,8 @@ row leaves it out, and the key shows an error that says why. maestro looks in th
    maestro reads each plugin's `skills/` folder and the `skills` paths of its `plugin.json`.
 
 The TUI looks when it starts, when the repo or the Claude config folder of a project changes, and
-every 5 minutes. The first look takes about a second, and `g` appears when it ends.
+every 5 minutes. The first look takes about a second, and `g` appears when it ends. While the first
+look runs, or after a look that failed, the key shows a message that says so.
 
 ### Agent state
 
