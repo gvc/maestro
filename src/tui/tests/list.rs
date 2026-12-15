@@ -273,6 +273,7 @@ fn test_refresh_when_selected_task_leaves() {
     press(&mut m, &["down"]);
     s.set_status("MAE-2", Status::Backlog).unwrap();
     refresh(&mut m);
+    finish(&mut m); // MAE-2 flies to the Backlog tab
     assert!(
         selected_line(&m).contains("MAE-3"),
         "want MAE-3 at the same index"

@@ -1,6 +1,7 @@
 //! Helpers for the TUI tests, as `internal/tui/model_test.go` has them.
 
 mod agent;
+mod anim;
 mod done;
 mod golden;
 mod help;
@@ -145,8 +146,14 @@ pub(super) fn type_text(m: &mut Model, s: &str) {
 /// Runs `cmds`, and the commands that follow each message, until none is left. With `timer`
 /// false, a refresh-timer read fails the test; with `timer` true, a timer that fires is dropped.
 pub(super) fn run(m: &mut Model, cmds: Vec<Cmd>, timer: bool) {
+    run_frames(m, cmds, timer, true);
+}
+
+/// [`run`]. With `play` false, the frame timer is dropped, so an animation stays at its first
+/// frame; with `play` true, the first frame plays the rest of it at once.
+pub(super) fn run_frames(m: &mut Model, cmds: Vec<Cmd>, timer: bool, play: bool) {
     let mut queue = std::collections::VecDeque::from(cmds);
-    for _ in 0..100 {
+    for _ in 0..500 {
         let Some(cmd) = queue.pop_front() else {
             return;
         };
@@ -161,6 +168,12 @@ pub(super) fn run(m: &mut Model, cmds: Vec<Cmd>, timer: bool) {
                 continue;
             }
             Cmd::After(_, msg) => msg,
+            Cmd::Frame => {
+                while play && m.animating() {
+                    m.update(Msg::Frame);
+                }
+                continue;
+            }
             Cmd::Quit | Cmd::QueryBackground => continue,
         };
         queue.extend(m.update(msg));
@@ -182,6 +195,13 @@ pub(super) fn refresh(m: &mut Model) {
     };
     let next = m.update(load());
     assert!(!next.is_empty(), "load did not schedule the next tick");
+}
+
+/// Plays the animations to their end.
+pub(super) fn finish(m: &mut Model) {
+    while m.animating() {
+        m.update(Msg::Frame);
+    }
 }
 
 /// The one screen line that starts with the selection marker.

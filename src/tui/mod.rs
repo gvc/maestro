@@ -7,6 +7,7 @@
 //! result comes back as another message. [`run`] is the loop that does that on a terminal.
 
 mod actions;
+mod anim;
 mod form;
 mod fuzzy;
 mod help;
@@ -122,6 +123,8 @@ pub enum Msg {
     Prs(Vec<(model::TaskKey, PrState)>),
     /// The spinner timer fired.
     Spin,
+    /// The animation timer fired: the animations move one frame on.
+    Frame,
     /// The result of one read of the stats: the reports by Claude config folder, and the error.
     Stats(
         std::collections::BTreeMap<String, usage::Report>,
@@ -171,6 +174,8 @@ pub enum Cmd {
     Run(Box<dyn FnOnce() -> Msg + Send>),
     /// Send the message after the time.
     After(Duration, Msg),
+    /// Send [`Msg::Frame`] at the next frame boundary of the clock.
+    Frame,
     /// Ask the terminal for its background color.
     QueryBackground,
     /// Give the terminal to the program until it exits, then send the message the function makes

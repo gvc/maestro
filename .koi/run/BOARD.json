@@ -100,8 +100,8 @@
     {
       "id": "P16",
       "title": "Animations",
-      "status": "todo",
-      "description": "depends_on: P15. Goal: flights, lights and fades match Go frame for frame. Port `internal/tui/anim.go`: tab and row motions (frames from durations at 60 fps), targets, flights drawn over the finished buffer, sine ease and cell rounding, lit tab / row in badge then tab look, new-task flight from the form line, no animation for out-of-sight or closed-TUI moves, frame timer only while animating. Tests: port `anim_test.go` (13). Acceptance: bar green; 13 ledger lines leave pending; `tests/go-tests-pending.txt` and `tests/golden-pending.txt` are empty."
+      "status": "done",
+      "description": "Animations ported; 13 tests pass; parity ledgers empty."
     },
     {
       "id": "P17",

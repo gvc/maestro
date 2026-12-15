@@ -165,6 +165,9 @@ fn event_loop(
                     thread::spawn(move || tx.send(work()));
                 }
                 Cmd::After(wait, msg) => timers.push((Instant::now() + wait, msg)),
+                Cmd::Frame => {
+                    timers.push((Instant::now() + super::anim::until_next_frame(), Msg::Frame))
+                }
                 Cmd::QueryBackground => {
                     if let Some(requests) = requests {
                         let _ = requests.send(Request::Background);

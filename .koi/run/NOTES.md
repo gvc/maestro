@@ -184,3 +184,7 @@ fresh window inherits. Examples of what belongs here:_
 
 - P15: `src/tui/stats.rs` holds the Stats view; `Msg::Stats` carries a read. P16 needs only the
   animations left in `tests/go-tests-pending.txt`.
+
+- P16: the parity ledgers are empty. Test helper `run` now plays animations to their end; use
+  `run_frames(.., play=false)` to stop at the first frame. `Cmd::Frame` aligns to 1/60 s clock
+  boundaries in `run.rs`. P17 checks the flights and fades in tmux.

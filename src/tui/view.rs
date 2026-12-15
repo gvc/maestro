@@ -7,6 +7,7 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
 use super::actions::Question;
+use super::anim::Target;
 use super::form::{
     FORM_LABEL_WIDTH, FORM_VALUE_COL, Kind, PROJECT_NAME, PROJECT_PREFIX, field_width,
 };
@@ -100,7 +101,8 @@ impl Model {
         if !err.is_empty() {
             lines.push(Line::from(span(clean(&format!("error: {err}")), th.danger)));
         }
-        let fit_screen = |lines: Vec<Line<'static>>| {
+        let fit_screen = |mut lines: Vec<Line<'static>>| {
+            self.draw_flights(&mut lines, cells);
             lines.into_iter().map(|l| truncate_line(l, cells)).collect()
         };
 
@@ -252,7 +254,9 @@ impl Model {
             if i > 0 {
                 spans.push(Span::raw(TAB_GAP));
             }
-            let style = if i == self.view { th.tab } else { th.muted };
+            let style = self
+                .lit_style(&Target::Tab(i))
+                .unwrap_or(if i == self.view { th.tab } else { th.muted });
             spans.push(span(tab_label(v), style));
         }
         spans.push(Span::raw(FILTER_GAP));
@@ -412,7 +416,13 @@ impl Model {
                 let date = if kept { &t.done } else { &t.created };
                 let key = key_of(t);
                 let selected = key == self.selected;
-                lines.push(th.row(t, &self.agent_shown(&key), date.as_ref(), cols, selected));
+                let mut row = th.row(t, &self.agent_shown(&key), date.as_ref(), cols, selected);
+                if let Some(lit) = self.lit_style(&Target::Row(key)) {
+                    // A new task's row, lit after its badge landed.
+                    let plain: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
+                    row = Line::from(span(plain, lit));
+                }
+                lines.push(row);
             }
         }
         lines
