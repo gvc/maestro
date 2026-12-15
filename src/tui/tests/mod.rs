@@ -13,6 +13,7 @@ mod list;
 mod moves;
 mod pr;
 mod project;
+mod projects;
 mod recover;
 mod sleep;
 mod spinner;
@@ -232,13 +233,16 @@ pub(super) fn detail(m: &Model) -> Vec<String> {
 
 /// The start of the tabs row: the views, each padded by a space, then the gap before the project
 /// filter.
-pub(super) const VIEW_TABS: &str = " 1 Tasks   2 Backlog   3 Done   4 Stats   ";
+pub(super) const VIEW_TABS: &str = " 1 Tasks   2 Backlog   3 Done   4 Stats   5 Projects   ";
 
-/// The tabs line at `cells`: the views, the project filter, then the keys that add a project and
-/// open the key help at the right end.
+/// The tabs line at `cells`: the views, the project filter, then, at the right end, the keys that
+/// add a project and open the key help, or only the second one when both do not fit.
 pub(super) fn tabs_row(filter: &str, cells: usize) -> String {
     let line = format!("{VIEW_TABS}/ {filter}");
-    let hints = format!("{ADD_PROJECT_HINT}  {HELP_HINT}");
+    let mut hints = format!("{ADD_PROJECT_HINT}  {HELP_HINT}");
+    if width(&line) + 2 + width(&hints) > cells {
+        hints = HELP_HINT.into();
+    }
     let pad = " ".repeat(cells - width(&line) - width(&hints));
     format!("{line}{pad}{hints}")
 }

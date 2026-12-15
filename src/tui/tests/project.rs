@@ -133,20 +133,28 @@ fn test_form_keeps_the_chosen_project_on_screen() {
     }
 }
 
-/// The tabs row gives up the N key, then the ? key, to keep a long project name on screen.
+/// The tabs row gives up the N key, then the ? key, then the names of the other views, to keep a
+/// long project name on screen.
 // go: internal/tui TestTabsRowMakesRoomForTheFilter
 #[test]
 fn test_tabs_row_makes_room_for_the_filter() {
     let (_dir, s, mut cfg) = fixture();
     cfg.projects = many_projects();
     cfg.projects.push(project("extensions-platform-v2", "EXV"));
+    let short = " 1 Tasks   2   3   4   5   ";
+    let both = "N new project  ? keys";
     let tests = [
+        (80, format!("{VIEW_TABS}/ extensions-platform-v2")),
+        (79, format!("{VIEW_TABS}/ extensions-platform-v2")),
         (
-            80,
-            format!("{VIEW_TABS}/ extensions-platform-v2{}? keys", " ".repeat(8)),
+            78,
+            format!("{short}/ extensions-platform-v2{}{both}", " ".repeat(6)),
         ),
-        (66, format!("{VIEW_TABS}/ extensions-platform-v2")),
-        (50, format!("{VIEW_TABS}/ exten…")),
+        (
+            66,
+            format!("{short}/ extensions-platform-v2{}? keys", " ".repeat(9)),
+        ),
+        (50, format!("{short}/ extensions-platform-…")),
     ];
     for (cells, want) in tests {
         let mut m = open(&s, &cfg, cells, 24);

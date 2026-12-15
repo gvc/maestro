@@ -1,4 +1,4 @@
- 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects
+ 1 Tasks   2   3   4   5   / all projects             ? keys
 / project  ↑↓ select  n new  b backlog  e edit  q quit
 ◐ In progress 2
 

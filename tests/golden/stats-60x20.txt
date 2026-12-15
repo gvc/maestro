@@ -1,4 +1,4 @@
- 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects
+ 1   2   3   4 Stats   5   / all projects             ? keys
 / project  ↑↓ scroll  q quit
 Projects              Output  Cache read  Tokens        Cost
   workbench              12k        9.0M    9.8M   $1,234.50

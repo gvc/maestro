@@ -9,7 +9,7 @@ use super::launch::*;
 use super::write::work;
 use super::*;
 use crate::tui::anim::{
-    FPS, FRAME_INTERVAL, Flight, Light, Motion, ROW_MOTION, TAB_MOTION, Target, overlay, tab_span,
+    FPS, FRAME_INTERVAL, Flight, Light, Motion, ROW_MOTION, TAB_MOTION, Target, overlay,
 };
 use crate::tui::model::{TaskKey, VIEWS};
 use crate::tui::theme::{MIDORI_DARK, MIDORI_LIGHT, Theme};
@@ -101,8 +101,8 @@ fn fly(m: &mut Model, badge: &str, from_y: usize, to_y: usize, to_x: usize, fram
 }
 
 /// The column where `badge` ends its flight to view `i`'s tab: centered on it.
-fn tab_landing(i: usize, badge: &str) -> usize {
-    let (x, w) = tab_span(i);
+fn tab_landing(m: &Model, i: usize, badge: &str) -> usize {
+    let (x, w) = m.tab_span(i);
     (x + (w as isize - width(badge) as isize) / 2) as usize
 }
 
@@ -200,14 +200,8 @@ fn test_done_task_flies_to_the_done_tab() {
     super::theme::check_colors(&m, &MIDORI_DARK);
 
     // It moves up and right, one frame at a time, onto the Done tab, then lands.
-    fly(
-        &mut m,
-        BADGE,
-        row,
-        0,
-        tab_landing(DONE_VIEW, BADGE),
-        TAB_MOTION.flight,
-    );
+    let landing = tab_landing(&m, DONE_VIEW, BADGE);
+    fly(&mut m, BADGE, row, 0, landing, TAB_MOTION.flight);
     check_tab_landing(&mut m, DONE_VIEW, BADGE, |m| m.theme.muted);
 }
 
@@ -223,14 +217,8 @@ fn test_backlog_task_flies_to_the_tasks_tab() {
     press_first_frame(&mut m, "t");
 
     const BADGE: &str = " ○ MAE-3 ";
-    fly(
-        &mut m,
-        BADGE,
-        row,
-        0,
-        tab_landing(0, BADGE),
-        TAB_MOTION.flight,
-    );
+    let landing = tab_landing(&m, 0, BADGE);
+    fly(&mut m, BADGE, row, 0, landing, TAB_MOTION.flight);
     check_tab_landing(&mut m, 0, BADGE, |m| m.theme.muted);
 }
 
@@ -245,14 +233,8 @@ fn test_todo_task_flies_to_the_backlog_tab() {
     press_first_frame(&mut m, "b");
 
     const BADGE: &str = " ◌ MAE-1 ";
-    fly(
-        &mut m,
-        BADGE,
-        row,
-        0,
-        tab_landing(1, BADGE),
-        TAB_MOTION.flight,
-    );
+    let landing = tab_landing(&m, 1, BADGE);
+    fly(&mut m, BADGE, row, 0, landing, TAB_MOTION.flight);
     check_tab_landing(&mut m, 1, BADGE, |m| m.theme.muted);
 }
 
@@ -270,14 +252,8 @@ fn test_launch_from_backlog_flies_to_the_tasks_tab() {
     assert_eq!(f.calls().launched.len(), 1);
 
     const BADGE: &str = " ◐ MAE-3 ";
-    fly(
-        &mut m,
-        BADGE,
-        row,
-        0,
-        tab_landing(0, BADGE),
-        TAB_MOTION.flight,
-    );
+    let landing = tab_landing(&m, 0, BADGE);
+    fly(&mut m, BADGE, row, 0, landing, TAB_MOTION.flight);
     check_tab_landing(&mut m, 0, BADGE, |m| m.theme.muted);
 }
 

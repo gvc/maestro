@@ -1,4 +1,4 @@
-▌1 TASKS▐  2 BACKLOG   3 DONE   4 STATS   / all projects
+▌1 TASKS▐  2   3   4   5   / all projects             ? keys
 merge PR #12 with squash? · y merge  n cancel
 ━ ◐ IN PROGRESS 1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 進行中 ━
 

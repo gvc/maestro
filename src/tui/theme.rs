@@ -287,6 +287,20 @@ pub(crate) fn status_look(s: &Status) -> Look {
     }
 }
 
+/// How a project shows on screen, in the heading of its group and in its details.
+pub(crate) fn project_look(archived: bool) -> Look {
+    let (glyph, word, heading, japanese) = if archived {
+        ("◌", "archived", "Archived", "保管中")
+    } else {
+        ("●", "active", "Active", "稼働中")
+    };
+    Look {
+        heading: heading.into(),
+        japanese,
+        ..look(glyph, word, Role::Text)
+    }
+}
+
 /// The agent state shown for a launched task whose agent pane is gone from Rex. Hooks never write
 /// it.
 pub(crate) const AGENT_STOPPED: &str = "stopped";

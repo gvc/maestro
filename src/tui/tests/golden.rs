@@ -270,8 +270,33 @@ fn stats(size: (u16, u16)) -> State {
     state
 }
 
+/// The fixture with user home /r, an agent setup for maestro, and the archived project old-app. Then
+/// 5.
+fn projects(size: (u16, u16)) -> State {
+    let (dir, mut s, mut cfg) = fixture();
+    s.user_home = "/r".into();
+    cfg.projects[0].claude_config_dir = "/r/.claude-work".into();
+    cfg.projects[0].permission_mode = "acceptEdits".into();
+    cfg.projects.insert(
+        1,
+        Project {
+            archived: true,
+            ..project("old-app", "OLD")
+        },
+    );
+    let mut state = begin(dir, &s, cfg, None, size);
+    keys(&mut state, &["5"]);
+    state
+}
+
+fn edit_form(size: (u16, u16)) -> State {
+    let mut state = projects(size);
+    press(&mut state.1, &["e"]);
+    state
+}
+
 /// The states, by name. A state whose golden file is pending has no builder yet.
-const STATES: [(&str, Build); 21] = [
+const STATES: [(&str, Build); 23] = [
     ("tasks", tasks),
     ("backlog", backlog),
     ("done", done),
@@ -293,6 +318,8 @@ const STATES: [(&str, Build); 21] = [
     ("cleanup-kept", cleanup_kept),
     ("cleanup-failed", cleanup_failed),
     ("stats", stats),
+    ("projects", projects),
+    ("edit-form", edit_form),
 ];
 
 /// The screen as a golden file holds it: no styles, no spaces at the ends of lines.
@@ -350,7 +377,7 @@ fn checklists(size: (u16, u16)) -> State {
 }
 
 /// The states of the cyber look that differ in their layout.
-const CYBER_STATES: [(&str, Build); 8] = [
+const CYBER_STATES: [(&str, Build); 9] = [
     ("checklists", checklists),
     ("scrolled", scrolled),
     ("empty", empty),
@@ -359,6 +386,7 @@ const CYBER_STATES: [(&str, Build); 8] = [
     ("help", help),
     ("merge", merge),
     ("stats", stats),
+    ("projects", projects),
 ];
 
 /// The cyber look at rest, as it is without focus.

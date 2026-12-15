@@ -10,7 +10,7 @@ use crate::tui::theme::MIDORI_DARK;
 
 /// Whether `line` is the first line of the key help at 80 columns: the titles of its two columns.
 fn is_help_title(line: &str) -> bool {
-    line.strip_prefix("Task list")
+    line.strip_prefix("List")
         .is_some_and(|rest| rest.starts_with(' ') && rest.trim_start() == "Forms")
 }
 
@@ -92,7 +92,7 @@ fn test_key_help_scrolls_when_it_does_not_fit() {
     press(&mut m, &["?"]);
     let lines = screen(&m);
     assert_eq!(lines[1], "keys · ↑↓ scroll  esc close");
-    assert_eq!(lines[2], "Task list", "one column from the top");
+    assert_eq!(lines[2], "List", "one column from the top");
     let last = |m: &Model| screen(m).pop().unwrap();
     const END: &str = "any other key  cancel";
 
@@ -117,7 +117,7 @@ fn test_key_help_scrolls_when_it_does_not_fit() {
     // The help opens again at its top.
     let mut m = open(&s, &cfg, 50, 16);
     press(&mut m, &["?", "down", "down", "?", "?"]);
-    assert_eq!(screen(&m)[2], "Task list");
+    assert_eq!(screen(&m)[2], "List");
 }
 
 // go: internal/tui TestTabsRowShowsTheHelpKey
@@ -127,14 +127,15 @@ fn test_tabs_row_shows_the_help_key() {
     let tabs = format!("{VIEW_TABS}/ all projects");
     let both = "N new project  ? keys";
     let tests = [
-        (80, tabs_row("all projects", 80)),
-        (79, format!("{tabs}  {both}")),
+        (93, tabs_row("all projects", 93)),
+        (92, format!("{tabs}  {both}")),
         (
-            78,
-            format!("{tabs}{}? keys", " ".repeat(78 - tabs.len() - 6)),
+            91,
+            format!("{tabs}{}? keys", " ".repeat(91 - tabs.len() - 6)),
         ),
-        (64, format!("{tabs}  ? keys")),
-        (63, tabs.clone()),
+        (77, format!("{tabs}  ? keys")),
+        (76, tabs.clone()),
+        (69, tabs.clone()),
     ];
     for (cells, want) in tests {
         let m = open(&s, &cfg, cells, 24);

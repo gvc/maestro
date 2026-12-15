@@ -3,7 +3,7 @@
 use std::os::unix::fs::PermissionsExt;
 
 use super::*;
-use crate::store::CONFIG_FILE;
+use crate::store::{CONFIG_FILE, Launch, ProjectEdit, Status};
 
 /// A store whose user home holds the directories `code/app` and `code/other`. The two
 /// directories live as long as the returned guards.
@@ -268,4 +268,361 @@ fn test_add_project_errors() {
             assert_eq!(got.unwrap(), config, "{name}: config.yml changed");
         }
     }
+}
+
+/// A task's ID names one task, so a prefix that the tasks of another project use is taken, even when
+/// `config.yml` no longer has it.
+#[test]
+fn a_prefix_that_tasks_of_another_project_use_is_taken() {
+    let ps = project_store();
+    let s = &ps.s;
+    s.create(&maestro_project(), "Old", "", Status::Todo)
+        .unwrap(); // MAE-1
+    let before = "projects:\n  app:\n    repo: ~/code/app\n";
+    write_config(s, before, 0o644);
+    let want = "prefix MAE is taken by tasks of project maestro";
+    let mae = Project {
+        name: "mae".into(),
+        ..app("~/code/other")
+    };
+    assert_eq!(s.add_project(mae).unwrap_err().to_string(), want);
+    let edit = ProjectEdit {
+        prefix: Some("MAE".into()),
+        ..ProjectEdit::default()
+    };
+    let err = s.edit_project("app", edit).unwrap_err();
+    assert_eq!(err.to_string(), want);
+    assert_eq!(read_config(s), before);
+
+    // The project of those tasks gets its prefix back.
+    let maestro = Project {
+        name: "maestro".into(),
+        ..app("~/code/other")
+    };
+    s.add_project(maestro).unwrap();
+}
+
+/// A change of every key: the values change, and comments, quotes, order and the other projects stay.
+#[test]
+fn edit_project_changes_only_the_values() {
+    let ps = project_store();
+    let s = &ps.s;
+    let before = "# my projects
+projects:
+    zeta:   # last by name, first in the file
+        repo: /src/zeta
+        prefix: ZET
+    app:    # the app
+        # where it is
+        repo: \"~/code/app\"     # required
+        prefix: APP\t# tasks
+        claude_config_dir:   # none yet
+        permission_mode: 'plan'
+        model: sonnet
+        keep_done_days: 14   # two weeks
+
+        # the end of app
+    beta:
+        repo: /src/beta
+
+# trailing comment
+";
+    let path = write_config(s, before, 0o600);
+    let cfg = s
+        .edit_project(
+            "app",
+            ProjectEdit {
+                repo: Some("~/code/other".into()),
+                prefix: Some("APX".into()),
+                claude_config_dir: Some("~/.claude: work".into()),
+                permission_mode: Some("acceptEdits".into()),
+                model: Some(String::new()),
+                keep_done_days: Some(3),
+                archived: Some(true),
+            },
+        )
+        .unwrap();
+    let want = before
+        .replace("\"~/code/app\"     #", "~/code/other     #")
+        .replace("APP\t#", "APX\t#")
+        .replace(
+            "claude_config_dir:   #",
+            "claude_config_dir: '~/.claude: work'   #",
+        )
+        .replace("'plan'", "acceptEdits")
+        .replace("        model: sonnet\n", "")
+        .replace(
+            "14   # two weeks\n",
+            "3   # two weeks\n        archived: true\n",
+        );
+    assert_eq!(read_config(s), want);
+    let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "permissions");
+    let changed = Project {
+        name: "app".into(),
+        repo: format!("{}/code/other", s.user_home),
+        prefix: "APX".into(),
+        claude_config_dir: format!("{}/.claude: work", s.user_home),
+        permission_mode: "acceptEdits".into(),
+        model: String::new(),
+        keep_done_days: 3,
+        archived: true,
+    };
+    assert_eq!(cfg.project("app"), Some(&changed));
+    let names: Vec<&str> = cfg.projects.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["app", "beta", "zeta"]);
+}
+
+#[test]
+fn edit_project_archives_and_restores() {
+    let ps = project_store();
+    let s = &ps.s;
+    for before in [
+        "projects:\n  a:\n    repo: /a\n  app:\n    repo: ~/code/app\n",
+        "projects:\n  app:\n    repo: ~/code/app\n  b:\n    repo: /b\n",
+        "---\nprojects:\n  \"app\":\n    'repo': ~/code/app\n",
+        "\u{feff}projects:\n  app:\n    repo: ~/code/app\n",
+        "projects:\r\n  app:\r\n    repo: ~/code/app\r\n",
+    ] {
+        write_config(s, before, 0o644);
+        let archive = |archived| {
+            let edit = ProjectEdit {
+                archived: Some(archived),
+                ..ProjectEdit::default()
+            };
+            let cfg = s.edit_project("app", edit).unwrap();
+            assert_eq!(cfg.project("app").unwrap().archived, archived);
+        };
+        archive(true);
+        let entry = read_config(s);
+        assert!(
+            entry.contains("~/code/app\n    archived: true\n")
+                || entry.contains("~/code/app\r\n    archived: true\n"),
+            "config.yml =\n{entry}"
+        );
+        archive(true);
+        assert_eq!(read_config(s), entry, "archived twice");
+        archive(false);
+        assert_eq!(read_config(s), before);
+    }
+    // A file that does not end its last line gets an end.
+    write_config(s, "projects:\n  app:\n    repo: ~/code/app", 0o644);
+    let edit = ProjectEdit {
+        archived: Some(true),
+        ..ProjectEdit::default()
+    };
+    s.edit_project("app", edit).unwrap();
+    assert_eq!(
+        read_config(s),
+        "projects:\n  app:\n    repo: ~/code/app\n    archived: true\n"
+    );
+}
+
+/// An empty prefix is written as the default one, as it is for a new project.
+#[test]
+fn edit_project_writes_the_default_prefix() {
+    let ps = project_store();
+    let s = &ps.s;
+    write_config(
+        s,
+        "projects:\n  app:\n    repo: ~/code/app\n    prefix: XYZ\n",
+        0o644,
+    );
+    let edit = ProjectEdit {
+        prefix: Some(String::new()),
+        ..ProjectEdit::default()
+    };
+    s.edit_project("app", edit).unwrap();
+    assert_eq!(
+        read_config(s),
+        "projects:\n  app:\n    repo: ~/code/app\n    prefix: APP\n"
+    );
+}
+
+#[test]
+fn edit_project_errors() {
+    let block = "projects:\n  app:\n    repo: ~/code/app\n  b:\n    repo: /b\n    prefix: BBB\n";
+    let none = ProjectEdit::default;
+    let text = |s: &str| Some(s.to_string());
+    for (name, config, project, edit, want) in [
+        ("unknown project", block, "c", none(), "no project c in"),
+        (
+            "no repo",
+            block,
+            "app",
+            ProjectEdit {
+                repo: text(""),
+                ..none()
+            },
+            "repo is required",
+        ),
+        (
+            "relative repo",
+            block,
+            "app",
+            ProjectEdit {
+                repo: text("x"),
+                ..none()
+            },
+            "absolute path",
+        ),
+        (
+            "missing repo",
+            block,
+            "app",
+            ProjectEdit {
+                repo: text("~/x"),
+                ..none()
+            },
+            "not a directory",
+        ),
+        (
+            "bad prefix",
+            block,
+            "app",
+            ProjectEdit {
+                prefix: text("a-b"),
+                ..none()
+            },
+            "must match",
+        ),
+        (
+            "taken prefix",
+            block,
+            "app",
+            ProjectEdit {
+                prefix: text("BBB"),
+                ..none()
+            },
+            "taken by project b",
+        ),
+        (
+            "relative claude",
+            block,
+            "app",
+            ProjectEdit {
+                claude_config_dir: text(".claude"),
+                ..none()
+            },
+            "claude_config_dir",
+        ),
+        (
+            "negative days",
+            block,
+            "app",
+            ProjectEdit {
+                keep_done_days: Some(-1),
+                ..none()
+            },
+            "must not be negative",
+        ),
+        (
+            "flow style",
+            "projects:\n  app: {repo: /a}\n",
+            "app",
+            ProjectEdit {
+                archived: Some(true),
+                ..none()
+            },
+            "edit it by hand",
+        ),
+        (
+            "flow style on several lines",
+            "projects:\n  app: {\n    repo: /a,\n    prefix: APP\n  }\n",
+            "app",
+            ProjectEdit {
+                repo: text("~/code/other"),
+                ..none()
+            },
+            "edit it by hand",
+        ),
+        (
+            "flow style projects",
+            "projects: {app: {repo: /a}}\n",
+            "app",
+            ProjectEdit {
+                model: text("sonnet"),
+                ..none()
+            },
+            "edit it by hand",
+        ),
+        (
+            "value that another project uses",
+            "projects:\n  app:\n    repo: &r /a\n  b:\n    repo: *r\n",
+            "app",
+            ProjectEdit {
+                repo: text("~/code/other"),
+                ..none()
+            },
+            "edit it by hand",
+        ),
+    ] {
+        let ps = project_store();
+        let s = &ps.s;
+        write_config(s, config, 0o644);
+        match s.edit_project(project, edit) {
+            Err(err) if err.to_string().contains(want) => {}
+            got => panic!("{name}: {got:?}; want an error containing {want:?}"),
+        }
+        assert_eq!(read_config(s), config, "{name}: config.yml changed");
+    }
+}
+
+/// Worktrees are in the repo, conversations are in the Claude folder, and agents must stay in sight.
+#[test]
+fn a_project_with_launched_tasks_keeps_its_folders() {
+    let ps = project_store();
+    let s = &ps.s;
+    let before = "projects:\n  app:\n    repo: ~/code/app\n";
+    write_config(s, before, 0o644);
+    for id in ["APP-10", "APP-2"] {
+        s.create_launch(&Launch {
+            project: "app".into(),
+            id: id.into(),
+            ..Launch::default()
+        })
+        .unwrap();
+    }
+    let none = ProjectEdit::default;
+    for (edit, why) in [
+        (
+            ProjectEdit {
+                archived: Some(true),
+                ..none()
+            },
+            "it has launched tasks",
+        ),
+        (
+            ProjectEdit {
+                repo: Some("~/code/other".into()),
+                ..none()
+            },
+            "the repo cannot change with launched tasks",
+        ),
+        (
+            ProjectEdit {
+                claude_config_dir: Some("~/.claude-work".into()),
+                ..none()
+            },
+            "the Claude dir cannot change with launched tasks",
+        ),
+    ] {
+        let err = s.edit_project("app", edit).unwrap_err().to_string();
+        assert_eq!(err, format!("{why}: APP-2, APP-10"));
+        assert_eq!(read_config(s), before);
+    }
+    // The other keys apply to the next launch or resume.
+    let edit = ProjectEdit {
+        model: Some("sonnet".into()),
+        ..none()
+    };
+    s.edit_project("app", edit).unwrap();
+
+    s.remove_launch("app", "APP-2").unwrap();
+    s.remove_launch("app", "APP-10").unwrap();
+    let edit = ProjectEdit {
+        archived: Some(true),
+        ..none()
+    };
+    s.edit_project("app", edit).unwrap();
 }

@@ -10,7 +10,7 @@ use super::actions::Question;
 use super::anim::Target;
 use super::cyber::{DETAIL_GAUGE_WIDTH, progress};
 use super::form::{
-    FORM_LABEL_WIDTH, FORM_VALUE_COL, Kind, PROJECT_NAME, PROJECT_PREFIX, field_width,
+    EDIT_PREFIX, FORM_LABEL_WIDTH, FORM_VALUE_COL, Kind, PROJECT_NAME, PROJECT_PREFIX, field_width,
 };
 use super::model::{DETAIL_ROWS, ListLine, Model, VIEWS, View, key_of, launchable};
 use super::text::{ELLIPSIS, clean, first_line, fit, line_width, span, truncate_line, width};
@@ -36,7 +36,7 @@ pub(crate) const HELP_HINT: &str = "? keys";
 /// Names the empty project filter.
 pub(crate) const ALL_PROJECTS: &str = "all projects";
 /// Separates the tabs, after their padding.
-const TAB_GAP: &str = " ";
+pub(super) const TAB_GAP: &str = " ";
 /// Sets the project filter apart from the tabs.
 pub(super) const FILTER_GAP: &str = "  ";
 pub(super) const CHOICE_GAP: &str = "  ";
@@ -206,15 +206,18 @@ impl Model {
         (lines, cursor)
     }
 
-    /// The muted text of empty field `i`. The project form's prefix shows the default it gets from
+    /// The muted text of empty field `i`. The prefix of a project shows the default it gets from
     /// the name.
     fn placeholder(&self, i: usize) -> String {
         let form = &self.form;
-        if form.kind == Kind::Project && i == PROJECT_PREFIX {
-            let prefix = default_prefix(form.value(PROJECT_NAME));
-            if !prefix.is_empty() {
-                return format!("default {prefix}");
-            }
+        let name = match form.kind {
+            Kind::Project if i == PROJECT_PREFIX => form.value(PROJECT_NAME),
+            Kind::EditProject if i == EDIT_PREFIX => &form.task.project,
+            _ => "",
+        };
+        let prefix = default_prefix(name);
+        if !prefix.is_empty() {
+            return format!("default {prefix}");
         }
         form.kind.fields()[i].placeholder.into()
     }
@@ -257,20 +260,40 @@ impl Model {
         (value, cursor)
     }
 
+    /// The name that each view's tab shows. When the names leave no room for the project filter,
+    /// only the open view keeps its name, and the others show their key.
+    pub(super) fn tab_names(&self) -> [&'static str; VIEWS.len()] {
+        let filter = if self.filter.is_empty() {
+            ALL_PROJECTS
+        } else {
+            &self.filter
+        };
+        let tabs: usize = VIEWS.iter().map(|v| width(&tab_label(v, v.name))).sum();
+        let gaps = width(TAB_GAP) * (VIEWS.len() - 1) + width(FILTER_GAP);
+        let fits = tabs + gaps + width("/ ") + width(&clean(filter)) <= self.size().0;
+        std::array::from_fn(|i| {
+            if fits || i == self.view {
+                VIEWS[i].name
+            } else {
+                ""
+            }
+        })
+    }
+
     /// Shows the views, the project filter after "/", the key that opens it, and, at the right
     /// end, the keys that add a project and open the key help. When they do not fit, the keys drop
     /// out, N first.
     fn tabs_line(&self) -> Line<'static> {
         let th = &self.theme;
         let mut spans = Vec::new();
-        for (i, v) in VIEWS.iter().enumerate() {
+        for (i, (v, name)) in VIEWS.iter().zip(self.tab_names()).enumerate() {
             if i > 0 {
                 spans.push(Span::raw(TAB_GAP));
             }
             let style = self
                 .lit_style(&Target::Tab(i))
                 .unwrap_or(if i == self.view { th.tab } else { th.muted });
-            spans.push(span(tab_label(v), style));
+            spans.push(span(tab_label(v, name), style));
         }
         spans.push(Span::raw(FILTER_GAP));
         spans.push(span("/ ", th.muted));
@@ -313,8 +336,8 @@ impl Model {
         Line::from(span(row, th.muted))
     }
 
-    /// The keys that apply now: to the question, the form, the key help, the Stats view or the
-    /// selected task. The view keys, N and ? show in the tabs row.
+    /// The keys that apply now: to the question, the form, the key help, the Stats view, or the
+    /// selected project or task. The view keys, N and ? show in the tabs row.
     pub(super) fn hints(&self) -> Hints {
         let view = &VIEWS[self.view];
         let form = &self.form;
@@ -345,6 +368,7 @@ impl Model {
             let status = form.status.as_ref().map(|s| status_look(s).word);
             let (name, submit) = match form.kind {
                 Kind::Project => ("new project".into(), "enter create"),
+                Kind::EditProject => (format!("edit {}", form.task.project), "enter save"),
                 Kind::Move => (format!("move {}", form.task.id), "enter move"),
                 Kind::Filter => ("filter by project".into(), "enter apply"),
                 _ => (
@@ -384,8 +408,12 @@ impl Model {
             };
         }
         let mut keys: Vec<String> = vec!["/ project".into(), "↑↓ select".into()];
-        if view.new_status.is_some() {
+        if view.new_status.is_some() || view.projects {
             keys.push("n new".into());
+        }
+        if let Some(p) = self.selected_project() {
+            let archive = if p.archived { "a restore" } else { "a archive" };
+            keys.extend(["e edit".into(), archive.into()]);
         }
         if let Some(t) = self.selected_task() {
             let k = key_of(t);
@@ -451,8 +479,9 @@ impl Model {
         }
         let list = self.list();
         if list.is_empty() {
-            return vec![Line::from(span("No tasks", th.muted))];
+            return vec![Line::from(span(self.empty_note(), th.muted))];
         }
+        let projects = self.project_cols(cells);
         let agents = self.lists_agents(&list);
         let cols = columns(cells, agents);
         let kept = VIEWS[self.view].kept;
@@ -464,6 +493,7 @@ impl Model {
                 span(count.to_string(), th.muted),
             ]),
             ListLine::Blank => Line::default(),
+            ListLine::Project(p) => self.project_row(p, projects),
             ListLine::Task(t) => {
                 let date = if kept { &t.done } else { &t.created };
                 let key = key_of(t);
@@ -480,6 +510,17 @@ impl Model {
         list.into_iter().map(draw).collect()
     }
 
+    /// What an empty list says.
+    pub(super) fn empty_note(&self) -> String {
+        if !VIEWS[self.view].projects {
+            "No tasks".into()
+        } else if self.filter.is_empty() {
+            "No projects".into()
+        } else {
+            clean(&format!("{} is not in config.yml", self.filter))
+        }
+    }
+
     /// Whether a task of `list` shows the state of an agent.
     pub(super) fn lists_agents(&self, list: &[ListLine]) -> bool {
         list.iter().any(
@@ -493,6 +534,9 @@ impl Model {
         let th = &self.theme;
         if VIEWS[self.view].stats {
             return self.stats_detail_lines();
+        }
+        if VIEWS[self.view].projects {
+            return self.project_detail_lines();
         }
         let Some(t) = self.selected_task() else {
             return vec![Line::default(); DETAIL_ROWS];
@@ -737,9 +781,12 @@ fn project_option(p: &Project) -> String {
     }
 }
 
-/// The text of a view's tab: its key and name, with a space of padding on each side.
-fn tab_label(v: &View) -> String {
-    format!(" {} {} ", v.key, v.name)
+/// The text of a view's tab: its key and `name`, if any, with a space of padding on each side.
+pub(super) fn tab_label(v: &View, name: &str) -> String {
+    if name.is_empty() {
+        return format!(" {} ", v.key);
+    }
+    format!(" {} {name} ", v.key)
 }
 
 /// Leaves out the keys of [`HINT_DROPS`] one by one until the row of `keys` fits. A row that still

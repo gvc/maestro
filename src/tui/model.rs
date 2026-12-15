@@ -11,6 +11,7 @@ use super::actions::{Merge, Question};
 use super::cyber::Cyber;
 use super::form::{Form, Kind};
 use super::key::Key;
+use super::projects::project_key;
 use super::theme::{Look, Theme, asleep_look, status_look};
 use super::{AgentCheck, Cmd, Launcher, Loaded, Msg, PrState, Wrote};
 use crate::error::Error;
@@ -35,8 +36,9 @@ pub(crate) const MIN_LIST_ROWS: usize = 1;
 /// them.
 const PADDED_HEIGHT: usize = 20;
 
-/// One tab of the TUI: the task statuses it shows, one group per status, top to bottom, or the
-/// stats. The in-progress tasks whose agent sleeps get a group of their own, right under the rest.
+/// One tab of the TUI: the task statuses it shows, one group per status, top to bottom, the stats,
+/// or the projects. The in-progress tasks whose agent sleeps get a group of their own, right under
+/// the rest.
 pub(crate) struct View {
     pub key: &'static str,
     pub name: &'static str,
@@ -45,6 +47,8 @@ pub(crate) struct View {
     /// The Done view: the done tasks still in their project's keep period, the most recently done
     /// first.
     pub kept: bool,
+    /// The Projects view: the projects of `config.yml` in place of tasks.
+    pub projects: bool,
     pub groups: &'static [Status],
     /// The status of a task created in this view; `None` when the view creates none.
     pub new_status: Option<Status>,
@@ -55,12 +59,13 @@ pub(crate) struct View {
 /// The tabs. A done task shows in the Tasks view only while it has a launch record: its cleanup is
 /// pending, running, or stopped at a worktree with uncommitted work. It shows in the Done view for
 /// the keep period of its project, with or without a record.
-pub(crate) static VIEWS: [View; 4] = [
+pub(crate) static VIEWS: [View; 5] = [
     View {
         key: "1",
         name: "Tasks",
         stats: false,
         kept: false,
+        projects: false,
         groups: &[Status::InProgress, Status::Todo, Status::Done],
         new_status: Some(Status::Todo),
         move_key: Some(("b", Status::Todo, Status::Backlog)),
@@ -70,6 +75,7 @@ pub(crate) static VIEWS: [View; 4] = [
         name: "Backlog",
         stats: false,
         kept: false,
+        projects: false,
         groups: &[Status::Backlog],
         new_status: Some(Status::Backlog),
         move_key: Some(("t", Status::Backlog, Status::Todo)),
@@ -79,6 +85,7 @@ pub(crate) static VIEWS: [View; 4] = [
         name: "Done",
         stats: false,
         kept: true,
+        projects: false,
         groups: &[Status::Done],
         new_status: None,
         move_key: None,
@@ -88,13 +95,25 @@ pub(crate) static VIEWS: [View; 4] = [
         name: "Stats",
         stats: true,
         kept: false,
+        projects: false,
+        groups: &[],
+        new_status: None,
+        move_key: None,
+    },
+    View {
+        key: "5",
+        name: "Projects",
+        stats: false,
+        kept: false,
+        projects: true,
         groups: &[],
         new_status: None,
         move_key: None,
     },
 ];
 
-/// Identifies a task across projects. The order is by project, then ID.
+/// Identifies a task across projects. The order is by project, then ID. A row of the Projects view
+/// has the key of its project, with no ID.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TaskKey {
     pub(crate) project: String,
@@ -122,6 +141,18 @@ pub(crate) enum ListLine<'a> {
     /// The padding above the first task of a group and below the last one.
     Blank,
     Task(&'a Task),
+    Project(&'a Project),
+}
+
+impl ListLine<'_> {
+    /// Identifies the row of a task or a project. The other lines have no key.
+    pub(crate) fn key(&self) -> Option<TaskKey> {
+        match self {
+            ListLine::Heading(..) | ListLine::Blank => None,
+            ListLine::Task(t) => Some(key_of(t)),
+            ListLine::Project(p) => Some(project_key(&p.name)),
+        }
+    }
 }
 
 /// The TUI state. It reads the store on a timer. Writes run in commands and are followed by a
@@ -405,22 +436,20 @@ impl Model {
             self.cleaning.retain(|x| *x != k);
             self.cleanups.insert(k, wrote.clean_err);
         }
-        if !wrote.submit {
-            return None;
+        if wrote.submit {
+            self.form.busy = false;
         }
-        self.form.busy = false;
         if failed {
             return None;
         }
         match wrote.project {
-            // Show the new project: it has no tasks yet, and n now preselects it.
             Some(project) => {
-                self.form = Form::default();
-                self.config = wrote.config;
-                self.filter = project;
-                self.offset = 0;
-                self.stats.at = None;
+                if wrote.submit {
+                    self.form = Form::default();
+                }
+                self.take_config(wrote.config, project, wrote.submit);
             }
+            None if !wrote.submit => {}
             None => {
                 if self.form.kind == Kind::Task
                     && let Some(task) = &wrote.task
@@ -492,10 +521,13 @@ impl Model {
             "?" => (self.help, self.help_top) = (true, 0),
             "/" => self.open_filter_form(),
             "esc" => self.set_filter(""),
+            "n" if VIEWS[self.view].projects => self.form = Form::new(Kind::Project, None),
             "n" => self.open_form(),
             "N" => self.form = Form::new(Kind::Project, None),
             "P" => self.open_move_form(),
+            "e" if VIEWS[self.view].projects => self.open_edit_form(),
             "e" => return self.edit_selected(),
+            "a" => return self.archive_selected(),
             "enter" | "g" => {
                 let mut cmds = self.start_selected(key.name == "g");
                 cmds.extend(self.spin());
@@ -581,13 +613,15 @@ impl Model {
         vec![Cmd::Exec(editor, Box::new(done))]
     }
 
-    /// The sorted names of the configured projects and of the projects that hold tasks.
+    /// The sorted names of the configured projects and of the projects that hold tasks, without the
+    /// archived ones.
     pub(crate) fn projects(&self) -> Vec<String> {
         let mut names: Vec<String> = self
             .config
             .iter()
             .map(|p| p.name.clone())
             .chain(self.tasks.iter().map(|t| t.project.clone()))
+            .filter(|name| !self.archived(name))
             .collect();
         names.sort();
         names.dedup();
@@ -610,6 +644,7 @@ impl Model {
                 .iter()
                 .filter(|t| t.status == *status)
                 .filter(|t| self.filter.is_empty() || t.project == self.filter)
+                .filter(|t| !self.hidden(t))
                 .filter(|t| *status != Status::Done || self.lists_done(t))
                 .collect();
             if view.kept {
@@ -632,6 +667,15 @@ impl Model {
         let (_, height) = self.size();
         let padding = || (height >= PADDED_HEIGHT).then_some(ListLine::Blank);
         let mut lines = Vec::new();
+        if VIEWS[self.view].projects {
+            for (look, projects) in self.project_groups() {
+                lines.push(ListLine::Heading(look, projects.len()));
+                lines.extend(padding());
+                lines.extend(projects.into_iter().map(ListLine::Project));
+                lines.extend(padding());
+            }
+            return lines;
+        }
         for g in self.groups() {
             lines.push(ListLine::Heading(g.look, g.tasks.len()));
             lines.extend(padding());
@@ -639,6 +683,12 @@ impl Model {
             lines.extend(padding());
         }
         lines
+    }
+
+    /// Whether `t` is hidden because its project is archived. A launched task always shows: its
+    /// agent may run.
+    fn hidden(&self, t: &Task) -> bool {
+        self.archived(&t.project) && !self.launches.contains_key(&key_of(t))
     }
 
     /// Whether the current view lists done task `t`: the Done view while `t` is kept, the Tasks
@@ -663,12 +713,9 @@ impl Model {
         (self.now)().timestamp().duration_since(done.timestamp()) < keep
     }
 
-    /// The selectable tasks in screen order.
+    /// The selectable rows in screen order.
     fn rows(&self) -> Vec<TaskKey> {
-        self.groups()
-            .iter()
-            .flat_map(|g| g.tasks.iter().map(|t| key_of(t)))
-            .collect()
+        self.list().iter().filter_map(ListLine::key).collect()
     }
 
     /// The loaded task `k`.
@@ -686,9 +733,9 @@ impl Model {
             .flatten()
     }
 
-    /// Keeps the selected task when it is still listed. Otherwise it selects the row at index
+    /// Keeps the selected row when it is still listed. Otherwise it selects the row at index
     /// `fallback`, clamped to the list.
-    fn reselect(&mut self, fallback: usize) {
+    pub(super) fn reselect(&mut self, fallback: usize) {
         let rows = self.rows();
         if let Some(i) = rows.iter().position(|k| *k == self.selected) {
             self.sel_index = i;
@@ -757,7 +804,11 @@ impl Model {
                 t.id
             ));
         }
-        if !self.config.iter().any(|p| p.name != t.project) {
+        if !self
+            .config
+            .iter()
+            .any(|p| p.name != t.project && !p.archived)
+        {
             return Some("no other project in config.yml: N adds one".into());
         }
         None

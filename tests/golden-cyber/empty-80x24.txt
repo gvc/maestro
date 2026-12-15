@@ -1,4 +1,4 @@
-▌1 TASKS▐  2 BACKLOG   3 DONE   4 STATS   / all projects   N new project  ? keys
+▌1 TASKS▐  2 BACKLOG   3 DONE   4 STATS   5 PROJECTS   / all projects     ? keys
 / project  ↑↓ select  n new  q quit
 ┏━ NO TASKS ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃                                                                              ┃

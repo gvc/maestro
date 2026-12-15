@@ -1,4 +1,4 @@
- 1 TASKS   2 BACKLOG   3 DONE  ▌4 STATS▐  / all projects   N new project  ? keys
+ 1 TASKS   2 BACKLOG   3 DONE  ▌4 STATS▐  5 PROJECTS   / all projects     ? keys
 / project  ↑↓ scroll  q quit
 ┏━ PROJECTS ━━━━━━━━━━ Output  Cache write  Cache read  Tokens ━━━━━━ Cost ━━━━┓
 ┃  workbench              12k         800k        9.0M    9.8M   $1,234.50     ┃

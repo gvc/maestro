@@ -309,7 +309,7 @@ impl Model {
     }
 
     /// Writes `path` with "~" for the user's home folder.
-    fn tilde(&self, path: &str) -> String {
+    pub(super) fn tilde(&self, path: &str) -> String {
         let home = &self.store.user_home;
         if home.is_empty() {
             return path.into();

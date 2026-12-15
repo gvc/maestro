@@ -1,11 +1,11 @@
- 1 Tasks   2 Backlog   3 Done   4 Stats   / all projects
+ 1 Tasks   2   3   4   5   / all projects             ? keys
 keys · ↑↓ scroll  esc close
-Task list
-  1 2 3 4    Tasks Backlog Done Stats
+List
+  1 2 3 4 5  open a view
   /          filter by project
   esc        show all projects
-  ↑ ↓, k j   select a task, or scroll
-  n          new task
+  ↑ ↓, k j   select, or scroll
+  n          new task or project
   N          new project
   enter      launch, focus or resume
   g          launch, grill first
@@ -14,7 +14,7 @@ Task list
   s          put the agent to sleep
   d          mark done, or clean up
   D          delete a kept worktree
-  b          todo task to backlog
-  t          backlog task to todo
+  b, t       to backlog, to todo
   P          move to another project
-  e          edit the task file
+  e          edit the task or project
+  a          archive a project
