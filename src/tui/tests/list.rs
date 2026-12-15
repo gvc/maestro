@@ -299,6 +299,68 @@ fn test_scroll_keeps_selection_visible() {
     assert_eq!(screen(&m)[2], "○ Todo 20");
 }
 
+/// Each group has a blank line above and below its tasks, unless the screen is too short for it.
+#[test]
+fn test_groups_have_padding() {
+    let (_dir, s, cfg) = fixture();
+    let first_cells = |m: &Model| -> Vec<String> {
+        let list = &screen(m)[2..2 + m.list_height()];
+        let cells = |l: &String| l.chars().take(7).collect::<String>().trim_end().into();
+        list.iter().map(cells).collect()
+    };
+    let mut m = open(&s, &cfg, 80, 20);
+    let want = [
+        "◐ In pr",
+        "",
+        "› MAE-2",
+        "",
+        "○ Todo",
+        "",
+        "  MAE-1",
+        "  WOR-1",
+        "",
+    ];
+    assert_eq!(first_cells(&m)[..9], want);
+
+    m.update(Msg::Size(80, 19));
+    let want = ["◐ In pr", "› MAE-2", "○ Todo", "  MAE-1", "  WOR-1", ""];
+    assert_eq!(first_cells(&m)[..6], want);
+}
+
+/// The first task of a group scrolls its heading into view, and the last one the padding below it.
+#[test]
+fn test_scroll_shows_the_padding() {
+    let (_dir, s) = new_store();
+    for i in 0..40 {
+        let status = if i < 20 {
+            Status::InProgress
+        } else {
+            Status::Todo
+        };
+        create(&s, &maestro(), "Task", status);
+    }
+    let mut m = open(&s, &Config::default(), 80, 24);
+    let list = |m: &Model| screen(m)[2..2 + m.list_height()].to_vec();
+
+    press(&mut m, &["down"; 19]);
+    let lines = list(&m);
+    assert!(lines[15].starts_with("› MAE-20 "), "{lines:#?}");
+    assert_eq!(lines[16], "");
+    press(&mut m, &["down"; 20]);
+    let lines = list(&m);
+    assert!(lines[15].starts_with("› MAE-40 "), "{lines:#?}");
+    assert_eq!(lines[16], "");
+
+    press(&mut m, &["up"; 19]);
+    let lines = list(&m);
+    assert_eq!(lines[..2], ["○ Todo 20", ""]);
+    assert!(lines[2].starts_with("› MAE-21 "), "{lines:#?}");
+    press(&mut m, &["up"; 20]);
+    let lines = list(&m);
+    assert_eq!(lines[..2], ["◐ In progress 20", ""]);
+    assert!(lines[2].starts_with("› MAE-1 "), "{lines:#?}");
+}
+
 // go: internal/tui TestBrokenTaskFileShowsError
 #[test]
 fn test_broken_task_file_shows_error() {

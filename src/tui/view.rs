@@ -12,7 +12,7 @@ use super::cyber::{DETAIL_GAUGE_WIDTH, progress};
 use super::form::{
     FORM_LABEL_WIDTH, FORM_VALUE_COL, Kind, PROJECT_NAME, PROJECT_PREFIX, field_width,
 };
-use super::model::{DETAIL_ROWS, Model, VIEWS, View, key_of, launchable};
+use super::model::{DETAIL_ROWS, ListLine, Model, VIEWS, View, key_of, launchable};
 use super::text::{ELLIPSIS, clean, first_line, fit, line_width, span, truncate_line, width};
 use super::theme::{Look, Theme, pr_look, status_look};
 use crate::gh;
@@ -449,38 +449,42 @@ impl Model {
         if !self.loaded {
             return vec![Line::from(span("Loading…", th.muted))];
         }
-        let groups = self.groups();
-        if groups.is_empty() {
+        let list = self.list();
+        if list.is_empty() {
             return vec![Line::from(span("No tasks", th.muted))];
         }
-        let agents = groups
-            .iter()
-            .flat_map(|g| &g.tasks)
-            .any(|t| !self.agent_shown(&key_of(t)).glyph.is_empty());
+        let agents = self.lists_agents(&list);
         let cols = columns(cells, agents);
         let kept = VIEWS[self.view].kept;
-        let mut lines = Vec::new();
-        for g in groups {
-            lines.push(Line::from(vec![
-                span(g.look.glyph, th.style(g.look.role)),
-                span(format!(" {}", g.look.heading), th.text),
+        let draw = |line| match line {
+            ListLine::Heading(look, count) => Line::from(vec![
+                span(look.glyph, th.style(look.role)),
+                span(format!(" {}", look.heading), th.text),
                 Span::raw(" "),
-                span(g.tasks.len().to_string(), th.muted),
-            ]));
-            for t in g.tasks {
+                span(count.to_string(), th.muted),
+            ]),
+            ListLine::Blank => Line::default(),
+            ListLine::Task(t) => {
                 let date = if kept { &t.done } else { &t.created };
                 let key = key_of(t);
                 let selected = key == self.selected;
-                let mut row = th.row(t, &self.agent_shown(&key), date.as_ref(), cols, selected);
-                if let Some(lit) = self.lit_style(&Target::Row(key)) {
-                    // A new task's row, lit after its badge landed.
-                    let plain: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
-                    row = Line::from(span(plain, lit));
-                }
-                lines.push(row);
+                let row = th.row(t, &self.agent_shown(&key), date.as_ref(), cols, selected);
+                let Some(lit) = self.lit_style(&Target::Row(key)) else {
+                    return row;
+                };
+                // A new task's row, lit after its badge landed.
+                let plain: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
+                Line::from(span(plain, lit))
             }
-        }
-        lines
+        };
+        list.into_iter().map(draw).collect()
+    }
+
+    /// Whether a task of `list` shows the state of an agent.
+    pub(super) fn lists_agents(&self, list: &[ListLine]) -> bool {
+        list.iter().any(
+            |l| matches!(l, ListLine::Task(t) if !self.agent_shown(&key_of(t)).glyph.is_empty()),
+        )
     }
 
     /// Renders the selected task: title, metadata, work line, last comment. The cyber look shows

@@ -12,7 +12,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::Cmd;
-use super::model::{HEADER_ROWS, Model, TaskKey, VIEWS, key_of};
+use super::model::{HEADER_ROWS, ListLine, Model, TaskKey, VIEWS, key_of};
 use super::text::{clean, span, width};
 use super::theme::status_look;
 use crate::store::{Status, Task};
@@ -251,20 +251,11 @@ impl Model {
         })
     }
 
-    /// The line of the list that holds task `k`, and the number of lines of the list.
-    pub(crate) fn list_line(&self, k: &TaskKey) -> (Option<usize>, usize) {
-        let mut line = None;
-        let mut total = 0;
-        for g in self.groups() {
-            total += 1; // heading
-            for t in g.tasks {
-                if key_of(t) == *k {
-                    line = Some(total);
-                }
-                total += 1;
-            }
-        }
-        (line, total)
+    /// The line of the list that holds task `k`.
+    pub(crate) fn list_line(&self, k: &TaskKey) -> Option<usize> {
+        self.list()
+            .iter()
+            .position(|l| matches!(l, ListLine::Task(t) if key_of(t) == *k))
     }
 
     /// The screen line of task `k`'s row, or `None` when the row is not on screen.
@@ -272,7 +263,7 @@ impl Model {
         if self.help || VIEWS[self.view].stats {
             return None;
         }
-        let line = self.list_line(k).0?;
+        let line = self.list_line(k)?;
         if line < self.offset || line >= self.offset + self.list_height() {
             return None;
         }

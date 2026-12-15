@@ -17,11 +17,11 @@ fn hints(m: &Model) -> String {
     screen(m)[1].clone()
 }
 
-/// The lines of the list, up to its first blank line, without the date and the project.
+/// The lines of the list that are not blank, without the date and the project.
 fn list(m: &Model) -> Vec<String> {
-    screen(m)[2..]
+    screen(m)[2..2 + m.list_height()]
         .iter()
-        .take_while(|l| !l.trim().is_empty())
+        .filter(|l| !l.trim().is_empty())
         .map(|l| l.split("   maestro ").next().unwrap().trim_end().into())
         .collect()
 }

@@ -1,8 +1,8 @@
  1 Tasks   2 Backlog   3 Done   4 Stats   / all projects                                           N new project  ? keys
 / project  ↑↓ select  e edit  q quit
 ✓ Done 1
-› MAE-4    Ship v0                                                                                  maestro       Dec 08
 
+› MAE-4    Ship v0                                                                                  maestro       Dec 08
 
 
 

@@ -177,6 +177,33 @@ fn test_the_frame_is_whole_at_every_size() {
     }
 }
 
+/// A long form and an error leave the list two lines. The selected row keeps one of them, the
+/// heading above it goes before the row does, and the padding below it goes first.
+#[test]
+fn test_the_padding_gives_way_to_the_selected_row() {
+    let (_dir, s, mut m) = still(80, 20);
+    let mut heights = BTreeSet::new();
+    for broken in [false, true] {
+        if broken {
+            fs::write(s.task_path("maestro", "MAE-9"), "no front matter\n").unwrap();
+            refresh(&mut m);
+        }
+        press(&mut m, &["n"]);
+        for field in ["tab", "tab", "esc"] {
+            for _ in 0..8 {
+                type_text(&mut m, &"word ".repeat(16));
+                let top = 2 + usize::from(broken);
+                let height = m.list_height();
+                let row = row_of(&m, "MAE-2") - top;
+                assert_eq!(row, 2.min(height - 1), "{:#?}", screen(&m));
+                heights.insert(height);
+            }
+            press(&mut m, &[field]);
+        }
+    }
+    assert!(heights.is_superset(&[2, 3, 4].into()), "{heights:?}");
+}
+
 #[test]
 fn test_a_small_screen_has_no_frame() {
     let (_dir, s, mut m) = still(80, 24);
@@ -339,7 +366,7 @@ fn test_a_sleeping_agent_has_its_own_group() {
     let y = index_of(&lines, "━ ☾ SLEEPING 1 ━");
     assert!(awake < y && y < index_of(&lines, "━ ○ TODO 2 ━"));
     assert!(lines[y].contains("━ 睡眠中 ━"), "{}", lines[y]);
-    assert!(lines[y + 1].contains("► MAE-2    ☾ sleeping"));
+    assert!(lines[y + 2].contains("► MAE-2    ☾ sleeping"));
     assert_eq!(lines.concat().matches("進行中").count(), 1);
     assert!(lines[1].contains("enter resume  d done"), "{}", lines[1]);
     check_widths(&m, 80, 24);
@@ -395,7 +422,7 @@ fn test_the_idle_motion_needs_focus() {
         assert_eq!(idle(&m.update(Msg::Idle)), 1);
         let lines = screen(&m);
         // Only blank cells get characters: the rows and the details keep their text.
-        assert_eq!(lines[..8], still[..8]);
+        assert_eq!(lines[..12], still[..12]);
         assert_eq!(lines[18..], still[18..]);
         screens.insert(lines);
     }

@@ -121,7 +121,7 @@ fn test_kept_worktree_shows_why() {
 
     let lines = screen(&p.m);
     let done = index_of(&lines, "✓ Done 1");
-    assert_eq!(index_of(&lines, "MAE-2"), done + 1);
+    assert_eq!(index_of(&lines, "MAE-2"), done + 2);
     assert!(selected_line(&p.m).contains("MAE-2"), "MAE-2 not kept");
     let want = "worktree kept: uncommitted changes in 2 files · /r/maestro/.claude/worktrees/MAE-2";
     let got = work_line(&p.m);
