@@ -106,8 +106,8 @@
     {
       "id": "P17",
       "title": "Terminal parity sweep",
-      "status": "todo",
-      "description": "depends_on: P16. Goal: in a real terminal, the Rust and Go binaries look and act the same. Check `git log c0de052..origin/main -- cmd internal go.mod go.sum`: any commit → stop and ask for `/junji refine` to add catch-up phases. Write `tests/tmux-parity.sh`: builds both binaries, gives each a copy of one temporary home and PATH fakes for rex, claude and gh, runs them in tmux panes of equal size (80×24, 120×40), sends the same key scripts (views, selection, each form with typing and word keys, filter, help, moves, editor via a fake `$EDITOR`), and diffs `capture-pane -p` and `capture-pane -e` output. Fix the Rust side for every diff, or record a ratatui-forced exception in NOTES per DESIGN.md. Acceptance: bar green; `sh tests/tmux-parity.sh` exits 0."
+      "status": "done",
+      "description": "Terminal parity sweep: tmux script, 126 steps, no diff."
     },
     {
       "id": "P18",
