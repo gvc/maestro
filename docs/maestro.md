@@ -269,6 +269,33 @@ the iPhone app, or the Rex app of another computer.
   Protocol](https://www.superlogical.com/rex/docs/build/program-status). It clears that report
   when it quits.
 
+### Links to a task
+
+`maestro://task/<ID>` is a link to the agent tab of a launched task. Open it from anywhere on the
+Mac, such as a note, a browser, Raycast or `open maestro://task/MAE-12`, and the Rex app shows that
+tab.
+
+```
+open maestro://task/MAE-12
+      │
+      └─> Maestro Link.app ──> maestro open <URL> ──> rex window focus + session.select
+```
+
+- `make install` also builds `~/Applications/Maestro Link.app` on macOS. `make install-link` builds
+  only the app; it takes the same `BINDIR` and `APPDIR` as `install`. The app is an AppleScript
+  app, because macOS hands a URL to an app as an Apple Event, not as an argument. It has no Dock
+  icon. It runs `<BINDIR>/maestro open <URL>`, then brings the Rex app to the front.
+- Rex puts `rex` on the `PATH` only inside its own panes. When the `PATH` has no `rex`,
+  `maestro open` runs the one that the Rex app keeps under `~/Library/Application Support`.
+- `maestro open` uses the focus of `enter`. It runs outside a Rex pane, so it asks Rex's default
+  app. Rex has a default only when exactly one app is connected, and that app needs Remote Control
+  on (see Other devices and computers).
+- A link to a task that does not exist, or that is not launched, fails. The app then shows the
+  error in an alert and leaves Rex where it is.
+- To test a link from a Rex pane, use `env -i HOME="$HOME" /usr/bin/open <URL>`. `open` passes its
+  environment to the app, so a plain `open` there hides problems that a browser would have.
+- A link has no query or fragment, and the ID is in upper case.
+
 ### CLI
 
 ```
@@ -279,6 +306,7 @@ maestro comment <ID> [text...]   append a comment to the task (text read from st
 maestro check <ID> <N>           tick checklist item N of the task
 maestro done <ID>                mark the task done; the TUI then closes its tab and removes its worktree
 maestro review <ID>              make the review page of the task's PR, so that it is ready to show
+maestro open <URL>               show the agent tab of the task in a maestro://task/<ID> link
 maestro waiting <ID>             show the task's agent as waiting for the user when its turn ends
 maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
 ```
