@@ -10,7 +10,7 @@ use crate::claude::{self, Payload};
 use crate::error::{Error, ErrorKind, Result, quote};
 use crate::launch::Launcher;
 use crate::store::{self, Config, Status, Store, valid_id};
-use crate::{gh, rex, tui};
+use crate::{gh, rex, tui, usage};
 
 /// The usage text, printed by `maestro help` and after a usage error.
 pub const USAGE_TEXT: &str = "usage:
@@ -204,7 +204,10 @@ fn run_tui(
     launcher.gh = Some(gh::Client::default());
     launcher.user = user_name(getenv);
     let editor = getenv("EDITOR");
-    let model = tui::Model::new(store, cfg, &editor, Some(Arc::new(launcher)));
+    let model = tui::Model::new(store, cfg, &editor, Some(Arc::new(launcher))).with_usage(
+        Arc::new(usage::Reader::default()),
+        &usage::default_config_dir(getenv),
+    );
     if pane.is_empty() {
         return tui::run(model, stdin, stdout);
     }

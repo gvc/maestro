@@ -9,6 +9,7 @@ use tempfile::TempDir;
 
 use super::launch::{Fake, pr12};
 use super::recover::{record, set_agent};
+use super::stats::{FakeUsage, stats_config, stats_reports};
 use super::*;
 use crate::launch::Check;
 use crate::store::{Cleanup, Launch, RexPane};
@@ -237,8 +238,24 @@ fn cleanup_failed(size: (u16, u16)) -> State {
     state
 }
 
+/// The fixture with user home /h, the config of `stats_config`, and a usage reader that returns
+/// `stats_reports`, with /h/.claude for projects that set no Claude dir. Then 4.
+fn stats(size: (u16, u16)) -> State {
+    let (dir, mut s, _) = fixture();
+    s.user_home = "/h".into();
+    let f = Arc::new(FakeUsage::new(stats_reports()));
+    let mut m = Model::new(s, stats_config(), "", None).with_usage(f, "/h/.claude");
+    m.now = Arc::new(fixed_now);
+    m.update(Msg::Size(size.0, size.1));
+    let cmds = m.init();
+    run(&mut m, cmds, true);
+    let mut state = (dir, m);
+    keys(&mut state, &["4"]);
+    state
+}
+
 /// The states, by name. A state whose golden file is pending has no builder yet.
-const STATES: [(&str, Build); 18] = [
+const STATES: [(&str, Build); 19] = [
     ("tasks", tasks),
     ("backlog", backlog),
     ("done", done),
@@ -257,6 +274,7 @@ const STATES: [(&str, Build); 18] = [
     ("merge", merge),
     ("cleanup-kept", cleanup_kept),
     ("cleanup-failed", cleanup_failed),
+    ("stats", stats),
 ];
 
 /// The screen as a golden file holds it: no styles, no spaces at the ends of lines.

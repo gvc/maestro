@@ -11,14 +11,3 @@ internal/tui TestMovesShareOneTimer
 internal/tui TestAnimationColorsAndTinyTerminal
 internal/tui TestRowFlightEndsOffScreen
 internal/tui TestOverlay
-internal/tui TestStatsShowsProjectsConfigsAndTotal
-internal/tui TestStatsFilterSplitsAProjectByConfig
-internal/tui TestStatsNarrowScreenDropsColumns
-internal/tui TestStatsReadsOnOpenAndEveryInterval
-internal/tui TestStatsReadingInProgress
-internal/tui TestStatsShowsErrorsAndUnpricedModels
-internal/tui TestStatsKeys
-internal/tui TestStatsWithoutNumbers
-internal/tui TestFormatCount
-internal/tui TestFormatCost
-internal/tui TestStatsColorsComeFromThePalette

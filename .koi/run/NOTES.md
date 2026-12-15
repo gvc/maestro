@@ -181,3 +181,6 @@ fresh window inherits. Examples of what belongs here:_
 
 - P14: every TUI golden state but `stats` passes; the pending TUI tests left are stats (P15) and
   animations (P16).
+
+- P15: `src/tui/stats.rs` holds the Stats view; `Msg::Stats` carries a read. P16 needs only the
+  animations left in `tests/go-tests-pending.txt`.

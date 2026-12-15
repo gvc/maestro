@@ -17,13 +17,13 @@ use crate::gh;
 use crate::store::{Project, Status, Task, default_prefix};
 
 // The column widths of a task row. The title takes the rest of the line.
-const MARKER_WIDTH: usize = 2;
+pub(super) const MARKER_WIDTH: usize = 2;
 const ID_WIDTH: usize = 8;
 const PROJECT_WIDTH: usize = 12;
 /// "● working", "⠋ launching"
 const AGENT_WIDTH: usize = 11;
 const DATE_WIDTH: usize = 6;
-const COL_GAP: usize = 2;
+pub(super) const COL_GAP: usize = 2;
 const MIN_TITLE: usize = 10;
 
 pub(crate) const MARKER: &str = "›";
@@ -388,7 +388,7 @@ impl Model {
     fn list_lines(&self, cells: usize) -> Vec<Line<'static>> {
         let th = &self.theme;
         if VIEWS[self.view].stats {
-            return Vec::new();
+            return self.stats_lines(cells);
         }
         if !self.loaded {
             return vec![Line::from(span("Loading…", th.muted))];
@@ -421,6 +421,9 @@ impl Model {
     /// Renders the selected task: title, metadata, work line, last comment.
     fn detail_lines(&self) -> Vec<Line<'static>> {
         let th = &self.theme;
+        if VIEWS[self.view].stats {
+            return self.stats_detail_lines();
+        }
         let Some(t) = self.selected_task() else {
             return vec![Line::default(); DETAIL_ROWS];
         };
