@@ -155,13 +155,13 @@ fn test_start_reconciles_every_record() {
     p.select("MAE-1");
     assert_eq!(
         hints(&p.m),
-        format!("{nav}enter focus  d done  e edit  q quit")
+        format!("{nav}enter focus  s sleep  d done  e edit  q quit")
     );
 
     p.select("MAE-2");
     assert_eq!(
         hints(&p.m),
-        format!("{nav}enter resume  p pr  m merge  d done  e edit  q quit")
+        "/ project  n new  enter resume  p pr  m merge  s sleep  d done  e edit  q quit"
     );
     assert_eq!(
         detail(&p.m)[1],

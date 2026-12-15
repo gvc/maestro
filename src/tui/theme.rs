@@ -257,6 +257,8 @@ pub(crate) struct Look {
     pub word: String,
     /// Capitalized, for group headings.
     pub heading: String,
+    /// The heading in Japanese, which the cyber look shows too. Empty when there is none.
+    pub japanese: &'static str,
     pub role: Role,
 }
 
@@ -265,20 +267,22 @@ fn look(glyph: &'static str, word: impl Into<String>, role: Role) -> Look {
         glyph,
         word: word.into(),
         heading: String::new(),
+        japanese: "",
         role,
     }
 }
 
 pub(crate) fn status_look(s: &Status) -> Look {
-    let (glyph, word, heading, role) = match s {
-        Status::Backlog => ("◌", "backlog", "Backlog", Role::Text),
-        Status::Todo => ("○", "todo", "Todo", Role::Text),
-        Status::InProgress => ("◐", "in progress", "In progress", Role::Text),
-        Status::Done => ("✓", "done", "Done", Role::Done),
-        other => ("?", other.as_str(), other.as_str(), Role::Text),
+    let (glyph, word, heading, japanese, role) = match s {
+        Status::Backlog => ("◌", "backlog", "Backlog", "保留", Role::Text),
+        Status::Todo => ("○", "todo", "Todo", "未着手", Role::Text),
+        Status::InProgress => ("◐", "in progress", "In progress", "進行中", Role::Text),
+        Status::Done => ("✓", "done", "Done", "完了", Role::Done),
+        other => ("?", other.as_str(), other.as_str(), "", Role::Text),
     };
     Look {
         heading: heading.into(),
+        japanese,
         ..look(glyph, word, role)
     }
 }
@@ -286,6 +290,15 @@ pub(crate) fn status_look(s: &Status) -> Look {
 /// The agent state shown for a launched task whose agent pane is gone from Rex. Hooks never write
 /// it.
 pub(crate) const AGENT_STOPPED: &str = "stopped";
+
+/// How a sleeping agent shows on screen, in its row and in the heading of its group.
+pub(crate) fn asleep_look() -> Look {
+    Look {
+        heading: "Sleeping".into(),
+        japanese: "睡眠中",
+        ..look("☾", "sleeping", Role::Text)
+    }
+}
 
 /// How an agent state shows on screen. Waiting and stopped have a color in the cyber look only; the
 /// plain look keeps them in the text color.

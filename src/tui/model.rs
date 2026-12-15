@@ -11,7 +11,7 @@ use super::actions::{Merge, Question};
 use super::cyber::Cyber;
 use super::form::{Form, Kind};
 use super::key::Key;
-use super::theme::{Theme, status_look};
+use super::theme::{Look, Theme, asleep_look, status_look};
 use super::{AgentCheck, Cmd, Launcher, Loaded, Msg, PrState, Wrote};
 use crate::error::Error;
 use crate::store::{Agent, Clock, Config, Launch, Project, Status, Store, Task};
@@ -32,7 +32,7 @@ pub(crate) const DETAIL_ROWS: usize = 4;
 pub(crate) const MIN_LIST_ROWS: usize = 1;
 
 /// One tab of the TUI: the task statuses it shows, one group per status, top to bottom, or the
-/// stats.
+/// stats. The in-progress tasks whose agent sleeps get a group of their own, right under the rest.
 pub(crate) struct View {
     pub key: &'static str,
     pub name: &'static str,
@@ -104,9 +104,10 @@ pub(crate) fn key_of(t: &Task) -> TaskKey {
     }
 }
 
-/// The tasks of one status in the current view and filter.
+/// The tasks of one status in the current view and filter, or the sleeping ones among them.
 pub(crate) struct Group<'a> {
-    pub status: Status,
+    /// The glyph and the heading over the tasks.
+    pub look: Look,
     pub tasks: Vec<&'a Task>,
 }
 
@@ -373,6 +374,9 @@ impl Model {
             self.checks.remove(&k);
             self.pr_opened.remove(&k);
         }
+        if let Some(k) = wrote.slept {
+            self.checks.remove(&k); // the next one counts the changes in its worktree
+        }
         if let Some(k) = wrote.shown {
             self.showing.retain(|x| *x != k);
         }
@@ -486,6 +490,7 @@ impl Model {
             }
             "p" => return self.show_pr_selected(),
             "m" => self.ask_merge(),
+            "s" => return self.sleep_selected(),
             "d" => return self.done_selected(),
             "D" => self.discard_selected(),
             "c" => return self.switch_look(),
@@ -597,11 +602,12 @@ impl Model {
             if view.kept {
                 tasks.sort_by(|a, b| b.done.cmp(&a.done));
             }
-            if !tasks.is_empty() {
-                groups.push(Group {
-                    status: status.clone(),
-                    tasks,
-                });
+            let (asleep, awake): (Vec<&Task>, Vec<&Task>) =
+                tasks.into_iter().partition(|t| self.asleep(&key_of(t)));
+            for (look, tasks) in [(status_look(status), awake), (asleep_look(), asleep)] {
+                if !tasks.is_empty() {
+                    groups.push(Group { look, tasks });
+                }
             }
         }
         groups

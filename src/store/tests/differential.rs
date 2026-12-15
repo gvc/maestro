@@ -1399,6 +1399,7 @@ fn records_written_match_go() {
                 worktree_removed: true,
                 kept: s.clone(),
             },
+            asleep: false, // newer than the Go version
         };
         assert_eq!(
             marshal_indent(&l).unwrap() + "\n",

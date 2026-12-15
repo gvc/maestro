@@ -8,10 +8,10 @@ use ratatui::buffer::Buffer;
 use ratatui::style::Color;
 
 use super::launch::*;
-use super::recover::set_agent;
+use super::recover::{record, set_agent};
 use super::stats::{FakeUsage, open_stats, stats_reports};
 use super::*;
-use crate::store::{LOOK_FILE, Look};
+use crate::store::{AgentState, Cleanup, LOOK_FILE, Look};
 use crate::tui::cyber::{Kind, Tone};
 use crate::tui::model::TaskKey;
 use crate::tui::theme::{MIDORI_DARK, MIDORI_LIGHT, Theme};
@@ -314,6 +314,58 @@ fn test_japanese_shows_in_the_dark_mode_only() {
         let japanese = |c: char| matches!(c, '\u{3000}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}');
         assert!(!shown.contains(japanese), "{shown}");
     }
+}
+
+/// MAE-2 launched and put to sleep in the middle of a turn, with the cyber look at rest.
+fn asleep(width: u16, height: u16) -> (TempDir, Model) {
+    let (dir, s, cfg) = cyber_fixture();
+    record(&s, "MAE-2", 2, Cleanup::default());
+    let mut m = open_with_launcher(&s, &cfg, Arc::new(Fake::new(&s)));
+    m.update(Msg::Size(width, height));
+    for k in ["s", "y"] {
+        let cmds = m.update(key(k));
+        run(&mut m, cmds, true);
+    }
+    finish(&mut m);
+    m.update(Msg::Blur);
+    (dir, m)
+}
+
+#[test]
+fn test_a_sleeping_agent_has_its_own_group() {
+    let (_dir, mut m) = asleep(80, 24);
+    let lines = screen(&m);
+    let awake = index_of(&lines, "━ ◐ IN PROGRESS 1 ━");
+    let y = index_of(&lines, "━ ☾ SLEEPING 1 ━");
+    assert!(awake < y && y < index_of(&lines, "━ ○ TODO 2 ━"));
+    assert!(lines[y].contains("━ 睡眠中 ━"), "{}", lines[y]);
+    assert!(lines[y + 1].contains("► MAE-2    ☾ sleeping"));
+    assert_eq!(lines.concat().matches("進行中").count(), 1);
+    assert!(lines[1].contains("enter resume  d done"), "{}", lines[1]);
+    check_widths(&m, 80, 24);
+
+    m.update(key("enter"));
+    assert!(has_strip(&m, "JACK IN!!"));
+}
+
+/// The last state of an agent that sleeps can be working.
+#[test]
+fn test_a_sleeping_agent_adds_no_falling_characters() {
+    let (_dir, mut m) = asleep(80, 40);
+    let key = mae("MAE-2");
+    assert_eq!(m.agents[&key].state, AgentState::Working);
+    m.checks.clear(); // as between the sleep and the next check
+    m.update(Msg::Focus);
+    let mut screens = BTreeSet::new();
+    for _ in 0..100 {
+        m.update(Msg::Idle);
+        let shown = screen(&m);
+        let agent = m.agents.remove(&key).unwrap();
+        assert_eq!(shown, screen(&m));
+        m.agents.insert(key.clone(), agent);
+        screens.insert(shown);
+    }
+    assert!(screens.len() > 10, "nothing falls");
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! maestro's terminal interface: the Tasks and Backlog views over the task store, where the user
-//! creates, moves, edits, launches and resumes tasks, merges their pull requests, and marks them
-//! done, the Done view of the tasks done lately, and the Stats view of the tokens and cost of each
-//! project's Claude Code sessions.
+//! creates, moves, edits, launches and resumes tasks, puts their agents to sleep, merges their pull
+//! requests, and marks them done, the Done view of the tasks done lately, and the Stats view of the
+//! tokens and cost of each project's Claude Code sessions.
 //!
 //! The [`Model`] takes a [`Msg`] in `update` and returns [`Cmd`]s: work to run outside it, whose
 //! result comes back as another message. [`run`] is the loop that does that on a terminal.
@@ -65,6 +65,7 @@ pub trait Launcher: Send + Sync {
     fn focus(&self, deadline: Deadline, rec: &Launch) -> Result<()>;
     fn check(&self, deadline: Deadline, rec: &Launch) -> Result<Check>;
     fn resume(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch>;
+    fn sleep(&self, deadline: Deadline, rec: &Launch) -> Result<()>;
     fn pr(&self, deadline: Deadline, rec: &Launch) -> Result<Option<gh::Pr>>;
     fn open_pr(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()>;
     fn show_pr(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()>;
@@ -88,6 +89,9 @@ impl Launcher for launch::Launcher {
     }
     fn resume(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch> {
         self.resume(deadline, p, id)
+    }
+    fn sleep(&self, deadline: Deadline, rec: &Launch) -> Result<()> {
+        self.sleep(deadline, rec)
     }
     fn pr(&self, deadline: Deadline, rec: &Launch) -> Result<Option<gh::Pr>> {
         self.pr(deadline, rec)
@@ -173,6 +177,8 @@ pub struct Wrote {
     pub(crate) launch: Option<model::TaskKey>,
     /// The task whose resume ran.
     pub(crate) resume: Option<model::TaskKey>,
+    /// The task whose agent was put to sleep.
+    pub(crate) slept: Option<model::TaskKey>,
     /// The task whose PR was asked to show beside the list.
     pub(crate) shown: Option<model::TaskKey>,
     /// The task whose PR merge ran.

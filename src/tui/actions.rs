@@ -1,13 +1,13 @@
-//! What the TUI does with a launched task: launch, focus and resume its agent, check that it runs,
-//! check, show and merge its pull request, mark it done and clean it up. Also the spinner of a task
-//! that starts.
+//! What the TUI does with a launched task: launch, focus and resume its agent, put it to sleep,
+//! check that it runs, check, show and merge its pull request, mark it done and clean it up. Also
+//! the spinner of a task that starts.
 
 use std::time::Duration;
 
 use jiff::Timestamp;
 
 use super::model::{Model, TaskKey, key_of, launchable};
-use super::theme::{AGENT_STOPPED, Look, Role, agent_look, pr_look, status_look};
+use super::theme::{AGENT_STOPPED, Look, Role, agent_look, asleep_look, pr_look, status_look};
 use super::{Cmd, Msg, Wrote};
 use crate::exec::Deadline;
 use crate::gh;
@@ -25,6 +25,7 @@ pub(crate) const AGENT_INTERVAL: Duration = Duration::from_secs(5);
 // The time limits of the launcher's actions.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(120);
 const FOCUS_TIMEOUT: Duration = Duration::from_secs(15);
+const SLEEP_TIMEOUT: Duration = Duration::from_secs(15);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 const PR_TIMEOUT: Duration = Duration::from_secs(30);
 const SHOW_TIMEOUT: Duration = Duration::from_secs(60);
@@ -85,6 +86,8 @@ pub(crate) enum Question {
     Done { key: TaskKey, launched: bool },
     /// Delete the done task's kept worktree with the uncommitted changes in it?
     Discard { key: TaskKey },
+    /// Put the agent to sleep although it may be in the middle of a turn?
+    Sleep { key: TaskKey },
 }
 
 /// Whether `since` is `interval` ago or more.
@@ -98,8 +101,8 @@ fn wrote(wrote: Wrote) -> Msg {
 
 impl Model {
     /// Focuses the agent tab of the selected task when it has a launch record, resumes its agent
-    /// when the agent stopped, and launches a task that has no record. With `grill`, launches with
-    /// an agent that grills the user before it builds.
+    /// when the agent stopped or sleeps, and launches a task that has no record. With `grill`,
+    /// launches with an agent that grills the user before it builds.
     pub(crate) fn start_selected(&mut self, grill: bool) -> Vec<Cmd> {
         let Some(t) = self.selected_task().cloned() else {
             return Vec::new();
@@ -140,6 +143,9 @@ impl Model {
                 }
                 return self.resume(&t);
             }
+            if self.asleep(&k) {
+                return self.resume(&t); // not checked since it fell asleep
+            }
             return vec![Cmd::run(move || {
                 let focused = launcher.focus(Deadline::after(FOCUS_TIMEOUT), &rec);
                 wrote(Wrote {
@@ -178,6 +184,66 @@ impl Model {
                 ..Wrote::default()
             })
         })]
+    }
+
+    /// Puts the agent of the selected task to sleep: at once when it is ready or stopped, else
+    /// after a question, because it may be in the middle of a turn.
+    pub(crate) fn sleep_selected(&mut self) -> Vec<Cmd> {
+        let Some(t) = self.selected_task().cloned() else {
+            return Vec::new();
+        };
+        let k = key_of(&t);
+        let stopped = self.stopped(&k);
+        let refusal = if t.status != Status::InProgress {
+            let word = status_look(&t.status).word;
+            Some(format!("{} is {word}: only in progress tasks sleep", t.id))
+        } else if self.launching.contains(&k) {
+            Some(format!("{} is launching", t.id))
+        } else if self.resuming.contains(&k) {
+            Some(format!("{} is resuming", t.id))
+        } else if self.asleep(&k) {
+            Some(format!("{} sleeps already", t.id))
+        } else if let Some(rec) = self.launches.get(&k) {
+            stopped
+                .filter(|c| c.worktree_missing)
+                .map(|_| format!("{}: its worktree is missing: {}", t.id, rec.worktree))
+        } else {
+            Some(format!("{} is not launched", t.id))
+        };
+        if refusal.is_some() {
+            self.action_err = refusal;
+            return Vec::new();
+        }
+        let ready = |a: &Agent| a.state == AgentState::Ready;
+        if stopped.is_some() || self.agents.get(&k).is_some_and(ready) {
+            return self.sleep(&k);
+        }
+        self.confirm = Some(Question::Sleep { key: k });
+        Vec::new()
+    }
+
+    /// Puts the agent of task `k` to sleep in a command.
+    fn sleep(&self, k: &TaskKey) -> Vec<Cmd> {
+        let (Some(launcher), Some(rec)) = (self.launcher.clone(), self.launches.get(k).cloned())
+        else {
+            return Vec::new();
+        };
+        let k = k.clone();
+        vec![Cmd::run(move || {
+            let slept = launcher.sleep(Deadline::after(SLEEP_TIMEOUT), &rec);
+            wrote(Wrote {
+                err: slept.err().map(|e| format!("sleep {}: {e}", k.id)),
+                slept: Some(k),
+                ..Wrote::default()
+            })
+        })]
+    }
+
+    /// Whether the agent of in-progress task `k` sleeps: the user closed its tab with s, and
+    /// nothing resumed it since.
+    pub(crate) fn asleep(&self, k: &TaskKey) -> bool {
+        self.launches.get(k).is_some_and(|rec| rec.asleep)
+            && self.task(k).is_some_and(|t| t.status == Status::InProgress)
     }
 
     /// Gives the stopped task `t` a new agent in a command.
@@ -356,12 +422,12 @@ impl Model {
     }
 
     /// Whether the last check of task `k` says that the agent of the task's current launch record
-    /// runs.
+    /// runs. A check that started before the agent fell asleep does not count.
     fn running(&self, k: &TaskKey) -> bool {
         let (Some(c), Some(rec)) = (self.checks.get(k), self.launches.get(k)) else {
             return false;
         };
-        c.err.is_none() && c.pane == rec.rex && c.check.running
+        c.err.is_none() && c.pane == rec.rex && c.check.running && !rec.asleep
     }
 
     /// Opens the PR pane of task `k` once per PR: when its agent runs and is ready, its PR is
@@ -478,6 +544,7 @@ impl Model {
                 Some(t) => self.clean_up(&t, true),
                 None => Vec::new(),
             },
+            Question::Sleep { key } => self.sleep(&key),
         }
     }
 
@@ -655,16 +722,19 @@ impl Model {
     }
 
     /// How the agent column and the details show task `k`: the spinner while the task launches,
-    /// resumes or merges, else its agent state, which is stopped when its last check says so. The
-    /// look has no glyph when there is nothing to show.
+    /// resumes or merges, else that its agent sleeps, else its agent state, which is stopped when
+    /// its last check says so. The look has no glyph when there is nothing to show.
     pub(crate) fn agent_shown(&self, k: &TaskKey) -> Look {
         if let Some(word) = self.busy(k) {
             return Look {
                 glyph: SPINNER_FRAMES[self.spin_frame],
                 word: word.into(),
-                heading: String::new(),
                 role: Role::Spinner,
+                ..Look::default()
             };
+        }
+        if self.asleep(k) {
+            return asleep_look();
         }
         let state = if self.stopped(k).is_some() {
             AgentState::parse(AGENT_STOPPED)

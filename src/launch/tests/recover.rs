@@ -7,7 +7,7 @@ use super::*;
 use crate::claude;
 use crate::error::ErrorKind;
 use crate::launch::Check;
-use crate::store::{Cleanup, Launch, PrPane, RexPane};
+use crate::store::{AgentState, Cleanup, Launch, PrPane, RexPane};
 
 /// Launches MAE-1 for real: rex calls 1 (ls) and 2 (new), so its agent is pane block:2 in tab
 /// window:2 of session session:2.
@@ -320,6 +320,112 @@ fn test_resume_refusals() {
             assert_eq!(call[..2], strings(&["window", "ls"]), "{name}");
         }
         assert_eq!(e.claude.runs().len(), 1, "{name}");
+        assert_eq!(record_file(&e), before, "{name}");
+    }
+}
+
+/// The call that closes the tab of the agent of [`launched_task`].
+fn close_tab() -> Vec<String> {
+    strings(&["window", "close", "-s", "session:2", "window:2"])
+}
+
+#[test]
+fn test_sleep_closes_the_tab_and_resume_wakes_the_agent() {
+    let e = Env::new();
+    let launched = launched_task(&e);
+
+    e.launcher.sleep(CTX, &launched).unwrap();
+    assert_eq!(e.rex.calls()[2..], [close_tab()]);
+    let asleep = e.store.get_launch("maestro", "MAE-1").unwrap();
+    let want = Launch {
+        asleep: true,
+        ..launched.clone()
+    };
+    assert_eq!(asleep, want, "only the mark changes");
+    assert!(record_file(&e).unwrap().contains("\"asleep\": true"));
+    assert_eq!(e.launcher.check(CTX, &asleep).unwrap(), stopped(false, 0));
+    assert_eq!(e.status("MAE-1"), Status::InProgress);
+
+    let rec = e.launcher.resume(CTX, &e.project, "MAE-1").unwrap();
+    assert!(!rec.asleep);
+    assert!(!record_file(&e).unwrap().contains("asleep"));
+    let runs = e.claude.runs();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[1].args[..2], ["--resume", &launched.session_id]);
+    assert_eq!(runs[1].dir, launched.worktree);
+}
+
+#[test]
+fn test_sleep_marks_an_agent_that_stopped() {
+    let e = Env::new();
+    let rec = launched_task(&e);
+    e.rex
+        .fail(3, 3, "Error: window target \"window:2\" not found\n");
+    e.launcher.sleep(CTX, &rec).unwrap();
+    assert!(e.store.get_launch("maestro", "MAE-1").unwrap().asleep);
+}
+
+#[test]
+fn test_sleep_keeps_the_session_that_the_agent_is_in() {
+    const CLEARED: &str = "11111111-2222-4333-8444-555555555555";
+    // The event and the session of the last hook, and whether the record takes the session.
+    let cases = [
+        ("Stop", CLEARED, true),
+        // Right after /clear, the new session has no conversation to resume.
+        ("SessionStart", CLEARED, false),
+        ("Stop", "", false),
+        ("Stop", "--continue", false),
+    ];
+    for (event, session, takes) in cases {
+        let e = Env::new();
+        let rec = launched_task(&e);
+        e.store
+            .set_agent("MAE-1", AgentState::Ready, event, session, false)
+            .unwrap();
+        e.launcher.sleep(CTX, &rec).unwrap();
+        let want = if takes { session } else { &rec.session_id };
+        let got = e.store.get_launch("maestro", "MAE-1").unwrap();
+        assert_eq!(got.session_id, want, "{event} {session:?}");
+    }
+}
+
+#[test]
+fn test_sleep_refusals() {
+    type Setup = fn(&Env);
+    let cases: [(&str, Setup, &str, usize); 4] = [
+        (
+            "no tab",
+            |e| edit(e, |r| r.rex = RexPane::default()),
+            "MAE-1: the launch record has no Rex tab: ",
+            0,
+        ),
+        (
+            "no session ID",
+            |e| edit(e, |r| r.session_id = "--continue".into()),
+            "MAE-1: the launch record has no Claude session ID: ",
+            0,
+        ),
+        (
+            "no record",
+            |e| e.store.remove_launch("maestro", "MAE-1").unwrap(),
+            "launch record MAE-1: ",
+            0,
+        ),
+        (
+            "rex fails",
+            |e| e.rex.fail(3, 1, "Error: cannot connect to the server\n"),
+            "rex window close",
+            1,
+        ),
+    ];
+    for (name, setup, want, closes) in cases {
+        let e = Env::new();
+        let rec = launched_task(&e);
+        setup(&e);
+        let before = record_file(&e);
+        let err = e.launcher.sleep(CTX, &rec).unwrap_err();
+        assert!(err.to_string().starts_with(want), "{name}: {err}");
+        assert_eq!(e.rex.calls().len(), 2 + closes, "{name}");
         assert_eq!(record_file(&e), before, "{name}");
     }
 }

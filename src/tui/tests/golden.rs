@@ -188,6 +188,13 @@ fn stopped(size: (u16, u16)) -> State {
     state
 }
 
+/// MAE-5 put to sleep.
+fn sleeping(size: (u16, u16)) -> State {
+    let mut state = stopped(size);
+    keys(&mut state, &["s"]);
+    state
+}
+
 /// The fixture with MAE-2 launched and selected, its PR open, unless `edit` changes the store or
 /// the fake.
 fn pr_fixture(size: (u16, u16), edit: fn(&Fake)) -> State {
@@ -264,7 +271,7 @@ fn stats(size: (u16, u16)) -> State {
 }
 
 /// The states, by name. A state whose golden file is pending has no builder yet.
-const STATES: [(&str, Build); 20] = [
+const STATES: [(&str, Build); 21] = [
     ("tasks", tasks),
     ("backlog", backlog),
     ("done", done),
@@ -279,6 +286,7 @@ const STATES: [(&str, Build); 20] = [
     ("help", help),
     ("agents", agents),
     ("stopped", stopped),
+    ("sleeping", sleeping),
     ("pr", pr),
     ("merge", merge),
     ("merging", merging),

@@ -332,6 +332,9 @@ impl Model {
                     format!("delete {}'s worktree and changes?", key.id),
                     "y delete",
                 ),
+                Question::Sleep { key } => {
+                    (format!("{} is not ready: sleep anyway?", key.id), "y sleep")
+                }
             };
             return Hints {
                 about: clean(&text),
@@ -388,12 +391,14 @@ impl Model {
             let k = key_of(t);
             let launched = self.launches.contains_key(&k);
             let stopped = self.stopped(&k);
+            let asleep = self.asleep(&k);
             let done = t.status == Status::Done;
             let launching = self.launching.contains(&k) || self.resuming.contains(&k);
             match stopped {
                 _ if done || launching => {}
                 Some(c) if c.worktree_missing => {}
                 Some(_) => keys.push("enter resume".into()),
+                None if asleep => keys.push("enter resume".into()),
                 None if launched => keys.push("enter focus".into()),
                 None if launchable(&t.status) => {
                     keys.extend(["enter launch".into(), "g grill".into()]);
@@ -408,6 +413,9 @@ impl Model {
                 }
             }
             if t.status == Status::InProgress && !launching {
+                if launched && !asleep && stopped.is_none_or(|c| !c.worktree_missing) {
+                    keys.push("s sleep".into());
+                }
                 keys.push("d done".into());
             } else if done && launched && !self.cleaning.contains(&k) {
                 keys.push("d clean up".into());
@@ -453,10 +461,9 @@ impl Model {
         let kept = VIEWS[self.view].kept;
         let mut lines = Vec::new();
         for g in groups {
-            let look = status_look(&g.status);
             lines.push(Line::from(vec![
-                span(look.glyph, th.style(look.role)),
-                span(format!(" {}", look.heading), th.text),
+                span(g.look.glyph, th.style(g.look.role)),
+                span(format!(" {}", g.look.heading), th.text),
                 Span::raw(" "),
                 span(g.tasks.len().to_string(), th.muted),
             ]));

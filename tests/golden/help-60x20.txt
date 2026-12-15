@@ -11,10 +11,10 @@ Task list
   g          launch, grill first
   p          show the PR here
   m          merge the PR
+  s          put the agent to sleep
   d          mark done, or clean up
   D          delete a kept worktree
   b          todo task to backlog
   t          backlog task to todo
   P          move to another project
   e          edit the task file
-  ?          show or hide the keys

@@ -1,5 +1,5 @@
  1 Tasks   2 Backlog   3 Done   4 Stats   / all projects
-/ project  n new  enter resume  d done  e edit  q quit
+/ project  n new  enter resume  s sleep  d done  e edit
 ◐ In progress 2
   MAE-2    ● working    Fix the login…  maestro       Dec 08
 › MAE-5    ■ stopped    Resume the st…  maestro       Dec 08

@@ -221,7 +221,7 @@ fn test_hints_with_a_pr() {
     let mut p = open_pr(&f);
     assert_eq!(
         hints(&p.m),
-        "/ project  ↑↓ select  n new  enter focus  p pr  m merge  d done  e edit  q quit"
+        "/ project  n new  enter focus  p pr  m merge  s sleep  d done  e edit  q quit"
     );
     set_pr(&f, draft());
     later(&mut p);

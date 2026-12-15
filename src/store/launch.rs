@@ -44,6 +44,9 @@ pub struct Launch {
     /// first step.
     #[serde(skip_serializing_if = "Cleanup::is_zero")]
     pub cleanup: Cleanup,
+    /// The user put the agent to sleep: its tab is closed until a resume wakes it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub asleep: bool,
 }
 
 impl GoStruct for Launch {
@@ -55,6 +58,7 @@ impl GoStruct for Launch {
         "pr",
         "launched",
         "cleanup",
+        "asleep",
     ];
 
     fn read_field<'de, A: MapAccess<'de>>(
@@ -69,7 +73,8 @@ impl GoStruct for Launch {
             3 => map.next_value_seed(Fill(&mut self.rex)),
             4 => map.next_value_seed(Fill(&mut self.pr)),
             5 => read_time(map, &mut self.launched),
-            _ => map.next_value_seed(Fill(&mut self.cleanup)),
+            6 => map.next_value_seed(Fill(&mut self.cleanup)),
+            _ => read_value(map, &mut self.asleep),
         }
     }
 }

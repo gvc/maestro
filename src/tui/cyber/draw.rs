@@ -20,12 +20,12 @@ use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Effect, Kind, Tone, progress};
-use crate::store::{AgentState, Status, Task};
+use crate::store::{AgentState, Task};
 use crate::tui::anim::{FPS, Target};
 use crate::tui::model::{HEADER_ROWS, Model, VIEWS, key_of};
 use crate::tui::stats::{StatsLine, StatsTable, StatsView, fit_right};
 use crate::tui::text::{clean, fit, line_width, span, truncate, truncate_line, width};
-use crate::tui::theme::{Palette, Role, Theme, mix, status_look};
+use crate::tui::theme::{Palette, Role, Theme, mix};
 use crate::tui::view::{
     ADD_PROJECT_HINT, ALL_PROJECTS, CHOICE_GAP, COL_GAP, Columns, DATE_SHORT, FILTER_GAP,
     HELP_HINT, HINT_GAP, Hints, ID_WIDTH, MARKER_WIDTH, columns, format_time,
@@ -80,17 +80,6 @@ impl Effect {
 
     fn ms(&self) -> u64 {
         self.frame as u64 * 1000 / FPS
-    }
-}
-
-/// The Japanese for a group heading: in progress, not started, on hold, completed.
-fn japanese(s: &Status) -> &'static str {
-    match s {
-        Status::InProgress => "進行中",
-        Status::Todo => "未着手",
-        Status::Backlog => "保留",
-        Status::Done => "完了",
-        Status::Other(_) => "",
     }
 }
 
@@ -492,7 +481,7 @@ impl Model {
         for g in &groups {
             if shown.contains(&line) {
                 let y = top + line - self.offset;
-                let look = status_look(&g.status);
+                let look = &g.look;
                 let glyph = if look.role == Role::Done {
                     th.done
                 } else {
@@ -506,7 +495,7 @@ impl Model {
                 ]);
                 let used = self.heading_left() + line_width(&heading);
                 self.draw_heading(c, y, top, cells, heading);
-                let name = format!(" {} ", japanese(&g.status));
+                let name = format!(" {} ", look.japanese);
                 let x = cells.saturating_sub(self.heading_left() + width(&name));
                 if th.dark && cells >= JAPANESE_WIDTH && width(&name) > 2 && x > used {
                     c.text(x, y, &name, th.rule.fg(th.palette.faint));
@@ -727,7 +716,10 @@ impl Model {
             return;
         }
         let working = self.agents.iter().filter(|(k, a)| {
-            a.state == AgentState::Working && self.task(k).is_some() && self.stopped(k).is_none()
+            a.state == AgentState::Working
+                && self.task(k).is_some()
+                && self.stopped(k).is_none()
+                && !self.asleep(k)
         });
         let share = 0.08 + 0.048 * working.count().min(4) as f64;
         let left = self.list_left();

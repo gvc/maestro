@@ -1,5 +1,5 @@
  1 Tasks   2 Backlog   3 Done   4 Stats   / all projects
-/ project  n new  enter focus  p pr  d done  e edit  q quit
+/ project  n new  enter focus  p pr  s sleep  d done  e edit
 ◐ In progress 1
 › MAE-2    ⠋ merging    Fix the login…  maestro       Dec 08
 ○ Todo 2

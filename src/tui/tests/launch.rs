@@ -49,11 +49,13 @@ pub(super) struct Calls {
     pub checked: Vec<String>, // project/ID
     pub resumed: Vec<String>,
     pub resume_err: Option<String>,
+    pub slept: Vec<String>, // project/ID
+    pub sleep_err: Option<String>,
 }
 
 /// Records calls. A launch writes the record and the status, an opened PR pane its PR, a resume
-/// the new pane, and a cleanup removes the record or keeps it, the way the real launcher does. An
-/// agent runs unless `stopped` holds its check.
+/// the new pane, a sleep its mark, and a cleanup removes the record or keeps it, the way the real
+/// launcher does. An agent runs unless `stopped` holds its check.
 pub(super) struct Fake {
     pub store: Store,
     calls: Mutex<Calls>,
@@ -139,9 +141,22 @@ impl Launcher for Fake {
         self.store.update_launch(&p.name, id, |r| {
             r.rex = pane("r");
             (r.pr, r.cleanup) = (PrPane::default(), Cleanup::default());
+            r.asleep = false;
             Ok(())
         })?;
         self.store.get_launch(&p.name, id)
+    }
+
+    fn sleep(&self, _: Deadline, rec: &Launch) -> Result<()> {
+        let key = format!("{}/{}", rec.project, rec.id);
+        let mut calls = self.calls();
+        calls.slept.push(key.clone());
+        fail(&calls.sleep_err)?;
+        calls.stopped.entry(key).or_default();
+        self.store.update_launch(&rec.project, &rec.id, |r| {
+            r.asleep = true;
+            Ok(())
+        })
     }
 
     fn pr(&self, _: Deadline, rec: &Launch) -> Result<Option<gh::Pr>> {

@@ -12,16 +12,16 @@ keys · esc close
 ┃   g          launch, grill first          alt+delete     delete the word after                                       ┃
 ┃   p          show the PR here             enter          create, move or apply                                       ┃
 ┃   m          merge the PR                 esc            cancel                                                      ┃
-┃   d          mark done, or clean up                                                                                  ┃
-┃   D          delete a kept worktree     Project field                                                                ┃
-┃   b          todo task to backlog         type           filter the projects                                         ┃
-┃   t          backlog task to todo         ← →            pick a project                                              ┃
-┃   P          move to another project                                                                                 ┃
-┃   e          edit the task file         Yes or no question                                                           ┃
-┃   ?          show or hide the keys        y              yes                                                         ┃
-┃   c          cyber look on or off         any other key  cancel                                                      ┃
+┃   s          put the agent to sleep                                                                                  ┃
+┃   d          mark done, or clean up     Project field                                                                ┃
+┃   D          delete a kept worktree       type           filter the projects                                         ┃
+┃   b          todo task to backlog         ← →            pick a project                                              ┃
+┃   t          backlog task to todo                                                                                    ┃
+┃   P          move to another project    Yes or no question                                                           ┃
+┃   e          edit the task file           y              yes                                                         ┃
+┃   ?          show or hide the keys        any other key  cancel                                                      ┃
+┃   c          cyber look on or off                                                                                    ┃
 ┃   q, ctrl+c  quit                                                                                                    ┃
-┃                                                                                                                      ┃
 ┃                                                                                                                      ┃
 ┃                                                                                                                      ┃
 ┃                                                                                                                      ┃

@@ -1,5 +1,5 @@
  1 Tasks   2 Backlog   3 Done   4 Stats   / all projects   N new project  ? keys
-/ project  ↑↓ select  n new  enter focus  p pr  d done  e edit  q quit
+/ project  ↑↓ select  n new  enter focus  p pr  s sleep  d done  e edit  q quit
 ◐ In progress 1
 › MAE-2    ⠋ merging    Fix the login redirect              maestro       Dec 08
 ○ Todo 2

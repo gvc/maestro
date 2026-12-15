@@ -14,6 +14,7 @@ mod moves;
 mod pr;
 mod project;
 mod recover;
+mod sleep;
 mod spinner;
 mod stats;
 mod theme;

@@ -1,11 +1,11 @@
-//! Recovery: what runs of a launched task, and a new agent for a stopped one.
+//! Recovery: what runs of a launched task, sleep for its agent, and a new agent for a stopped one.
 
 use std::fs;
 use std::io;
 use std::path::Path;
 
 use super::git::same_path;
-use super::{Launcher, rex_pane, tab_label};
+use super::{Launcher, agent_pane, rex_pane, tab_label};
 use crate::error::{Error, ErrorKind, Result, quote};
 use crate::exec::Deadline;
 use crate::rex;
@@ -83,10 +83,55 @@ impl Launcher {
         Ok(out.iter().filter(|&&b| b == b'\n').count())
     }
 
+    /// Puts the agent of the launched task to sleep: closes its Rex tab, which ends the agent, and
+    /// marks the record asleep. The worktree, the branch and the Claude session stay, so
+    /// [`Launcher::resume`] wakes the agent in the same conversation. An agent that stopped already
+    /// only gets the mark.
+    ///
+    /// Sleep closes the tab and writes the record while it holds the lock of the project's launch
+    /// records, as resume does, so the mark never lands on an agent that runs.
+    pub fn sleep(&self, deadline: Deadline, rec: &Launch) -> Result<()> {
+        self.store.update_launch(&rec.project, &rec.id, |r| {
+            if r.rex.tab.is_empty() {
+                return Err(self.missing(r, "tab"));
+            }
+            if let Some(session) = self.last_session(r) {
+                r.session_id = session;
+            }
+            if !is_session_id(&r.session_id) {
+                return Err(self.no_session(r));
+            }
+            self.rex.close_tab(deadline, &agent_pane(&r.rex))?;
+            r.asleep = true;
+            Ok(())
+        })
+    }
+
+    /// The Claude session that the task's agent reported last. `/clear` starts a new one, which the
+    /// record does not know. A session that only started has no conversation to resume, so it does
+    /// not count.
+    fn last_session(&self, rec: &Launch) -> Option<String> {
+        let (agents, _) = self.store.agents();
+        agents
+            .into_iter()
+            .find(|a| a.project == rec.project && a.id == rec.id)
+            .filter(|a| a.event != "SessionStart" && is_session_id(&a.session_id))
+            .map(|a| a.session_id)
+    }
+
+    /// Returns the error for a launch record whose session ID cannot be resumed.
+    fn no_session(&self, rec: &Launch) -> Error {
+        Error::other(format!(
+            "{}: the launch record has no Claude session ID: {}",
+            rec.id,
+            self.store.launch_path(&rec.project, &rec.id).display()
+        ))
+    }
+
     /// Gives the task `id` of project `p` a new agent after its agent stopped: a Rex tab, in the
     /// session labelled with the project name, that runs `claude --resume` with the recorded
     /// Claude session ID, in the task's worktree, with the hook settings and the environment of a
-    /// launch. The record then holds the new pane, and no PR pane or cleanup progress.
+    /// launch. The record then holds the new pane, and no PR pane, cleanup progress or sleep.
     ///
     /// Resume refuses while the agent's pane is still in its tab, with
     /// [`ErrorKind::AgentRunning`]. It checks that, opens the tab and writes the record while it
@@ -113,10 +158,7 @@ impl Launcher {
                 return Err(self.missing(r, "pane"));
             }
             if !is_session_id(&r.session_id) {
-                return Err(Error::other(format!(
-                    "{id}: the launch record has no Claude session ID: {}",
-                    self.store.launch_path(&p.name, id).display()
-                )));
+                return Err(self.no_session(r));
             }
             if self.pane_alive(deadline, &r.rex, &r.rex.pane)? {
                 return Err(Error::new(
@@ -154,6 +196,7 @@ impl Launcher {
             r.rex = rex_pane(pane);
             r.pr = PrPane::default();
             r.cleanup = Cleanup::default();
+            r.asleep = false;
             rec = r.clone();
             Ok(())
         })?;

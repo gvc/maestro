@@ -125,17 +125,18 @@ the file a new name.
 
 | Key | Where | Action |
 |---|---|---|
-| `1` / `2` / `3` / `4` | anywhere | Tasks view (in progress, todo, and done tasks until cleaned up) / Backlog view / Done view / Stats view |
+| `1` / `2` / `3` / `4` | anywhere | Tasks view (in progress, sleeping, todo, and done tasks until cleaned up) / Backlog view / Done view / Stats view |
 | `/` | anywhere | filter by project (form: type to filter, `←` `→` pick, `enter` apply, `esc` cancel) |
 | `esc` | anywhere | show all projects |
 | `↑` `↓`, `k` `j` | anywhere | select a task; in the Stats view, scroll the table |
 | `n` | Tasks or Backlog view | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `ctrl+a` `ctrl+e` jump to the start and the end, `alt+backspace` `alt+delete` delete the word before and after the cursor, `enter` create, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
 | `N` | anywhere | new project in `config.yml` (form: name, repo, prefix, Claude config dir, permission mode; keys as in the task form) |
 | `enter` | todo or backlog task | launch |
-| `enter` | launched task | focus its agent tab, or resume a stopped agent |
+| `enter` | launched task | focus its agent tab, or resume a stopped or sleeping agent |
 | `g` | todo or backlog task | launch with an agent that grills you before it builds (see Grilling) |
 | `p` | launched task with a PR | show the PR beside the task list: the summary and the diff (see Pull requests) |
 | `m`, then `y` | open, non-draft PR | squash-merge the PR |
+| `s` | launched in-progress task | put its agent to sleep (see Sleep); asks first when the agent is not ready |
 | `d`, then `y` | in-progress task | mark done and close its tab |
 | `d` | done task with a launch record | run its cleanup again |
 | `D`, then `y` | done task whose worktree was kept | delete the worktree and its uncommitted changes (see Done and cleanup) |
@@ -357,6 +358,7 @@ no settings file. The hook maps each event to a state:
 | waiting | `◆` | `PreToolUse` of `AskUserQuestion`, `PermissionRequest`, `Elicitation`, `StopFailure`; `Stop` and `idle_prompt` after `maestro waiting` |
 | ready | moss `✓` | `SessionStart` (startup, resume, clear), `Stop`, `Notification` `idle_prompt` |
 | stopped | `■` | not a hook: the TUI found the agent's Rex pane gone |
+| sleeping | `☾` | not a hook: `s` put the agent to sleep (see Sleep) |
 | launching, resuming | green spinner `⠋` | not a hook: `enter` or `g` started a launch or a resume, and the launcher has not returned yet (see Animations) |
 | merging | green spinner `⠋` | not a hook: `m` `y` started a merge, and no PR check has seen its outcome yet (see Pull requests) |
 
@@ -373,6 +375,34 @@ set.
 In the task list, the state sits between the ID and the title. When no listed task has a state, the
 list has no column for it and the titles start right after the IDs. On a narrow screen the project
 drops out first, then the date, then the state.
+
+### Sleep
+
+`s` frees the memory of an agent that you do not need now. The agent ends, its work stays, and
+`enter` wakes it later.
+
+```
+ ◐ In progress ──── s ────> ☾ Sleeping
+       ^                         │
+       └──────── enter ──────────┘
+```
+
+1. `s` closes the agent's Rex tab, which ends the agent and everything it started, such as a
+   development server. The worktree, the branch and the Claude session stay.
+2. The task moves to the Sleeping group of the Tasks view, between In progress and Todo. Its status
+   in the task file stays `in-progress`.
+3. `enter` resumes the agent as it resumes a stopped one (see Recovery): a new tab runs
+   `claude --resume <session ID>` in the same worktree.
+
+- A ready agent sleeps at once. `s` asks first when the agent works or waits, because sleep would
+  cut its turn short.
+- `s` on a stopped agent only moves the task to Sleeping.
+- maestro still checks the PR of a sleeping task. `p` and `m` work, and a merge makes the task done.
+- The launch record holds the sleep as `asleep`, so the task still sleeps after a restart of maestro
+  or of the computer.
+- `s` also saves the ID of the agent's current Claude session, which changes with `/clear`. `enter`
+  then reopens the conversation you left. When you sent no prompt after the `/clear`, it reopens the
+  one before, because the new one is empty.
 
 ### Pull requests
 
@@ -566,7 +596,8 @@ work. All of this stops when the terminal reports that another window or pane ha
 agent stays orange then.
 
 The Japanese shows on a dark terminal only, and a narrow one leaves it out. The headings repeat the
-English word next to them: 進行中 is in progress, 未着手 not started, 保留 on hold and 完了 completed.
+English word next to them: 進行中 is in progress, 睡眠中 asleep, 未着手 not started, 保留 on hold and
+完了 completed.
 電脳, at the bottom right, is "cyberbrain", a word from *Ghost in the Shell*. The falling characters
 are single sounds with no meaning, and on a light terminal they are hex digits.
 
@@ -687,7 +718,9 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   for the repository.
 - Cleanup leaves the project's Rex session open with no tabs. The next launch reuses it.
 - An empty `.claude/worktrees/` folder stays in the repo (ignored).
-- `/clear` inside an agent starts a new Claude session; resume reopens the session in the record.
+- `/clear` inside an agent starts a new Claude session. When that agent then stops on its own, resume
+  reopens the session in the record, which is the one before the `/clear`. Sleep does not have this
+  gap.
 - Resume does not close an old tab that still holds the PR pane.
 - GitHub gives no diff of more than 20,000 lines. The page then shows the error in place of the
   diff.
@@ -749,7 +782,7 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   already described what maestro does, so the port needed no new spec. Features newer than the port,
   such as `maestro new`, have no Go test. Their tests carry no such comment, and
   `tests/go-tests.txt` does not list them.
-- `tests/golden/` holds 19 screens at three sizes, and the TUI must draw the same text. The Go TUI
+- `tests/golden/` holds 21 screens at three sizes, and the TUI must draw the same text. The Go TUI
   drew the first version of them. They catch changes of layout that no other test checks. The test
   only compares, so after a wanted change of a screen, edit its files by hand. `tests/golden-cyber/`
   does the same for 8 screens of the cyber look at rest.
@@ -849,6 +882,10 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   it, and a name must stay taken after that.
 - Cleanup keeps uncommitted work. A worktree with changes stays until you press `D` and answer `y`,
   and a branch is deleted only when its merged PR contains it.
+- Sleep ends the agent's process, because Rex cannot suspend a session and a paused process would keep
+  its memory. The conversation survives because Claude Code keeps it on disk.
+- Sleeping is a mark in the launch record and not a task status. The task is still in progress, the
+  task file format stays as it is, and a resume or a cleanup drops the mark with no extra step.
 - `d` never deletes uncommitted work, so you can press it at any time to try a cleanup again.
   Deleting a worktree with changes has its own key, `D`. After `D`, the branch of a closed PR stays,
   as it does after `d`, because its commits may be nowhere else.
