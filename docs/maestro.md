@@ -2,9 +2,10 @@
 
 ## What this is
 
-maestro is a terminal command center for coding agents, written in Go. It follows the main loop of
-[alto](https://www.usealto.dev/), but keeps tasks in Markdown files under `~/.maestro/` instead of
-Linear. You manage tasks. maestro manages the worktrees, branches, terminal tabs and agents.
+maestro is a terminal command center for coding agents, written in Rust with
+[ratatui](https://ratatui.rs). It follows the main loop of [alto](https://www.usealto.dev/), but
+keeps tasks in Markdown files under `~/.maestro/` instead of Linear. You manage tasks. maestro
+manages the worktrees, branches, terminal tabs and agents.
 
 The loop:
 
@@ -33,13 +34,20 @@ Control on. `rex window focus` alone does not move the app. On 2026-12-11, with 
 connected too, `session.select` failed: Rex picks a default app only when exactly one is connected.
 Once maestro named the app that shows its own pane, focus from the Mac app worked again.
 
+Those runs used the Go version of maestro. On 2026-12-15 the Rust version replaced it and ran the
+loop on a scratch repository, again with real Rex, Claude Code and `gh`. Two launches (one with
+grilling), live agent state, focus, a TUI restart, the PR pane, a merge and its cleanup all worked.
+An agent that the Go version had launched kept reporting its state through the Rust binary.
+
 ## Usage
 
 ### Setup
 
-1. Install the binary: `go install ./cmd/maestro`. Claude Code hooks and the launch prompt call
-   maestro by its absolute path, so use an installed binary. A `go run` binary is deleted when it
-   exits.
+1. Install the binary: `make install` builds it with cargo and puts it in `~/bin`. For another
+   folder, run `make install BINDIR=<folder>`. The build needs [rustup](https://rustup.rs), which
+   gets the Rust version that `rust-toolchain.toml` pins. Claude Code hooks and the launch prompt
+   call maestro by its absolute path, so use an installed binary: `cargo clean` deletes the one that
+   `cargo run` starts. You can install a new version while agents run.
 2. Have `rex`, `claude`, `gh` and `git` on the PATH of the shell that starts the TUI. `gh` must be
    logged in.
 3. In each project repository, ignore the worktree folder: add `.claude/worktrees/` to
@@ -147,7 +155,7 @@ task list, the forms, the project field and the merge or done question. The grou
 columns when they fit, as at 80 columns, and in one column on a narrower screen. When they are
 taller than the screen, `↑` `↓` or `k` `j` scroll them. While the list is open, other keys do
 nothing, except `ctrl+c`, which quits. In a form, `?` types a question mark.
-`internal/tui/help.go` holds the list: a new or changed key goes there and in the table above.
+`src/tui/help.rs` holds the list: a new or changed key goes there and in the table above.
 
 The project field of the new-task form filters the configured projects by code (prefix) or name,
 ignoring case and spaces. A whole code or name ranks first, then a name or code that starts with the
@@ -305,7 +313,7 @@ session, worktree and tab.
    shows the record's first line, and a later launch of the task gets the record in its prompt.
    A reply with changes reopens the decisions they touch.
 
-The rules are fixed text in `internal/launch/prompt.go`, so they work in every project, whatever
+The rules are fixed text in `src/launch/prompt.rs`, so they work in every project, whatever
 Claude config it uses, and no skill must be installed. junji's `plan` stays a separate tool: run it
 inside a task when the work needs phases. maestro does not read `.koi/`.
 
@@ -464,7 +472,7 @@ Total                       31    2.5k    1.4M         4.3M        148M    154M 
   Tokens is the sum of the four token columns.
 - Rows go from the highest cost to the lowest. A narrow screen drops columns in this order: Input,
   Sessions, Cache write, Cache read, Output.
-- Cost uses Anthropic's API list prices of 2026-11, kept in `internal/usage/price.go`: input,
+- Cost uses Anthropic's API list prices of 2026-11, kept in `src/usage/price.rs`: input,
   output, 5-minute and 1-hour cache writes, and cache reads per model, twice the rates in fast
   mode, and $10 per 1,000 web searches. A Claude subscription does not bill per token, so for a
   subscription the cost is what the same use would cost on the API.
@@ -476,7 +484,7 @@ Total                       31    2.5k    1.4M         4.3M        148M    154M 
 ### Theme
 
 The TUI uses Midori, the theme in `~/code/dotfiles` (`midori/midori.toml`). maestro cannot read
-that file, so `internal/tui/style.go` holds copies of the colors it uses:
+that file, so `src/tui/theme.rs` holds copies of the colors it uses:
 
 | Role | Midori token | Dark | Light |
 |---|---|---|---|
@@ -501,11 +509,12 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
 - After `theme midori light` or `theme midori dark`, focus maestro's window to switch it. This
   needs a terminal that reports focus; in tmux, `set -g focus-events on`. Otherwise, restart
   maestro.
-- Colors are 24-bit. On a terminal with 256 or 16 colors, Bubble Tea uses the closest ones.
+- Colors are 24-bit on every terminal. maestro does not convert them for a terminal that has only
+  256 or 16 colors.
 - Each text color passes WCAG AA (4.5:1) on Midori's page and surface. The tab text passes it on
   the tab background (7.5:1 dark, 5.2:1 light), and the badge text on the badge background (14.0:1
   dark, 6.2:1 light). Contrast on other backgrounds is not checked.
-- To change a color, change `midori.toml` first (see `midori/MIDORI.md`), then `style.go` and this
+- To change a color, change `midori.toml` first (see `midori/MIDORI.md`), then `theme.rs` and this
   table.
 
 ### Known gaps
@@ -523,7 +532,8 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
 - An empty `.claude/worktrees/` folder stays in the repo (ignored).
 - `/clear` inside an agent starts a new Claude session; resume reopens the session in the record.
 - Resume does not close an old tab that still holds the PR pane.
-- The `waiting` state was not seen in the live run, and neither was grilling.
+- Grilling has been seen live only up to the agent's first questions, with the task shown as
+  `◆ waiting`. No live run has reached a confirmed record or the build that follows it.
 - The grilling record is a comment, and its build steps stay in it. They are not checklist items
   yet, and the TUI does not show the checklist.
 - The details pane shows the first line of the last comment. The PR comment that comes after the
@@ -533,8 +543,12 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
 - Focus has not yet been seen to work in an app other than the Mac app. On 2026-12-11 the iPhone
   app refused the action because its Remote Control was off. The refusal shows that maestro picked
   the iPhone app.
+- Colors can look wrong on a terminal without 24-bit color. The Go version picked the closest of the
+  terminal's 256 or 16 colors, and the Rust version does not.
+- Keys typed while maestro asks for the background color can get lost on a terminal that does not
+  answer. The wait lasts up to one second, at start and at each focus.
 - Prices are part of the code. When Anthropic changes a price or adds a model, update
-  `internal/usage/price.go`.
+  `src/usage/price.rs`.
 - The Stats view counts all time. It cannot show a day or a month alone.
 - A done task without `done:` takes its time from the file. An edit of such a task, with `e` or by
   hand, makes it look done today, so it stays in the Done view for a new keep period. Add a `done:`
@@ -546,8 +560,48 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
 
 - maestro has its own repository (`~/code/maestro`) instead of a folder in `workbench`, which holds
   personal data.
-- Go with Bubble Tea v2 and Lip Gloss v2. A TUI with asynchronous refresh needs less hand-written
-  terminal code in Go than in Ruby without gems.
+- maestro is written in Rust with ratatui. It was a Go program, with Bubble Tea v2 and Lip Gloss v2,
+  until the port of 2026-12-15.
+- The port covered the whole binary. The TUI uses the store, the launcher, the Rex and `gh` clients
+  and the usage reader, and the CLI shares the store with it. A Rust TUI alone would have left two
+  programs writing to `~/.maestro`, or two languages to keep.
+- The port was meant to change no behavior. Its target was the Go version at commit `c0de052`: file
+  formats, CLI output, screens, keys, colors and timings. The tests of that commit and this document
+  were the spec. With a redesign in the same step, each difference could have been a bug or an
+  intent. Known differences, besides the colors and lost keys under Known gaps:
+  - The details in errors about invalid YAML or JSON come from the Rust parsers.
+  - A command whose output pipe is closed exits 1 with an error. The Go version died of the signal.
+  - The notes of the port, `.koi/run/NOTES.md` in git history, list the rarer ones.
+- Each of the 316 Go tests has a Rust test of the same scenario, under a comment
+  `// go: <package> <test>`. `tests/parity.rs` fails when a Go test has no such comment. The Go tests
+  already described what maestro does, so the port needed no new spec.
+- `tests/golden/` holds 19 screens at three sizes, as the Go TUI drew them, and the Rust TUI must
+  draw the same text. They catch changes of layout that no other test checks. The test only compares,
+  so after a wanted change of a screen, edit its files by hand.
+- `tests/tmux-parity.sh` sends the same keys to the Go and the Rust binary in tmux and compares text,
+  styles and cursor. It builds the Go binary from `c0de052`, so it needs Go and that commit. It is
+  not part of `cargo test`.
+- Tests never run the real `rex`, `claude` or `gh`. Scripts stand in for them, next to real temporary
+  git repositories.
+- Commands run on threads and send their results as messages over a channel to one loop, which also
+  handles keys and timers. There is no async runtime: the work is subprocesses and file access that
+  block, so a runtime would add async signatures for no gain. The TUI keeps Bubble Tea's shape of
+  model, message, update and view, so a test can send messages to `update` and read the screen
+  without a terminal.
+- The thread that reads the keys also asks for the background color. The terminal answers on its
+  input, so a second reader would compete for the answer.
+- `rust-toolchain.toml` pins Rust 1.100.1. Clippy gets new lints with each Rust release, and the
+  checks (`cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings` and
+  `cargo test --locked`) treat warnings as errors. Without the pin, a new release could fail them
+  with no change in the code.
+- The list of crates is short. clap is left out because the usage text and the exit codes are part of
+  the hook contract, and clap would change both. `serde_norway` reads the YAML: `serde_yaml` is
+  archived, and `serde_yaml_ng` builds on `unsafe-libyaml`, which is unmaintained. `libc` is there
+  for `setsid`, which keeps git's password prompts off the TUI.
+- maestro writes YAML values with its own code, `src/store/yaml.rs`, so task files keep the quoting
+  that the Go version gave them.
+- `make install` puts the new binary in place with a rename. Running agents call maestro from their
+  hooks at any moment, and must never find half a file.
 - Each task is one Markdown file under `~/.maestro/`. Tasks stay editable by hand, and parallel
   agents write to separate files. One shared file would mean write conflicts.
 - Agents write through the CLI (`comment`, `check`, `done`) and never edit task files.
@@ -622,10 +676,10 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
 - The animations draw over the finished screen. The list changes at once, keys keep working, and
   the badge only shows where the task went. The frame timer runs only while an animation runs, so
   an idle TUI draws nothing new.
-- The animations run at 60 frames a second, Bubble Tea's default rate, which maestro sets for its
-  renderer too. At that rate a badge moves about one cell a frame at its fastest. A higher rate
-  would mostly redraw the same cells, since a badge cannot stand between two cells. Frames fall on
-  the clock's 1/60 s boundaries, so a slow frame does not delay the ones after it.
+- The animations run at 60 frames a second. At that rate a badge moves about one cell a frame at its
+  fastest. A higher rate would mostly redraw the same cells, since a badge cannot stand between two
+  cells. Frames fall on the clock's 1/60 s boundaries, so a slow frame does not delay the ones after
+  it.
 - A new task flies twice as fast as a task that changes tab. You create tasks often, and a
   half-second flight each time would tire.
 - Focus goes to the Rex app that owns maestro's pane, so the tab opens on the device in use. Rex's
