@@ -191,9 +191,13 @@ impl Launcher {
 
     /// Returns the commit a new branch of `repo` starts from. When `repo` has an origin remote,
     /// this fetches it and returns its default branch, the target of `refs/remotes/origin/HEAD`,
-    /// so the branch holds the work merged on origin even when the local main is behind. A failed
-    /// fetch is an error: a branch from a stale commit would go unnoticed. Without origin, the
-    /// branch starts from `repo`'s HEAD.
+    /// so the branch holds the work merged on origin even when the local main is behind. Without
+    /// origin, the branch starts from `repo`'s HEAD.
+    ///
+    /// When the fetch fails, this fetches the default branch alone: a configured refspec that names
+    /// one branch, as in a single-branch clone, fails the whole fetch once origin deletes that
+    /// branch. If that fails too, the error of the first fetch is returned: a branch from a stale
+    /// commit would go unnoticed.
     fn start_point(&self, deadline: Deadline, repo: &str) -> Result<String> {
         let remotes = self.git(deadline, repo, &["remote"])?;
         if !String::from_utf8_lossy(&remotes)
@@ -203,16 +207,28 @@ impl Launcher {
             return Ok("HEAD".into());
         }
         let fetch = deadline.within(FETCH_TIMEOUT);
-        let remote = |args: &[&str]| -> Result<()> {
-            match self.git_remote(fetch, repo, args) {
-                Err(_) if fetch.passed() => Err(Error::other(format!(
-                    "git {}: {ORIGIN} did not answer in 1m0s",
-                    args[0]
-                ))),
-                result => result.map(drop),
-            }
-        };
-        remote(&["fetch", "--quiet", ORIGIN])?;
+        match self.git_origin(fetch, repo, &["fetch", "--quiet", ORIGIN]) {
+            Ok(()) => self.default_branch(deadline, fetch, repo),
+            // Both fetches share one time limit, so after a timeout the second one fails at once.
+            Err(first) => self
+                .fetch_default_branch(deadline, fetch, repo)
+                .map_err(|_| first),
+        }
+    }
+
+    /// Runs a git command that talks to origin, within the time limit `fetch`.
+    fn git_origin(&self, fetch: Deadline, repo: &str, args: &[&str]) -> Result<()> {
+        match self.git_remote(fetch, repo, args) {
+            Err(_) if fetch.passed() => Err(Error::other(format!(
+                "git {}: {ORIGIN} did not answer in 1m0s",
+                args[0]
+            ))),
+            result => result.map(drop),
+        }
+    }
+
+    /// Returns the target of `refs/remotes/origin/HEAD`, such as `refs/remotes/origin/main`.
+    fn default_branch(&self, deadline: Deadline, fetch: Deadline, repo: &str) -> Result<String> {
         let head = format!("refs/remotes/{ORIGIN}/HEAD");
         let query = ["symbolic-ref", "--quiet", &head];
         let found = match self.git(deadline, repo, &query) {
@@ -220,12 +236,30 @@ impl Launcher {
             Err(_) => {
                 // git clone sets origin/HEAD, but a remote added later may lack it: ask origin.
                 let context = format!("find the default branch of {ORIGIN}");
-                remote(&["remote", "set-head", ORIGIN, "--auto"]).map_err(|e| e.wrap(&context))?;
+                self.git_origin(fetch, repo, &["remote", "set-head", ORIGIN, "--auto"])
+                    .map_err(|e| e.wrap(&context))?;
                 self.git(deadline, repo, &query)
                     .map_err(|e| e.wrap(&context))?
             }
         };
         Ok(String::from_utf8_lossy(&found).trim().to_owned())
+    }
+
+    /// Fetches only the default branch of origin, whatever refspecs `repo` configures, and
+    /// returns its remote-tracking branch.
+    fn fetch_default_branch(
+        &self,
+        deadline: Deadline,
+        fetch: Deadline,
+        repo: &str,
+    ) -> Result<String> {
+        let tracking = self.default_branch(deadline, fetch, repo)?;
+        let name = tracking
+            .strip_prefix(&format!("refs/remotes/{ORIGIN}/"))
+            .ok_or_else(|| Error::other(format!("{tracking} is not a branch of {ORIGIN}")))?;
+        let refspec = format!("+refs/heads/{name}:{tracking}");
+        self.git_origin(fetch, repo, &["fetch", "--quiet", ORIGIN, &refspec])?;
+        Ok(tracking)
     }
 
     /// Returns the branches that `repo`'s local git config records for each task, by task ID,
