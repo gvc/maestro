@@ -293,7 +293,11 @@ maestro comment "$id" "Found while testing the signup page."
      (`origin/HEAD`), fetched first, so it holds the work merged on GitHub even when local `main`
      is behind or the main checkout is on another branch. The branch has no upstream, so a plain
      `git push` cannot push to `main`. A repo without an `origin` remote starts from its `HEAD`.
-     When that name is taken, maestro tries `-2`, `-3` and so on.
+     When the branch name is taken, maestro tries `-2`, `-3` and so on.
+
+     If the fetch fails, maestro fetches the default branch alone. A single-branch clone has one
+     fetch refspec per branch, and git fails the whole fetch when one of those branches was deleted
+     on GitHub.
 
    maestro then adds the branch to `maestro.<ID>.branch` in the repo's local git config.
 2. Writes the launch record (Claude session ID, worktree, branch) before the agent starts.
@@ -714,10 +718,12 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 
 ### Known gaps
 
-- A failed fetch of `origin` stops the launch, offline too: fix the remote or the credentials, then
-  launch again. The fetch never prompts for a password; it fails instead.
+- A launch stops when maestro cannot fetch even the default branch of `origin`, offline too: fix the
+  remote or the credentials, then launch again. The error shown comes from the first fetch, the one
+  of all branches. The fetch never prompts for a password; it fails instead.
 - Branch names are unique in one clone of a repo. Another clone can pick the same name before it
-  pushes its branch. The fetch at launch shows only pushed branches.
+  pushes its branch. The fetch at launch shows only pushed branches. When maestro could fetch only
+  the default branch, it misses the branches pushed since the last full fetch and gives no warning.
 - A task launched before branch names dropped the ID has no `maestro.<ID>.branch` until its next
   launch. If its worktree is gone by then, that launch starts a new branch and leaves the old
   `<user>/<id>-<title slug>` branch alone.

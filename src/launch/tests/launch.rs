@@ -427,6 +427,48 @@ fn test_launch_stops_when_the_fetch_fails() {
     assert!(e.rex.calls().is_empty(), "rex ran");
 }
 
+/// Makes `repo` fetch one refspec per branch, as a single-branch clone does, with one for
+/// dev/gone, a branch that origin does not have.
+fn fetch_a_deleted_branch(repo: &str) {
+    git(repo, &["remote", "set-branches", "origin", "dev/gone"]);
+    git(repo, &["remote", "set-branches", "--add", "origin", "main"]);
+}
+
+#[test]
+fn test_launch_gets_past_a_refspec_of_a_deleted_branch() {
+    for has_head in [true, false] {
+        let mut e = Env::new();
+        let (_tmp, origin) = clone_origin(&mut e);
+        let repo = e.project.repo.clone();
+        fetch_a_deleted_branch(&repo);
+        if !has_head {
+            git(&repo, &["remote", "set-head", "origin", "--delete"]);
+        }
+        commit(&origin, "merged.txt", "merged after the clone\n");
+        let merged = git(&origin, &["rev-parse", "main"]);
+        let task = e.task("Task", "", Status::Todo);
+
+        let rec = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+        let head = git(&rec.worktree, &["rev-parse", "HEAD"]);
+        assert_eq!(head, merged, "origin/HEAD: {has_head}");
+    }
+}
+
+#[test]
+fn test_launch_reports_the_first_fetch_error_when_the_retry_fails() {
+    let mut e = Env::new();
+    let (_tmp, origin) = clone_origin(&mut e);
+    let repo = e.project.repo.clone();
+    fetch_a_deleted_branch(&repo);
+    // origin/HEAD of the clone still names main, so the retry asks for a branch that is gone too.
+    git(&origin, &["branch", "-m", "main", "trunk"]);
+    let task = e.task("Task", "", Status::Todo);
+
+    let err = e.launcher.launch(CTX, &e.project, &task.id).unwrap_err();
+    assert!(err.to_string().contains("refs/heads/dev/gone"), "{err}");
+    assert!(!Path::new(&e.worktree()).exists());
+}
+
 // go: internal/launch TestLaunchSkipsBranchNamesPushedFromOtherClones
 #[test]
 fn test_launch_skips_branch_names_pushed_from_other_clones() {
