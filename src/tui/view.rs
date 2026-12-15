@@ -429,7 +429,10 @@ impl Model {
                 None if asleep => keys.push("enter resume".into()),
                 None if launched => keys.push("enter focus".into()),
                 None if launchable(&t.status) => {
-                    keys.extend(["enter launch".into(), "g grill".into()]);
+                    keys.push("enter launch".into());
+                    if self.project(&t.project).is_some_and(|p| self.can_grill(p)) {
+                        keys.push("g grill".into());
+                    }
                 }
                 None => {}
             }

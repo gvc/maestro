@@ -30,7 +30,7 @@ use std::io::{self, Read};
 use std::process::Command;
 use std::time::Duration;
 
-pub use actions::{AgentCheck, PrState};
+pub use actions::{AgentCheck, GrillCheck, PrState};
 pub use key::Key;
 pub use model::Model;
 pub use run::run;
@@ -63,6 +63,7 @@ impl<T: AsRef<[u8]> + Send + 'static> Input for io::Cursor<T> {}
 /// real one; see its methods for what each does.
 pub trait Launcher: Send + Sync {
     fn launch(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch>;
+    fn can_grill(&self, deadline: Deadline, p: &Project) -> Result<bool>;
     fn grill(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch>;
     fn focus(&self, deadline: Deadline, rec: &Launch) -> Result<()>;
     fn check(&self, deadline: Deadline, rec: &Launch) -> Result<Check>;
@@ -79,6 +80,9 @@ pub trait Launcher: Send + Sync {
 impl Launcher for launch::Launcher {
     fn launch(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch> {
         self.launch(deadline, p, id)
+    }
+    fn can_grill(&self, deadline: Deadline, p: &Project) -> Result<bool> {
+        self.can_grill(deadline, p)
     }
     fn grill(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch> {
         self.grill(deadline, p, id)
@@ -138,6 +142,8 @@ pub enum Msg {
     Checks(Vec<(model::TaskKey, AgentCheck)>),
     /// The results of one round of PR checks.
     Prs(Vec<(model::TaskKey, PrState)>),
+    /// The result of the grilling check of the project with this name.
+    Grilling(String, GrillCheck),
     /// The spinner timer fired.
     Spin,
     /// The animation timer fired: the animations move one frame on.

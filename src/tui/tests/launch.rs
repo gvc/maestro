@@ -24,6 +24,10 @@ use super::*;
 pub(super) struct Calls {
     pub launched: Vec<String>, // project/ID
     pub grilled: Vec<String>,
+    /// The projects without the grilling skill, and the projects asked about.
+    pub no_grilling: Vec<String>,
+    pub grill_checks: Vec<String>,
+    pub grill_check_err: Option<String>,
     pub focused: Vec<String>,
     pub err: Option<String>,
 
@@ -107,6 +111,13 @@ impl Launcher for Fake {
         let mut calls = self.calls();
         calls.launched.push(format!("{}/{id}", p.name));
         self.start(&calls.err, p, id)
+    }
+
+    fn can_grill(&self, _: Deadline, p: &Project) -> Result<bool> {
+        let mut calls = self.calls();
+        calls.grill_checks.push(p.name.clone());
+        fail(&calls.grill_check_err)?;
+        Ok(!calls.no_grilling.contains(&p.name))
     }
 
     fn grill(&self, _: Deadline, p: &Project, id: &str) -> Result<Launch> {
