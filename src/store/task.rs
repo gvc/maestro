@@ -76,7 +76,7 @@ pub struct Comment {
     pub text: String,
 }
 
-/// A parsed task file.
+/// A task, as its back-end holds it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Task {
     pub id: String,
@@ -91,8 +91,19 @@ pub struct Task {
     pub description: String,
     pub checklist: Vec<ChecklistItem>,
     pub comments: Vec<Comment>,
-    /// The file content the task was parsed from.
+    /// The file content the task was parsed from. Empty when its back-end has no file for it.
     pub raw: Vec<u8>,
+}
+
+impl Task {
+    /// Reports whether `other` has the same title, status, description, checklist and comments.
+    pub(super) fn same_text(&self, other: &Task) -> bool {
+        self.title == other.title
+            && self.status == other.status
+            && self.description == other.description
+            && self.checklist == other.checklist
+            && self.comments == other.comments
+    }
 }
 
 /// Section headings of a task body.

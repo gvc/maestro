@@ -1,9 +1,12 @@
 //! Byte edits of task files: every byte outside the edited span stays as it was.
 
+use std::ops::Range;
+
 use jiff::ZonedDateTime;
 
 use super::task::{
-    CHECKLIST_HEADING, COMMENTS_HEADING, body_lines, check_item, split_front_matter, trimmed,
+    CHECKLIST_HEADING, COMMENTS_HEADING, ChecklistItem, body_lines, check_item, split_front_matter,
+    trimmed,
 };
 use super::yaml;
 use crate::error::{Error, Result};
@@ -91,6 +94,109 @@ fn has_comments_heading(body: &[u8]) -> bool {
         !found
     });
     found
+}
+
+/// Replaces the description: the body up to its first "## " heading. Every other byte of `raw` is
+/// kept.
+pub(crate) fn set_description(raw: &[u8], text: &str) -> Result<Vec<u8>> {
+    let (_, _, body_start) = split_front_matter(raw)?;
+    let mut end = body_start;
+    let mut more = false;
+    body_lines(&raw[body_start..], |line, outside| {
+        more = outside && line.starts_with(b"## ");
+        if !more {
+            end += line.len() + 1;
+        }
+        !more
+    });
+    let rest = if more { &raw[end..] } else { &[] };
+
+    let mut out = raw[..body_start].to_vec();
+    if !out.ends_with(b"\n") {
+        out.push(b'\n');
+    }
+    if !text.is_empty() {
+        out.extend_from_slice(format!("\n{text}\n").as_bytes());
+    }
+    if !rest.is_empty() {
+        out.push(b'\n');
+        out.extend_from_slice(rest);
+    }
+    Ok(out)
+}
+
+/// Makes `items` the checklist. Each takes the line of the item that had its place, new ones follow
+/// the last line, and the lines of removed ones go. A file without a "## Checklist" heading gets one
+/// before its comments. Every other byte of `raw` is kept, and so is the line of an item that does
+/// not change.
+pub(crate) fn set_checklist(raw: &[u8], items: &[ChecklistItem]) -> Result<Vec<u8>> {
+    let (_, _, body_start) = split_front_matter(raw)?;
+    let mut off = body_start;
+    let mut in_checklist = false;
+    // The old items: their lines, and the offset of the character between the brackets.
+    let mut old: Vec<(Range<usize>, usize)> = Vec::new();
+    let mut heading_end = None;
+    let mut comments = None;
+    body_lines(&raw[body_start..], |line, outside| {
+        let start = off;
+        let end = (off + line.len() + 1).min(raw.len());
+        off = end;
+        if outside && line.starts_with(b"## ") {
+            let heading = trimmed(line);
+            in_checklist = heading == CHECKLIST_HEADING;
+            if in_checklist && heading_end.is_none() {
+                heading_end = Some(end);
+            }
+            if heading == COMMENTS_HEADING {
+                comments = Some(start);
+                return false; // comments run to the end
+            }
+        } else if in_checklist
+            && outside
+            && let Some((mark, _)) = check_item(line)
+        {
+            old.push((start..end, start + mark));
+        }
+        true
+    });
+
+    let box_of = |item: &ChecklistItem| if item.done { "x" } else { " " };
+    let mut out = Vec::with_capacity(raw.len());
+    let mut at = 0;
+    for (i, (line, mark)) in old.iter().enumerate() {
+        out.extend_from_slice(&raw[at..line.start]);
+        at = line.end;
+        let Some(item) = items.get(i) else { continue };
+        let was = raw[*mark] != b' ';
+        let text = raw[mark + 3..line.end].strip_suffix(b"\n");
+        if was == item.done && text.unwrap_or(&raw[mark + 3..line.end]) == item.text.as_bytes() {
+            out.extend_from_slice(&raw[line.clone()]);
+        } else {
+            out.extend_from_slice(&raw[line.start..*mark]);
+            out.extend_from_slice(format!("{}] {}\n", box_of(item), item.text).as_bytes());
+        }
+    }
+    let new = items.get(old.len()..).unwrap_or_default();
+    if !new.is_empty() {
+        let (pos, before, after) = match (old.last(), heading_end, comments) {
+            (Some((line, _)), _, _) => (line.end, String::new(), ""),
+            (None, Some(end), _) => (end, "\n".into(), ""),
+            (None, None, Some(start)) => (start, format!("{CHECKLIST_HEADING}\n\n"), "\n"),
+            (None, None, None) => (raw.len(), format!("\n{CHECKLIST_HEADING}\n\n"), ""),
+        };
+        out.extend_from_slice(&raw[at..pos]);
+        at = pos;
+        if !out.ends_with(b"\n") {
+            out.push(b'\n');
+        }
+        out.extend_from_slice(before.as_bytes());
+        for item in new {
+            out.extend_from_slice(format!("- [{}] {}\n", box_of(item), item.text).as_bytes());
+        }
+        out.extend_from_slice(after.as_bytes());
+    }
+    out.extend_from_slice(&raw[at..]);
+    Ok(out)
 }
 
 /// Ticks (`done`) or clears checklist item `n`, counting from 1 in the order `parse` lists them.

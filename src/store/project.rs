@@ -1,21 +1,23 @@
-//! Adding a project to `config.yml`, and changing the entry of one.
+//! The projects: reading them, adding one, and changing one. They live in `config.yml` by default.
 
 use std::fs;
 use std::io;
 use std::ops::Range;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_norway::Value;
 
+use super::backend::{ProjectBackend, ProjectCheck};
 use super::config::{
     CONFIG_FILE, Config, PREFIX_PATTERN, PROJECT_NAME_PATTERN, Project, default_prefix,
-    expand_home, parse_config, valid_prefix, valid_project_name,
+    expand_home, load_config, parse_config, valid_prefix, valid_project_name,
 };
+use super::files::permissions;
+use super::task::split_id;
 use super::{
-    DirLock, LAUNCHES_DIR, Store, create_dir_all, highest_number, id_order, read_dir, valid_id,
-    write_atomic, yaml,
+    DirLock, LAUNCHES_DIR, Store, create_dir_all, id_order, read_dir, valid_id, write_atomic, yaml,
 };
 use crate::error::{Error, ErrorKind, Result, quote};
 
@@ -44,13 +46,32 @@ struct ConfigText {
 }
 
 impl Store {
-    /// Adds project `p` to `config.yml`, which it creates when missing, and returns the config
-    /// read back from the new file. The entry goes at the end of the projects mapping, indented
-    /// like the entries above it; the rest of the file, comments included, stays as it is.
+    /// Returns the back-end of the projects.
+    fn projects(&self) -> Arc<dyn ProjectBackend> {
+        match &self.project_backend {
+            Some(backend) => Arc::clone(backend),
+            None => Arc::new(ConfigFile {
+                home: self.home.clone(),
+                user_home: self.user_home.clone(),
+            }),
+        }
+    }
+
+    /// Keeps the projects in `backend`.
+    pub fn set_project_backend(&mut self, backend: Arc<dyn ProjectBackend>) {
+        self.project_backend = Some(backend);
+    }
+
+    /// Reads the projects, sorted by name. A missing `config.yml` is an error of kind
+    /// [`ErrorKind::NotExist`].
+    pub fn config(&self) -> Result<Config> {
+        self.projects().load()
+    }
+
+    /// Adds project `p`, and returns the config read back with it.
     ///
-    /// `repo` and `claude_config_dir` are written as given, so a leading `~` stays. Both must be
-    /// absolute or start with `~/`, and `repo` must be a directory. An empty prefix is written as
-    /// [`default_prefix`] of the name.
+    /// `repo` and `claude_config_dir` must be absolute or start with `~/`, and `repo` must be a
+    /// directory. An empty prefix becomes [`default_prefix`] of the name.
     pub fn add_project(&self, mut p: Project) -> Result<Config> {
         if !valid_project_name(&p.name) {
             return Err(Error::other(format!(
@@ -65,32 +86,16 @@ impl Store {
         self.check_repo_path(&p.repo)?;
         check_path("claude_config_dir", &p.claude_config_dir)?;
 
-        let file = self.read_config_text()?;
-        if file.config.project(&p.name).is_some() {
-            return Err(Error::other(format!("project {} already exists", p.name)));
-        }
-        self.check_prefix_free(&file.config, &p.name, &p.prefix)?;
-
-        let out = append_project(&file.data, &p);
-        let mut want = file.config.projects.clone();
-        want.push(Project {
-            repo: expand_home(&p.repo, &self.user_home),
-            claude_config_dir: expand_home(&p.claude_config_dir, &self.user_home),
-            ..p
-        });
-        want.sort_by(|a, b| a.name.cmp(&b.name));
-        // The append assumes a block-style projects mapping that ends the file.
-        self.write_config_text(&file, &out, &want)?.ok_or_else(|| {
-            Error::other(format!(
-                "cannot append the project to {}: add it by hand",
-                file.path.display()
-            ))
+        let (name, prefix) = (p.name.clone(), p.prefix.clone());
+        self.projects().add(p, &|config| {
+            if config.project(&name).is_some() {
+                return Err(Error::other(format!("project {name} already exists")));
+            }
+            self.check_prefix_free(config, &name, &prefix)
         })
     }
 
-    /// Changes the entry of project `name` in `config.yml` and returns the config read back from
-    /// the new file. Only the values of the changed keys change. A key that the entry lacks goes
-    /// below its last one, and the rest of the file, comments included, stays as it is.
+    /// Changes the entry of project `name`, and returns the config read back with the change.
     ///
     /// The paths follow the rules of [`Store::add_project`]. A project with launched tasks keeps
     /// its repo and its Claude config folder, and is not archived: the worktrees of those tasks are
@@ -112,50 +117,89 @@ impl Store {
             return Err(Error::other("keep_done_days must not be negative"));
         }
 
-        let file = self.read_config_text()?;
-        let mut want = file.config.projects.clone();
-        let Some(p) = want.iter_mut().find(|p| p.name == name) else {
-            return Err(Error::other(format!(
-                "no project {name} in {}",
-                file.path.display()
-            )));
-        };
-        if let Some(prefix) = &edit.prefix {
-            self.check_prefix_free(&file.config, name, prefix)?;
-        }
-        for (changes, why) in [
-            (edit.archived == Some(true), "it has launched tasks"),
-            (
-                edit.repo.is_some(),
-                "the repo cannot change with launched tasks",
-            ),
-            (
-                edit.claude_config_dir.is_some(),
-                "the Claude dir cannot change with launched tasks",
-            ),
-        ] {
-            if changes {
-                self.check_not_launched(name, why)?;
+        self.projects().edit(name, &edit, &|config| {
+            if let Some(prefix) = &edit.prefix {
+                self.check_prefix_free(config, name, prefix)?;
             }
-        }
-
-        edit.apply(p, &self.user_home);
-        let out = std::str::from_utf8(&file.data)
-            .ok()
-            .and_then(|text| edit_entry(text, name, &edit.keys()));
-        // The edit assumes a block-style entry.
-        let cfg = match out {
-            Some(out) => self.write_config_text(&file, out.as_bytes(), &want)?,
-            None => None,
-        };
-        cfg.ok_or_else(|| {
-            Error::other(format!(
-                "cannot change the project in {}: edit it by hand",
-                file.path.display()
-            ))
+            for (changes, why) in [
+                (edit.archived == Some(true), "it has launched tasks"),
+                (
+                    edit.repo.is_some(),
+                    "the repo cannot change with launched tasks",
+                ),
+                (
+                    edit.claude_config_dir.is_some(),
+                    "the Claude dir cannot change with launched tasks",
+                ),
+            ] {
+                if changes {
+                    self.check_not_launched(name, why)?;
+                }
+            }
+            Ok(())
         })
     }
 
+    /// Checks that `repo`, as the user wrote it, is the path of a directory.
+    fn check_repo_path(&self, repo: &str) -> Result<()> {
+        if repo.is_empty() {
+            return Err(Error::other("repo is required"));
+        }
+        check_path("repo", repo)?;
+        if !fs::metadata(expand_home(repo, &self.user_home)).is_ok_and(|m| m.is_dir()) {
+            return Err(Error::other(format!("repo {repo} is not a directory")));
+        }
+        Ok(())
+    }
+
+    /// Checks that no project but `name` uses `prefix`, in `config.yml` or in the IDs of its tasks:
+    /// tasks keep their IDs when the prefix of their project changes, and an ID names one task.
+    fn check_prefix_free(&self, config: &Config, name: &str, prefix: &str) -> Result<()> {
+        let mut others = config.projects.iter().filter(|o| o.name != name);
+        if let Some(o) = others.find(|o| o.prefix == prefix) {
+            return Err(Error::other(format!(
+                "prefix {prefix} is taken by project {}",
+                o.name
+            )));
+        }
+        for other in self.project_names()? {
+            let uses = |id: &String| split_id(id).is_some_and(|(p, _)| p == prefix);
+            if other != name && self.tasks_of(&other).ids(&other)?.iter().any(uses) {
+                return Err(Error::other(format!(
+                    "prefix {prefix} is taken by tasks of project {other}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the error `why`, with the task IDs, when project `name` has launch records.
+    fn check_not_launched(&self, name: &str, why: &str) -> Result<()> {
+        let entries = match read_dir(&self.home.join(LAUNCHES_DIR).join(name)) {
+            Err(e) if e.kind() == ErrorKind::NotExist => return Ok(()),
+            entries => entries?,
+        };
+        let mut ids: Vec<&str> = entries
+            .iter()
+            .filter_map(|(file, _)| file.strip_suffix(".json"))
+            .filter(|id| valid_id(id))
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        ids.sort_by_key(|id| id_order(id));
+        Err(Error::other(format!("{why}: {}", ids.join(", "))))
+    }
+}
+
+/// The default back-end of the projects: `config.yml` in the maestro home.
+struct ConfigFile {
+    home: PathBuf,
+    /// Replaces a leading `~` in paths.
+    user_home: String,
+}
+
+impl ConfigFile {
     /// Locks the maestro home, which it creates when missing, and reads `config.yml`. A missing file
     /// reads as an empty one.
     fn read_config_text(&self) -> Result<ConfigText> {
@@ -163,10 +207,7 @@ impl Store {
         let lock = DirLock::new(&self.home)?;
         let path = self.home.join(CONFIG_FILE);
         let (data, perm) = match fs::read(&path) {
-            Ok(data) => {
-                let meta = fs::metadata(&path).map_err(|e| Error::path("stat", &path, &e))?;
-                (data, meta.permissions().mode() & 0o777)
-            }
+            Ok(data) => (data, permissions(&path)?),
             Err(e) if e.kind() == io::ErrorKind::NotFound => (Vec::new(), 0o644),
             Err(e) => return Err(Error::path("open", &path, &e)),
         };
@@ -199,61 +240,71 @@ impl Store {
         }
         Ok(Some(cfg))
     }
+}
 
-    /// Checks that `repo`, as the user wrote it, is the path of a directory.
-    fn check_repo_path(&self, repo: &str) -> Result<()> {
-        if repo.is_empty() {
-            return Err(Error::other("repo is required"));
-        }
-        check_path("repo", repo)?;
-        if !fs::metadata(expand_home(repo, &self.user_home)).is_ok_and(|m| m.is_dir()) {
-            return Err(Error::other(format!("repo {repo} is not a directory")));
-        }
-        Ok(())
+impl ProjectBackend for ConfigFile {
+    fn load(&self) -> Result<Config> {
+        load_config(&self.home, &self.user_home)
     }
 
-    /// Checks that no project but `name` uses `prefix`, in `config.yml` or in the IDs of its tasks:
-    /// tasks keep their IDs when the prefix of their project changes, and an ID names one task.
-    fn check_prefix_free(&self, config: &Config, name: &str, prefix: &str) -> Result<()> {
-        let mut others = config.projects.iter().filter(|o| o.name != name);
-        if let Some(o) = others.find(|o| o.prefix == prefix) {
+    /// Creates `config.yml` when it is missing. The entry goes at the end of the projects mapping,
+    /// indented like the entries above it, with its paths as given, so a leading `~` stays. The
+    /// rest of the file, comments included, stays as it is.
+    fn add(&self, p: Project, check: ProjectCheck) -> Result<Config> {
+        let file = self.read_config_text()?;
+        check(&file.config)?;
+
+        let out = append_project(&file.data, &p);
+        let mut want = file.config.projects.clone();
+        want.push(Project {
+            repo: expand_home(&p.repo, &self.user_home),
+            claude_config_dir: expand_home(&p.claude_config_dir, &self.user_home),
+            ..p
+        });
+        want.sort_by(|a, b| a.name.cmp(&b.name));
+        // The append assumes a block-style projects mapping that ends the file.
+        self.write_config_text(&file, &out, &want)?.ok_or_else(|| {
+            Error::other(format!(
+                "cannot append the project to {}: add it by hand",
+                file.path.display()
+            ))
+        })
+    }
+
+    /// Only the values of the changed keys change. A key that the entry lacks goes below its last
+    /// one, and the rest of the file, comments included, stays as it is.
+    fn edit(&self, name: &str, edit: &ProjectEdit, check: ProjectCheck) -> Result<Config> {
+        let file = self.read_config_text()?;
+        let mut want = file.config.projects.clone();
+        let Some(p) = want.iter_mut().find(|p| p.name == name) else {
             return Err(Error::other(format!(
-                "prefix {prefix} is taken by project {}",
-                o.name
+                "no project {name} in {}",
+                file.path.display()
             )));
-        }
-        for other in self.project_names()? {
-            if other != name && highest_number(&self.project_dir(&other), prefix)? > 0 {
-                return Err(Error::other(format!(
-                    "prefix {prefix} is taken by tasks of project {other}"
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    /// Returns the error `why`, with the task IDs, when project `name` has launch records.
-    fn check_not_launched(&self, name: &str, why: &str) -> Result<()> {
-        let entries = match read_dir(&self.home.join(LAUNCHES_DIR).join(name)) {
-            Err(e) if e.kind() == ErrorKind::NotExist => return Ok(()),
-            entries => entries?,
         };
-        let mut ids: Vec<&str> = entries
-            .iter()
-            .filter_map(|(file, _)| file.strip_suffix(".json"))
-            .filter(|id| valid_id(id))
-            .collect();
-        if ids.is_empty() {
-            return Ok(());
-        }
-        ids.sort_by_key(|id| id_order(id));
-        Err(Error::other(format!("{why}: {}", ids.join(", "))))
+        check(&file.config)?;
+
+        edit.apply(p, &self.user_home);
+        let out = std::str::from_utf8(&file.data)
+            .ok()
+            .and_then(|text| edit_entry(text, name, &edit.keys()));
+        // The edit assumes a block-style entry.
+        let cfg = match out {
+            Some(out) => self.write_config_text(&file, out.as_bytes(), &want)?,
+            None => None,
+        };
+        cfg.ok_or_else(|| {
+            Error::other(format!(
+                "cannot change the project in {}: edit it by hand",
+                file.path.display()
+            ))
+        })
     }
 }
 
 impl ProjectEdit {
     /// Makes the changes to `p`, whose paths have no `~`.
-    fn apply(&self, p: &mut Project, user_home: &str) {
+    pub(super) fn apply(&self, p: &mut Project, user_home: &str) {
         let path = |path: &String| expand_home(path, user_home);
         if let Some(repo) = &self.repo {
             p.repo = path(repo);

@@ -392,6 +392,12 @@ impl Model {
                 (self.stats.reports, self.stats.err) = (reports, err);
                 (self.stats.reading, self.stats.read) = (false, true);
             }
+            Msg::Edited(draft, err) => {
+                let store = self.store.clone();
+                cmds.push(Cmd::run(move || {
+                    wrote_result(store.save_draft(&draft, err).err().map(|e| e.to_string()))
+                }));
+            }
             Msg::Wrote(wrote) => {
                 let anim = self.wrote(*wrote);
                 cmds.push(self.load(false));
@@ -606,21 +612,34 @@ impl Model {
         })]
     }
 
-    /// Opens the selected task's file in the editor. The TUI suspends until the editor exits,
-    /// then reads the store again.
+    /// Opens the selected task in the editor: its file, or a copy when it has none. The TUI suspends
+    /// until the editor exits, then saves the copy and reads the store again.
     fn edit_selected(&mut self) -> Vec<Cmd> {
         let Some(t) = self.selected_task() else {
             return Vec::new();
         };
-        let path = self.store.task_path(&t.project, &t.id);
+        let draft = match self.store.draft(&t.project, &t.id) {
+            Ok(draft) => draft,
+            Err(err) => {
+                self.action_err = Some(format!("edit: {err}"));
+                return Vec::new();
+            }
+        };
         // Through sh, so the command line may carry arguments, with the path as its last one.
         let mut editor = Command::new("sh");
         editor
             .arg("-c")
             .arg(format!("{} \"$1\"", self.editor))
             .arg("sh")
-            .arg(path);
-        let done = |err: Option<String>| wrote_result(err.map(|e| format!("editor: {e}")));
+            .arg(&draft.path);
+        let done = |err: Option<String>| {
+            let err = err.map(|e| format!("editor: {e}"));
+            if draft.is_copy() {
+                Msg::Edited(Box::new(draft), err)
+            } else {
+                wrote_result(err)
+            }
+        };
         vec![Cmd::Exec(editor, Box::new(done))]
     }
 

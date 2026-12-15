@@ -128,7 +128,7 @@ impl Model {
             cell(fit(&clean(&p.name), cols.name), name),
         ];
         if cols.repo > 0 {
-            let repo = clean(&self.tilde(&p.repo));
+            let repo = clean(&self.store.tilde(&p.repo));
             spans.extend([gap.clone(), cell(fit(&repo, cols.repo), second)]);
         }
         if cols.open > 0 {
@@ -164,9 +164,9 @@ impl Model {
             span(look.glyph, th.style(look.role)),
             span(format!(" {}", look.word), th.text),
         ]);
-        place.push(muted(self.tilde(&p.repo)));
+        place.push(muted(self.store.tilde(&p.repo)));
         if !p.claude_config_dir.is_empty() {
-            let dir = self.tilde(&p.claude_config_dir);
+            let dir = self.store.tilde(&p.claude_config_dir);
             place.push(muted(format!("Claude dir {dir}")));
         }
 
@@ -222,9 +222,9 @@ impl Model {
             String::new()
         };
         let values = [
-            self.tilde(&p.repo),
+            self.store.tilde(&p.repo),
             p.prefix.clone(),
-            self.tilde(&p.claude_config_dir),
+            self.store.tilde(&p.claude_config_dir),
             p.permission_mode.clone(),
             p.model.clone(),
             days,

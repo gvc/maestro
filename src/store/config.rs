@@ -7,6 +7,7 @@ use std::path::Path;
 use jiff::SignedDuration;
 use serde::{Deserialize, Deserializer};
 
+use super::Backend;
 use crate::error::{Error, ErrorKind, Result, quote};
 use crate::filepath;
 
@@ -52,6 +53,9 @@ pub struct Project {
     /// The project takes no new tasks, and the TUI hides the ones it has.
     #[serde(deserialize_with = "or_zero")]
     pub archived: bool,
+    /// Where the project's tasks live.
+    #[serde(deserialize_with = "or_zero")]
+    pub backend: Backend,
 }
 
 /// Reads a value that may be null; null gives the type's zero value, as go-yaml does.

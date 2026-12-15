@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde::de::MapAccess;
 
 use super::record::{Fill, GoStruct, read_record, read_time, read_value, write_record, write_time};
-use super::{Store, config, valid_id};
+use super::{Store, config, read_dir, valid_id};
 use crate::error::{Error, ErrorKind, Result, quote};
 
 /// The directory, inside the maestro home, that holds one directory of launch records per
@@ -204,18 +204,43 @@ impl Store {
             .join(format!("{id}.json"))
     }
 
+    /// Reports whether task `id` in `project` has a launch record.
+    pub(super) fn has_launch(&self, project: &str, id: &str) -> Result<bool> {
+        let path = self.launch_path(project, id);
+        match fs::symlink_metadata(&path) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(Error::path("lstat", &path, &e)),
+        }
+    }
+
+    /// Returns the project of task `id`, for the commands that run during the turn of an agent, which
+    /// waits for them. The launch record of a launched task names its project, so no back-end is
+    /// asked.
+    pub(super) fn project_of(&self, id: &str) -> Result<String> {
+        if valid_id(id) {
+            let dirs = read_dir(&self.home.join(LAUNCHES_DIR)).unwrap_or_default();
+            let mut launched = dirs.into_iter().filter(|(project, is_dir)| {
+                *is_dir
+                    && config::valid_project_name(project)
+                    && self.has_launch(project, id).unwrap_or_default()
+            });
+            if let (Some((project, _)), None) = (launched.next(), launched.next()) {
+                return Ok(project);
+            }
+        }
+        self.find(id)
+    }
+
     /// Writes the launch record `l`. It fails with [`ErrorKind::Launched`] when the task already
     /// has one.
     pub fn create_launch(&self, l: &Launch) -> Result<()> {
         check_record_key(&l.project, &l.id)?;
         let _lock = self.lock_records(LAUNCHES_DIR, &l.project)?;
-        let path = self.launch_path(&l.project, &l.id);
-        match fs::symlink_metadata(&path) {
-            Ok(_) => return Err(launched_error(&l.id)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(Error::path("lstat", &path, &e)),
+        if self.has_launch(&l.project, &l.id)? {
+            return Err(launched_error(&l.id));
         }
-        write_record(&path, l)
+        write_record(&self.launch_path(&l.project, &l.id), l)
     }
 
     /// Replaces the launch record of `l`'s task with `l`.

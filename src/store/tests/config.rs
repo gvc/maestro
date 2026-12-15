@@ -3,7 +3,7 @@
 use jiff::SignedDuration;
 
 use super::*;
-use crate::store::parse_config;
+use crate::store::{Backend, parse_config};
 
 // go: internal/store TestParseConfig
 #[test]
@@ -157,4 +157,19 @@ fn test_keep_done() {
         ..Project::default()
     };
     assert_eq!(p.keep_done(), SignedDuration::from_hours(30 * 24));
+}
+
+#[test]
+fn the_backend_key_takes_only_known_back_ends() {
+    for value in ["", "    backend: files\n", "    backend: null\n"] {
+        let data = format!("projects:\n  a:\n    repo: /a\n{value}");
+        let cfg = parse_config(data.as_bytes(), "").unwrap();
+        assert_eq!(cfg.projects[0].backend, Backend::Files, "{value:?}");
+    }
+    let data = b"projects:\n  a:\n    repo: /a\n    backend: paper\n";
+    let err = parse_config(data, "").unwrap_err().to_string();
+    assert!(
+        err.contains("projects.a.backend") && err.contains("`paper`") && err.contains("`files`"),
+        "{err}"
+    );
 }

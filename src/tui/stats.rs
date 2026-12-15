@@ -292,7 +292,7 @@ impl Model {
                 }
             }
             configs.push(StatsRow {
-                name: self.tilde(&dir),
+                name: self.store.tilde(&dir),
                 usage: u,
             });
         }
@@ -306,21 +306,6 @@ impl Model {
         projects.sort_by(by_cost);
         configs.sort_by(by_cost);
         (projects, configs, self.filter.is_empty())
-    }
-
-    /// Writes `path` with "~" for the user's home folder.
-    pub(super) fn tilde(&self, path: &str) -> String {
-        let home = &self.store.user_home;
-        if home.is_empty() {
-            return path.into();
-        }
-        if path == home {
-            return "~".into();
-        }
-        match path.strip_prefix(&format!("{home}/")) {
-            Some(rest) => format!("~/{rest}"),
-            None => path.into(),
-        }
     }
 
     /// The Stats view in `cells` columns: the projects, the Claude config folders, and the total.

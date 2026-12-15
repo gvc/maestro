@@ -601,3 +601,31 @@ fn test_parallel_hooks_on_one_task() {
         "agents = {agents:?}"
     );
 }
+
+/// An agent must reach its task while the user has a mistake in `config.yml`.
+#[test]
+fn agents_write_to_their_tasks_without_a_readable_config() {
+    let e = new_env();
+    let task = e.create("maestro", "MAE", "Task");
+    let config = Path::new(&e.home).join(store::CONFIG_FILE);
+    for text in [
+        None,
+        Some("projects: ["),
+        Some("projects:\n  maestro:\n    repo: /r\n    backend: paper\n"),
+    ] {
+        if let Some(text) = text {
+            fs::write(&config, text).unwrap();
+        }
+        let stop = r#"{"hook_event_name":"Stop","session_id":"s"}"#;
+        for (stdin, args) in [
+            ("", ["comment", &task.id, "Hi."].as_slice()),
+            (stop, &["hook", &task.id]),
+            ("", &["waiting", &task.id]),
+            ("", &["done", &task.id]),
+        ] {
+            let got = e.run(stdin, args);
+            assert_eq!(got, (0, String::new(), String::new()), "{text:?} {args:?}");
+        }
+    }
+    assert_eq!(e.store.get(&task.id).unwrap().comments.len(), 3);
+}
