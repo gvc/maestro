@@ -1,6 +1,7 @@
 //! Ports of `internal/cli/cli_test.go`.
 
 mod differential;
+mod new;
 mod tui;
 
 use std::fs;

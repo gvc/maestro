@@ -18,9 +18,9 @@ The loop:
 ```
 
 The binary has two entry points. The TUI (`maestro` with no arguments) is where you create, launch
-and watch tasks, and where you see what their agents cost. The CLI (`maestro comment`, `check`,
-`done`, `waiting`, `hook`) is how agents and Claude Code hooks write back to a task. Both use the
-same files.
+and watch tasks, and where you see what their agents cost. With the CLI, agents and scripts create
+tasks (`maestro new`), and agents and Claude Code hooks write back to a task (`maestro comment`,
+`check`, `done`, `waiting`, `hook`). Both use the same files.
 
 Each agent is a Claude Code process in a Rex tab, and `gh` finds and merges the pull requests. No
 maestro process runs while the TUI is closed. Agents keep running in Rex, and the TUI rebuilds its view
@@ -221,6 +221,8 @@ the iPhone app, or the Rex app of another computer.
 
 ```
 maestro                          open the task list
+maestro new <project> <title> [--backlog] [-]
+                                 create a task and print its ID (with -, its description is read from stdin)
 maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
 maestro check <ID> <N>           tick checklist item N of the task
 maestro done <ID>                mark the task done; the TUI then closes its tab and removes its worktree
@@ -231,6 +233,26 @@ maestro hook <ID>                record the task's agent state from a Claude Cod
 Exit codes: 0 success, 1 error (`maestro: <error>` on stderr), 2 usage error. `hook` never exits 2
 and never writes stdout: exit 2 would block Claude's prompt or tool call, and stdout of some hooks
 enters the agent's context. `waiting` writes no stdout either, since the agent runs it.
+
+`maestro new` creates a todo task, or a backlog task with `--backlog`. It prints only the new ID, so
+a script can use it:
+
+```sh
+id=$(maestro new maestro "Fix the login redirect" - <<'EOF'
+The redirect drops the query string.
+
+## Checklist
+
+- [ ] Add a test
+EOF
+)
+maestro comment "$id" "Found while testing the signup page."
+```
+
+- `<project>` is the whole name or prefix of a project in `config.yml`, in upper or lower case:
+  `maestro`, `MAE` or `mae`.
+- The title is one argument, so quote it. It cannot start with `-`.
+- Without `-`, maestro does not read stdin and the task gets no description.
 
 ## How it works
 
@@ -581,7 +603,9 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
   - The notes of the port, `.koi/run/NOTES.md` in git history, list the rarer ones.
 - Each of the 316 Go tests has a Rust test of the same scenario, under a comment
   `// go: <package> <test>`. `tests/parity.rs` fails when a Go test has no such comment. The Go tests
-  already described what maestro does, so the port needed no new spec.
+  already described what maestro does, so the port needed no new spec. Features newer than the port,
+  such as `maestro new`, have no Go test. Their tests carry no such comment, and
+  `tests/go-tests.txt` does not list them.
 - `tests/golden/` holds 19 screens at three sizes, and the TUI must draw the same text. The Go TUI
   drew the first version of them. They catch changes of layout that no other test checks. The test
   only compares, so after a wanted change of a screen, edit its files by hand.
@@ -612,7 +636,13 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
   hooks at any moment, and must never find half a file.
 - Each task is one Markdown file under `~/.maestro/`. Tasks stay editable by hand, and parallel
   agents write to separate files. One shared file would mean write conflicts.
-- Agents write through the CLI (`comment`, `check`, `done`) and never edit task files.
+- Agents write through the CLI (`new`, `comment`, `check`, `done`) and never edit task files.
+- `maestro new` needs the whole project name or prefix, while the TUI's project field takes a part of
+  it. The TUI shows its choice before you press `enter`. A command cannot, so a loose match could
+  file the task in the wrong project.
+- `maestro new` reads stdin only when `-` asks for it. The stdin of an agent's shell can be a socket
+  that never ends, and a read by default would hang there. In a `while read` loop, it would take the
+  rest of the list as the first task's description.
 - v0 covers create, launch, live agent state, PR pane, merge and cleanup, with two views: Tasks and
   Backlog. Sessions, Today, Log, Stats, Settings and Linear are left out, because reporting needs
   data that this loop produces first. The Stats view came after v0.
