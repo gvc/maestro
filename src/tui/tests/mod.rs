@@ -5,6 +5,7 @@ mod anim;
 mod cyber;
 mod done;
 mod golden;
+mod grilling;
 mod help;
 mod input;
 mod keys;
@@ -85,10 +86,24 @@ pub(super) fn fixture() -> (TempDir, Store, Config) {
     (dir, s, cfg)
 }
 
-/// Sizes `m` and runs its first load. The background color request gets no answer, as from a
-/// terminal that does not report it.
+/// Gives every project of `m` the grilling skill, as a check at [`fixed_now`] that found it.
+pub(super) fn find_grilling(m: &mut Model) {
+    for p in &m.config {
+        let check = GrillCheck {
+            found: Ok(true),
+            at: fixed_now().timestamp(),
+            repo: p.repo.clone(),
+            claude_config_dir: p.claude_config_dir.clone(),
+        };
+        m.grilling.insert(p.name.clone(), check);
+    }
+}
+
+/// Sizes `m`, whose projects have the grilling skill, and runs its first load. The background
+/// color request gets no answer, as from a terminal that does not report it.
 pub(super) fn start(m: &mut Model, width: u16, height: u16) {
     m.now = Arc::new(fixed_now);
+    find_grilling(m);
     m.update(Msg::Size(width, height));
     for cmd in m.init() {
         if let Cmd::Run(work) = cmd {

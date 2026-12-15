@@ -140,7 +140,7 @@ the file a new name.
 | `a` | Projects view | archive the project, or restore an archived one |
 | `enter` | todo or backlog task | launch |
 | `enter` | launched task | focus its agent tab, or resume a stopped or sleeping agent |
-| `g` | todo or backlog task | launch with an agent that grills you before it builds (see Grilling) |
+| `g` | todo or backlog task of a project with the grilling skill | launch with an agent that grills you before it builds (see Grilling) |
 | `p` | launched task with a PR | show the PR beside the task list: the summary and the diff (see Pull requests) |
 | `m`, then `y` | open, non-draft PR | squash-merge the PR |
 | `s` | launched in-progress task | put its agent to sleep (see Sleep); asks first when the agent is not ready |
@@ -424,9 +424,21 @@ session, worktree and tab.
    shows the record's first line, and a later launch of the task gets the record in its prompt.
    A reply with changes reopens the decisions they touch.
 
-The rules are fixed text in `src/launch/prompt.rs`, so they work in every project, whatever
-Claude config it uses, and no skill must be installed. junji's `plan` stays a separate tool: run it
+The rules are fixed text in `src/launch/prompt.rs`. junji's `plan` stays a separate tool: run it
 inside a task when the work needs phases. maestro does not read `.koi/`.
+
+`g` works only in a project whose agents have a skill named `grilling`. In other projects the hints
+row leaves it out, and the key shows an error that says why. maestro looks in this order:
+
+1. `.claude/skills/grilling/` in the project's repo.
+2. `skills/grilling/` in the project's Claude config folder: its `claude_config_dir`, else
+   `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
+3. The plugins that `claude plugin list --json` reports as enabled. It runs in the repo with the
+   project's `CLAUDE_CONFIG_DIR`, so a plugin that the repo's settings turn off does not count.
+   maestro reads each plugin's `skills/` folder and the `skills` paths of its `plugin.json`.
+
+The TUI looks when it starts, when the repo or the Claude config folder of a project changes, and
+every 5 minutes. The first look takes about a second, and `g` appears when it ends.
 
 ### Agent state
 
@@ -824,6 +836,9 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   deletes a review.
 - Grilling has been seen live only up to the agent's first questions, with the task shown as
   `◆ waiting`. No live run has reached a confirmed record or the build that follows it.
+- maestro does not find a grilling skill that a plugin has outside its `skills/` folder when only the
+  marketplace entry names the path, and not `plugin.json`. It also ignores `skillOverrides` in
+  Claude Code's settings, so `g` stays when a skill is turned off there.
 - The grilling record is a comment, and its build steps stay in it. They are not checklist items
   yet, and the TUI does not show the items of a checklist. The cyber look counts them.
 - The details pane shows the first line of the last comment. The PR comment that comes after the
@@ -1039,8 +1054,13 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - The agent grills in its Rex tab, in plain text. A grilling pane in the TUI would need the agent
   to wait for answers it does not get from its terminal, and maestro has no daemon to pass them.
   `AskUserQuestion` allows at most 4 questions with 2 to 4 options each, too few for a round.
-- maestro carries its own grilling rules instead of calling a skill by name. Skills are installed
-  per Claude config, and projects can use different configs.
+- maestro carries its own grilling rules and does not call the grilling skill. The rules add what the
+  skill does not know: `maestro waiting`, and the record that goes into a comment. The skill only
+  decides whether `g` is there. Skills are installed per Claude config, and projects can use
+  different configs, so maestro looks for each project.
+- `claude plugin list` tells which plugins are enabled. Settings of the user, the repo and the
+  organization decide that together, and maestro would have to copy Claude Code's rules to read them
+  itself.
 - The record is a comment, not a new description or a new section. The format and the store stay
   as they are, the description stays as you wrote it, and the prompt already carries comments.
 - One confirmation, "Build on this?", ends the grilling and starts the build. There is no second

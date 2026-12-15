@@ -12,7 +12,7 @@ use super::{Cmd, Msg, Wrote};
 use crate::exec::Deadline;
 use crate::gh;
 use crate::launch::Check;
-use crate::store::{Agent, AgentState, Launch, RexPane, Status, Task};
+use crate::store::{Agent, AgentState, Launch, Project, RexPane, Status, Task};
 
 /// How often the TUI checks the pull request of each launched task. A task whose agent turns ready
 /// is checked at once.
@@ -22,11 +22,17 @@ pub(crate) const PR_INTERVAL: Duration = Duration::from_secs(30);
 /// on sight and when its launch record names a new pane.
 pub(crate) const AGENT_INTERVAL: Duration = Duration::from_secs(5);
 
+/// How often the TUI checks that the agents of each project have the grilling skill. A check can
+/// run claude, and a skill is seldom installed. A project is also checked on sight and when its
+/// repo or its Claude config folder changes.
+pub(crate) const GRILL_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
 // The time limits of the launcher's actions.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(120);
 const FOCUS_TIMEOUT: Duration = Duration::from_secs(15);
 const SLEEP_TIMEOUT: Duration = Duration::from_secs(15);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+const GRILL_TIMEOUT: Duration = Duration::from_secs(30);
 const PR_TIMEOUT: Duration = Duration::from_secs(30);
 const SHOW_TIMEOUT: Duration = Duration::from_secs(60);
 const MERGE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -71,6 +77,25 @@ pub struct AgentCheck {
     pub(crate) at: Timestamp,
     /// The record's pane when the check started.
     pub(crate) pane: RexPane,
+}
+
+/// The last check of the grilling skill of a project.
+#[derive(Clone, Debug)]
+pub struct GrillCheck {
+    /// Whether the project's agents have the skill, or why the check failed.
+    pub(crate) found: Result<bool, String>,
+    /// When the check started.
+    pub(crate) at: Timestamp,
+    /// The project's repo and Claude config folder when the check started.
+    pub(crate) repo: String,
+    pub(crate) claude_config_dir: String,
+}
+
+impl GrillCheck {
+    /// Whether the check looked where the agents of `p` look now.
+    fn covers(&self, p: &Project) -> bool {
+        self.repo == p.repo && self.claude_config_dir == p.claude_config_dir
+    }
 }
 
 /// An open yes/no question about one task. y answers yes; any other key cancels.
@@ -169,6 +194,10 @@ impl Model {
             ));
             return Vec::new();
         };
+        if grill && let Some(refusal) = self.grill_refusal(&project) {
+            self.action_err = Some(format!("{}: {refusal}", t.id));
+            return Vec::new();
+        }
         self.launching.push(k.clone());
         self.show_launch(&k);
         vec![Cmd::run(move || {
@@ -369,6 +398,59 @@ impl Model {
                 .collect();
             Msg::Checks(results)
         })]
+    }
+
+    /// Starts a check of the grilling skill of each project that is due: never checked, checked for
+    /// another repo or Claude config folder, or checked [`GRILL_INTERVAL`] ago or more. Archived
+    /// projects, whose tasks do not launch, and projects whose check is running are skipped. Each
+    /// project has its own command, so a slow check holds up no other.
+    pub(crate) fn check_grilling(&mut self) -> Vec<Cmd> {
+        let Some(launcher) = self.launcher.clone() else {
+            return Vec::new();
+        };
+        let now = (self.now)().timestamp();
+        let mut cmds = Vec::new();
+        for p in &self.config {
+            let fresh = |c: &GrillCheck| c.covers(p) && !due(now, c.at, GRILL_INTERVAL);
+            if p.archived
+                || self.grill_checking.contains(&p.name)
+                || self.grilling.get(&p.name).is_some_and(fresh)
+            {
+                continue;
+            }
+            self.grill_checking.push(p.name.clone());
+            let (launcher, p) = (launcher.clone(), p.clone());
+            cmds.push(Cmd::run(move || {
+                let found = launcher.can_grill(Deadline::after(GRILL_TIMEOUT), &p);
+                let check = GrillCheck {
+                    found: found.map_err(|e| e.to_string()),
+                    at: now,
+                    repo: p.repo,
+                    claude_config_dir: p.claude_config_dir,
+                };
+                Msg::Grilling(p.name, check)
+            }));
+        }
+        cmds
+    }
+
+    /// Whether g launches the tasks of `p`: the last check found the grilling skill.
+    pub(crate) fn can_grill(&self, p: &Project) -> bool {
+        self.grill_refusal(p).is_none()
+    }
+
+    /// Why g does not launch the tasks of `p`, or `None` when it does.
+    fn grill_refusal(&self, p: &Project) -> Option<String> {
+        let check = self.grilling.get(&p.name).filter(|c| c.covers(p));
+        match check.map(|c| &c.found) {
+            Some(Ok(true)) => None,
+            Some(Ok(false)) => Some(format!(
+                "to use g, install the grilling skill for {}",
+                p.name
+            )),
+            Some(Err(e)) => Some(format!("look for the grilling skill: {e}")),
+            None => Some("still looking for the grilling skill: try g again".into()),
+        }
     }
 
     /// Takes the results of a round of agent checks.

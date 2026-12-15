@@ -7,6 +7,7 @@ mod name;
 mod prompt;
 mod recover;
 mod review;
+mod skill;
 
 use std::sync::Mutex;
 
@@ -39,6 +40,9 @@ pub struct Launcher {
     /// The claude binary. Empty means `claude`, looked up in `PATH` at launch. Rex gets an
     /// absolute path: a pane's `PATH` is the login profile's, which may lack claude.
     pub claude: String,
+    /// The Claude config folder of the agents of projects that set no `claude_config_dir`. Empty
+    /// means that it is not known.
+    pub claude_dir: String,
     /// Starts branch names, as in `<user>/launch-a-task`.
     pub user: String,
     /// `NAME=VALUE` pairs added to the environment of git.
@@ -66,6 +70,7 @@ impl Launcher {
             terminal_browser: None,
             maestro: maestro.into(),
             claude: String::new(),
+            claude_dir: String::new(),
             user: String::new(),
             git_env: Vec::new(),
             now: None,

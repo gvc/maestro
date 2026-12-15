@@ -5,6 +5,7 @@ mod launch;
 mod pr;
 mod recover;
 mod review;
+mod skill;
 
 use std::fs;
 use std::path::Path;

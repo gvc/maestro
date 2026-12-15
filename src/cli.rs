@@ -353,6 +353,7 @@ fn new_launcher(
     launcher.gh = Some(gh::Client::default());
     launcher.scena = find_program("scena");
     launcher.terminal_browser = find_program("terminal-browser");
+    launcher.claude_dir = usage::default_config_dir(getenv);
     launcher.user = user_name(getenv);
     Ok(launcher)
 }

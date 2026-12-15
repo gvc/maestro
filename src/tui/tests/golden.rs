@@ -34,6 +34,7 @@ fn begin(
     let launcher = launcher.map(|f| f as Arc<dyn Launcher>);
     let mut m = Model::new(s.clone(), cfg, "", launcher);
     m.now = Arc::new(fixed_now);
+    find_grilling(&mut m);
     m.update(Msg::Size(size.0, size.1));
     let cmds = m.init();
     run(&mut m, cmds, true);
