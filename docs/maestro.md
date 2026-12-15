@@ -597,8 +597,9 @@ Events play a short effect on top of the animations above:
 | another view opens | its text comes out of noise in 0.2 s |
 | `c` | the new look sweeps over the old one in 0.45 s |
 
-The strip takes three lines below the last row, or covers the middle of a full list. On a screen
-that is too small for that, it takes one line.
+The strip lies over the middle of the groups in the open view, so it covers up to three rows while it
+shows. The first heading stays in sight. On a screen that is too small for three lines, the strip
+takes one.
 
 While maestro has focus, the screen also moves when nothing happens. The glyph of a working agent
 pulses and that of a waiting one blinks. A light runs along the bottom edge every 7 seconds, and a

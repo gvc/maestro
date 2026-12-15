@@ -470,7 +470,6 @@ fn test_a_launch_jacks_in_and_its_agent_starts() {
     let lines = screen(&m);
     let y = index_of(&lines, "JACK IN!!   MAE-1.EXE");
     assert!(lines[y - 1].contains('▀') && lines[y + 1].contains('▄'));
-    assert!(y > row_of(&m, "WOR-1"), "the strip covers a row");
 
     cmds.retain(|c| matches!(c, Cmd::Run(_)));
     let Some(Cmd::Run(launch)) = cmds.pop() else {
@@ -489,6 +488,34 @@ fn test_a_launch_jacks_in_and_its_agent_starts() {
     assert!(!has_strip(&m, "BATTLE ROUTINE, SET!"));
     let mut effects = m.cyber.effects.iter();
     assert!(effects.any(|e| matches!(e.kind, Kind::Glitch)));
+}
+
+/// The strip keeps to the groups, however many blank lines a tall screen has below them.
+#[test]
+fn test_the_strip_lies_over_the_middle_of_the_groups() {
+    for (tasks, first) in [(0, 3), (1, 3), (3, 3), (10, 7), (80, 31)] {
+        for (view, status) in [("1", Status::InProgress), ("2", Status::Backlog)] {
+            let (_dir, s) = new_store();
+            for _ in 0..tasks {
+                s.create(&maestro(), "Task", "", status.clone()).unwrap();
+            }
+            s.set_look(Look::Cyber).unwrap();
+            let cfg = Config {
+                projects: vec![maestro()],
+            };
+            let mut m = open(&s, &cfg, 120, 69);
+            press(&mut m, &[view]);
+            finish(&mut m);
+            m.show_launch(&mae("MAE-1"));
+            for _ in 0..30 {
+                m.update(Msg::Frame);
+            }
+            let lines = screen(&m);
+            let y = index_of(&lines, "JACK IN!!   MAE-1.EXE");
+            assert_eq!(y - 1, first, "view {view}, {tasks} tasks: {lines:#?}");
+            assert!(lines[2].starts_with("┏━ "), "{:?}", lines[2]);
+        }
+    }
 }
 
 #[test]

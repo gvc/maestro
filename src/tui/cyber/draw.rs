@@ -807,8 +807,9 @@ impl Model {
         }
     }
 
-    /// Opens the words of an event across the list, and closes them. They take three lines below
-    /// the last row, or lie over the middle of a full list. A small screen gets one line.
+    /// Opens the words of an event across the list, and closes them. They lie over the middle of
+    /// the groups, which end at line `blank`, and leave the first heading in sight. They take three
+    /// lines, or one on a small screen.
     fn draw_strip(
         &self,
         c: &mut Canvas,
@@ -825,12 +826,10 @@ impl Model {
         let room = cells - 2 * left;
         let big = list.len() >= 5 && room >= width(words) + width(about) + 8;
         let height = if big { 3 } else { 1 };
-        let free = list.end.saturating_sub(blank);
-        let top = if free >= height {
-            blank + (free - height) / 2
-        } else {
-            list.start + (list.len().saturating_sub(height)) / 2
-        };
+        let groups = blank.min(list.end).saturating_sub(list.start);
+        let middle = groups.saturating_sub(height) / 2;
+        let lowest = list.len().saturating_sub(height);
+        let top = list.start + middle.max(1).min(lowest);
 
         let (ms, all) = (e.ms() as f64, (e.kind.frames() as u64 * 1000 / FPS) as f64);
         let open = (ms / OPEN).min((all - ms) / OPEN).clamp(0.0, 1.0);
