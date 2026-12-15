@@ -138,6 +138,7 @@ the file a new name.
 | `m`, then `y` | open, non-draft PR | squash-merge the PR |
 | `d`, then `y` | in-progress task | mark done and close its tab |
 | `d` | done task with a launch record | run its cleanup again |
+| `D`, then `y` | done task whose worktree was kept | delete the worktree and its uncommitted changes (see Done and cleanup) |
 | `b` | todo task, Tasks view | move to backlog |
 | `t` | backlog task, Backlog view | move to todo |
 | `P` | todo or backlog task, not launched | move to another project (form: type to filter, `←` `→` pick, `enter` move, `esc` cancel) |
@@ -151,7 +152,7 @@ The hints row lists only the keys that apply to the selected task. When the row 
 drops out first, then `?`.
 
 `?` replaces the task list and the task details with every key, grouped by where it works: the
-task list, the forms, the project field and the merge or done question. The groups sit in two
+task list, the forms, the project field and the yes or no questions. The groups sit in two
 columns when they fit, as at 80 columns, and in one column on a narrower screen. When they are
 taller than the screen, `↑` `↓` or `k` `j` scroll them. While the list is open, other keys do
 nothing, except `ctrl+c`, which quits. In a form, `?` types a question mark.
@@ -434,7 +435,8 @@ cleans it up, saving progress in the launch record after each step:
    beside maestro with its page.
 2. Remove the worktree, but only when `git status --porcelain` is empty. Otherwise the worktree
    stays, the reason (`uncommitted changes in N files`) shows on the task, and cleanup stops there.
-   Commit or discard, then press `d` to finish.
+   Commit or discard the changes, then press `d` to finish. To give the changes up, press `D`, then
+   `y`: maestro deletes the worktree with them and goes on with step 3.
 3. Delete the local branch, but only when `gh` says its PR is merged and the branch tip is part of
    the PR head. Otherwise the branch stays.
 4. Remove the launch record. The task leaves the Tasks view.
@@ -741,8 +743,11 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
 - Branch names leave out the task ID too, because reviewers see the branch on the PR. The repo's
   git config remembers which names tasks used. The launch record cannot do this: cleanup removes
   it, and a name must stay taken after that.
-- Cleanup keeps uncommitted work. A worktree with changes stays, and a branch is deleted only when
-  its merged PR contains it.
+- Cleanup keeps uncommitted work. A worktree with changes stays until you press `D` and answer `y`,
+  and a branch is deleted only when its merged PR contains it.
+- `d` never deletes uncommitted work, so you can press it at any time to try a cleanup again.
+  Deleting a worktree with changes has its own key, `D`. After `D`, the branch of a closed PR stays,
+  as it does after `d`, because its commits may be nowhere else.
 - There is no daemon, and launch records are durable. The TUI can die at any time and rebuild its
   view from disk, Rex, git and `gh`. Hooks run inside the agent, so state stays current while the
   TUI is closed. Cleanup therefore waits until the TUI opens again.

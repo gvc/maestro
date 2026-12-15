@@ -26,6 +26,17 @@ impl Launcher {
     ///
     /// Only done tasks are cleaned up. Calls run one at a time.
     pub fn cleanup(&self, deadline: Deadline, p: &Project, id: &str) -> Result<()> {
+        self.clean(deadline, p, id, false)
+    }
+
+    /// Cleans up the done task as [`Launcher::cleanup`] does, but removes the worktree with the
+    /// uncommitted changes in it. They are lost. The commits stay on the branch, which follows the
+    /// same rule as in a cleanup.
+    pub fn discard(&self, deadline: Deadline, p: &Project, id: &str) -> Result<()> {
+        self.clean(deadline, p, id, true)
+    }
+
+    fn clean(&self, deadline: Deadline, p: &Project, id: &str, discard: bool) -> Result<()> {
         // The lock holds no data, so a panic in another cleanup leaves nothing half done in it.
         let _one_at_a_time = self.clean.lock().unwrap_or_else(|e| e.into_inner());
 
@@ -62,7 +73,8 @@ impl Launcher {
             progress(&c)?;
         }
         if !c.worktree_removed {
-            if let Some(kept) = self.remove_worktree(deadline, &p.repo, &rec.worktree)? {
+            let kept = self.remove_worktree(deadline, &p.repo, &rec.worktree, discard)?;
+            if let Some(kept) = kept {
                 c.kept = kept;
                 return progress(&c);
             }
@@ -75,13 +87,14 @@ impl Launcher {
     }
 
     /// Removes the worktree of `repo` at `path` when git status shows no change in it, and
-    /// otherwise returns why it stays. Ignored files do not count. A worktree that is gone
-    /// already counts as removed.
+    /// otherwise returns why it stays. Ignored files do not count. With `discard`, the worktree
+    /// goes with its changes. A worktree that is gone already counts as removed.
     fn remove_worktree(
         &self,
         deadline: Deadline,
         repo: &str,
         path: &str,
+        discard: bool,
     ) -> Result<Option<String>> {
         if path.is_empty() {
             return Ok(None);
@@ -98,18 +111,23 @@ impl Launcher {
             (false, true) => {
                 return Err(Error::other(format!("{path} is not a worktree of {repo}")));
             }
-            (true, true) => {
+            (true, true) if !discard => {
                 let n = self.changed_files(deadline, path)?;
                 if n > 0 {
                     let files = if n == 1 { "file" } else { "files" };
                     return Ok(Some(format!("uncommitted changes in {n} {files}")));
                 }
             }
-            (true, false) => {}
+            (true, _) => {}
         }
-        // git also drops a worktree whose folder is gone, and refuses a worktree that changed
-        // since the check.
-        self.git(deadline, repo, &["worktree", "remove", path])?;
+        // git also drops a worktree whose folder is gone, and without --force it refuses a
+        // worktree that changed since the check.
+        let mut args = vec!["worktree", "remove"];
+        if discard {
+            args.push("--force");
+        }
+        args.push(path);
+        self.git(deadline, repo, &args)?;
         Ok(None)
     }
 

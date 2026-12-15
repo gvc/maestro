@@ -144,7 +144,8 @@ pub struct Model {
     pub(crate) pr_opened: HashMap<TaskKey, i64>,
     pub(crate) confirm: Option<Question>,
     /// The done tasks whose cleanup has not returned, and those whose cleanup ran in this session,
-    /// with its error. A task in `cleanups` is not cleaned up again on its own: d tries again.
+    /// with its error. A task in `cleanups` is not cleaned up again on its own: d tries again, and
+    /// D also deletes a worktree with uncommitted changes.
     pub(crate) cleaning: Vec<TaskKey>,
     pub(crate) cleanups: HashMap<TaskKey, Option<String>>,
     /// The reader of the Stats view, and the last read.
@@ -452,6 +453,7 @@ impl Model {
             "p" => return self.show_pr_selected(),
             "m" => self.ask_merge(),
             "d" => return self.done_selected(),
+            "D" => self.discard_selected(),
             "up" | "k" => self.move_by(-1),
             "down" | "j" => self.move_by(1),
             name => {

@@ -132,7 +132,7 @@ fn test_kept_worktree_shows_why() {
     );
     assert_eq!(
         hints(&p.m),
-        "/ project  ↑↓ select  n new  d clean up  e edit  q quit"
+        "/ project  ↑↓ select  n new  d clean up  D delete worktree  e edit  q quit"
     );
     check_widths(&p.m, 80, 24);
 
@@ -153,6 +153,68 @@ fn test_kept_worktree_shows_why() {
     f.calls().kept.clear();
     p.press("d");
     assert_eq!(f.calls().cleaned.len(), 2);
+    not_on_screen(&p.m, "MAE-2");
+}
+
+#[test]
+fn test_shift_d_deletes_a_kept_worktree() {
+    let (_dir, f) = new_pr_fixture();
+    f.calls().kept = "uncommitted changes in 3 files".into();
+    let mut p = open_pr(&f);
+
+    // MAE-2 is in progress: nothing to delete.
+    p.press("D");
+    assert_eq!(
+        err_line(&p.m),
+        "error: MAE-2 has no kept worktree to delete"
+    );
+    assert!(p.m.confirm.is_none() && !hints(&p.m).contains("D delete"));
+
+    mark_done(&mut p);
+    p.press("D");
+    assert_eq!(
+        hints(&p.m),
+        "delete MAE-2's worktree and changes? · y delete  n cancel"
+    );
+    for k in ["n", "esc", "enter", "d", "D"] {
+        p.press(k);
+        assert!(p.m.confirm.is_none(), "{k}");
+        assert!(f.calls().discarded.is_empty(), "{k} deleted the worktree");
+        p.press("D");
+    }
+
+    let cmds = p.m.update(key("y")); // the command does not run yet
+    assert!(!cmds.is_empty(), "y returned no command");
+    assert_eq!(work_line(&p.m), "dev/mae-2-fix · cleaning up");
+    assert!(!hints(&p.m).contains("D delete"), "{}", hints(&p.m));
+    press(&mut p.m, &["D"]);
+    assert_eq!(err_line(&p.m), "error: MAE-2 is cleaning up");
+    run(&mut p.m, cmds, false);
+    p.press("k"); // clears the error
+    assert_eq!(f.calls().discarded, ["maestro/MAE-2"]);
+    assert_eq!(f.calls().cleaned.len(), 1, "want only the first cleanup");
+    not_on_screen(&p.m, "MAE-2");
+    assert_eq!(err_line(&p.m), "");
+}
+
+#[test]
+fn test_shift_d_failure_shows_and_can_be_tried_again() {
+    let (_dir, f) = new_pr_fixture();
+    f.calls().kept = "uncommitted changes in 1 file".into();
+    let mut p = open_pr(&f);
+    mark_done(&mut p);
+
+    f.calls().clean_err = Some("git worktree: Permission denied".into());
+    p.press("D");
+    p.press("y");
+    assert_eq!(
+        work_line(&p.m),
+        "dev/mae-2-fix · cleanup failed: git worktree: Permission denied"
+    );
+    f.calls().clean_err = None;
+    p.press("D");
+    p.press("y");
+    assert_eq!(f.calls().discarded.len(), 2);
     not_on_screen(&p.m, "MAE-2");
 }
 

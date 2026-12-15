@@ -299,6 +299,10 @@ impl Model {
                     let tab = if *launched { " and close its tab" } else { "" };
                     (format!("mark {} done{tab}?", key.id), "y done")
                 }
+                Question::Discard { key } => (
+                    format!("delete {}'s worktree and changes?", key.id),
+                    "y delete",
+                ),
             };
             return Line::from(vec![
                 span(clean(&text), th.text),
@@ -373,6 +377,9 @@ impl Model {
                 keys.push("d done".into());
             } else if done && launched && !self.cleaning.contains(&k) {
                 keys.push("d clean up".into());
+                if self.keeps_worktree(t) {
+                    keys.push("D delete worktree".into());
+                }
             }
             if let Some((key, from, to)) = &view.move_key
                 && t.status == *from

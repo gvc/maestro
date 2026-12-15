@@ -1,5 +1,5 @@
  1 Tasks   2 Backlog   3 Done   4 Stats   / all projects
-/ project  ↑↓ select  n new  d clean up  e edit  q quit
+/ project  n new  d clean up  D delete worktree  e edit
 ○ Todo 2
   MAE-1    Write the README             maestro       Dec 08
   WOR-1    Clean the inbox              workbench     Dec 08
