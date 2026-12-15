@@ -1,5 +1,5 @@
 {
-  "nextAction": "/junji next",
+  "nextAction": "/junji consolidate",
   "tasks": [
     {
       "id": "P0",
@@ -112,8 +112,8 @@
     {
       "id": "P18",
       "title": "Cutover",
-      "status": "todo",
-      "description": "GATED: explicit human go-ahead; the human runs the live loop with the agent. depends_on: P17. Goal: the Rust binary is maestro. Steps: confirm no Go commit since `c0de052` (else catch-up first); change the Makefile `install` and `build` targets to cargo (`cargo build --release --locked`, copy to `$(BINDIR)/maestro`); install to `~/bin/maestro`; confirm a hook from an agent the Go binary launched still records state; with the human, run the live loop on a scratch repo with real Rex, Claude Code and `gh` (create, launch, `g`, agent states, TUI kill and restart, PR pane, merge, cleanup, focus switching the Rex app); delete `cmd/`, `internal/`, `go.mod`, `go.sum`; remove the Go gates from CONTEXT › Verification bar. Acceptance: cutover gates exit 0; live-loop results recorded in the Outcome; push; mark the PR ready for review (a human merges it, no squash).",
+      "status": "done",
+      "description": "Rust is ~/bin/maestro; live loop passed on the scratch repo; Go tree deleted; language and ledger gates green.",
       "gated": true
     }
   ]

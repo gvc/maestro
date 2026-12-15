@@ -194,3 +194,9 @@ fresh window inherits. Examples of what belongs here:_
   background, and `tests/tmux-cells.py` expands them. The reader also ignores the text color of
   blanks and carries the style across rows, as tmux writes it. The script masks the clock in the
   Stats line `Read at HH:MM:SS`: the two programs can read the usage a second apart.
+
+- P18: the Go tree is gone. `tests/tmux-parity.sh` builds Go from `c0de052`, so it needs that commit
+  in the clone. `make install` goes through a rename because agents call the binary from their hooks.
+  `.koi/sensors/40-go-vet.sh` and `50-go-test.sh` fail from now on; they belong to the user's
+  Yokai setup, which also stores their hashes. Consolidate must update `docs/maestro.md`: it still
+  says `go install ./cmd/maestro` and names Go in Decisions.

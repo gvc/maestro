@@ -157,10 +157,11 @@ In-repo `SKILL.md` files this run must follow. Filled by `begin` **Skill scout**
 Detected build, test, and lint commands. `begin` records what it found. `plan` chooses which of
 these become the verification bar. This section is not the bar.
 
-- **Build:** `go build ./...` (`make build`); install `make install` → `$(HOME)/bin/maestro`. Go 1.27.5 local, `go.mod` says 1.27.4.
-- **Test:** `go test ./...` (316 tests; fakes for rex/claude/gh in `internal/testkit`, real temp git repos).
-- **Lint:** not configured (no golangci config); `go vet ./...` and `gofmt -l .` available.
-- **Rust (present, unused by the repo):** rustc / cargo 1.100.1 via rustup.
+- **Build:** `cargo build --release --locked` (`make build`); install `make install` → `$(HOME)/bin/maestro`.
+- **Test:** `cargo test --locked` (fakes for rex/claude/gh in `src/testkit`, real temp git repos).
+- **Lint:** `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`.
+- **Rust:** rustc / cargo 1.100.1 via rustup (`rust-toolchain.toml`).
+- **Go comparison (optional):** `sh tests/tmux-parity.sh` builds Go from `c0de052`; needs Go 1.27.x and tmux.
 
 ## Verification bar (load-bearing — this is how "done" is decided)
 
@@ -170,11 +171,10 @@ existing sensors may be reused. Yokai separately prepares a reviewed executable 
 commands.
 
 Working directory: repo root. Prerequisites: rustup (installs `1.100.1` from `rust-toolchain.toml`),
-Go 1.27.x, `git`, `/bin/sh`. Before the phase that adds `Cargo.toml`, only the Go gates apply.
+`git`, `/bin/sh`.
 
 - **Language gates:** `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` (includes `tests/parity.rs` and the golden screen tests).
-- **Repo gates (until cutover deletes Go):** `go vet ./...`, `go test ./...`.
-- **Cutover gates (cutover phase only, after Go is deleted):** `test ! -s tests/go-tests-pending.txt`, `test ! -s tests/golden-pending.txt`, plus the three language gates. The cutover phase removes the Go gates from this section.
+- **Ledger gates (since cutover):** `test ! -s tests/go-tests-pending.txt`, `test ! -s tests/golden-pending.txt`.
 - **Commit hygiene:** subject `<area>: <lowercase imperative summary>` (as the v0 run: `recovery: show stopped agents and resume them from the tui`); no hooks configured.
 
 Wire the project's real stack gates. Do not invent a bespoke growing assertion script the judge can keep
@@ -228,8 +228,7 @@ Durable user directives that outrank the default protocol. Honor verbatim in eve
 - **Push policy:** push after each phase commit (`git push -u origin guila/rust-port`). After the
   first phase, open one draft PR (`gh pr create --draft`); later pushes update it.
 - **Merge:** a human merges the PR after cutover, with a rebase or a merge commit; never squash.
-- **Installed binary:** do not write `~/bin/maestro` or run `make install` before cutover; Go stays
-  the installed binary.
+- **Installed binary:** Rust since cutover (2026-12-15); the last Go build is `~/bin/maestro-go`.
 - **User data:** tests and manual runs use temporary homes (`MAESTRO_HOME`); never touch the user's
   real `~/.maestro` before cutover.
 
