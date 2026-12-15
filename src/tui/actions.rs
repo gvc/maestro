@@ -164,6 +164,7 @@ impl Model {
             return Vec::new();
         };
         self.launching.push(k.clone());
+        self.show_launch(&k);
         vec![Cmd::run(move || {
             let deadline = Deadline::after(LAUNCH_TIMEOUT);
             let (verb, launched) = if grill {
@@ -193,6 +194,7 @@ impl Model {
         };
         let k = key_of(t);
         self.resuming.push(k.clone());
+        self.show_launch(&k);
         vec![Cmd::run(move || {
             let resumed = launcher.resume(Deadline::after(LAUNCH_TIMEOUT), &project, &k.id);
             wrote(Wrote {
@@ -661,7 +663,7 @@ impl Model {
                 glyph: SPINNER_FRAMES[self.spin_frame],
                 word: word.into(),
                 heading: String::new(),
-                role: Role::Accent,
+                role: Role::Spinner,
             };
         }
         let state = if self.stopped(k).is_some() {

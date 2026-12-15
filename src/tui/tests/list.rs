@@ -6,8 +6,8 @@ use std::sync::Arc;
 use jiff::SignedDuration;
 
 use super::*;
+use crate::tui::theme::MARKER;
 use crate::tui::theme::{MIDORI_DARK, Theme};
-use crate::tui::view::MARKER;
 
 /// Whether screen line `i` holds a span of exactly `text` in `style`.
 fn styled(m: &Model, i: usize, text: &str, style: ratatui::style::Style) -> bool {

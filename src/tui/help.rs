@@ -35,6 +35,7 @@ pub(super) static COLUMNS: [&[Section]; 2] = [
             ("P", "move to another project"),
             ("e", "edit the task file"),
             ("?", "show or hide the keys"),
+            ("c", "cyber look on or off"),
             ("q, ctrl+c", "quit"),
         ],
     )],
@@ -72,14 +73,18 @@ const KEY_GAP: &str = "  ";
 const GAP: &str = "   ";
 
 impl Theme {
+    /// The width of the key help with its columns side by side.
+    pub(crate) fn help_width(&self) -> usize {
+        let columns = COLUMNS.iter().map(|c| self.help_column(c).1);
+        columns.sum::<usize>() + width(GAP) * (COLUMNS.len() - 1)
+    }
+
     /// The key help on a screen of the given width: its columns side by side when they fit, else
     /// one under the other with a blank line between them.
     pub(crate) fn help_lines(&self, cells: usize) -> Vec<Line<'static>> {
         let columns: Vec<(Vec<Line<'static>>, usize)> =
             COLUMNS.iter().map(|c| self.help_column(c)).collect();
-        let total: usize =
-            columns.iter().map(|(_, w)| w).sum::<usize>() + width(GAP) * (columns.len() - 1);
-        if total > cells {
+        if self.help_width() > cells {
             let mut lines = Vec::new();
             for (i, (column, _)) in columns.into_iter().enumerate() {
                 if i > 0 {
@@ -129,12 +134,12 @@ impl Theme {
             if i > 0 {
                 lines.push(Line::default());
             }
-            lines.push(Line::from(span(*title, self.title)));
+            lines.push(Line::from(span(*title, self.heading)));
             widest = widest.max(width(title));
             for (keys, does) in *keys {
                 let line = Line::from(vec![
                     Span::raw(INDENT),
-                    span(fit(keys, key_width), self.text),
+                    span(fit(keys, key_width), self.key),
                     Span::raw(KEY_GAP),
                     span(*does, self.muted),
                 ]);

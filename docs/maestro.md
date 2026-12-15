@@ -144,6 +144,7 @@ the file a new name.
 | `P` | todo or backlog task, not launched | move to another project (form: type to filter, `←` `→` pick, `enter` move, `esc` cancel) |
 | `e` | any task | open the file in `$EDITOR` (`vi` when unset) |
 | `?` | anywhere | show every key; `?`, `esc` or `q` closes the list |
+| `c` | anywhere | turn the cyber look on or off (see Cyber look) |
 | `q`, `ctrl+c` | anywhere | quit |
 
 The hints row lists only the keys that apply to the selected task. When the row is too narrow,
@@ -268,6 +269,7 @@ maestro comment "$id" "Found while testing the signup page."
   launches/<project>/<ID>.json    one launch record per launched task
   reviews/<project>/<ID>.html     the page that `p` shows, until cleanup
   agents/<project>/<ID>.json      agent state, written by the hook
+  look                            plain or cyber, written by `c`
 ```
 
 - Every write takes `flock` on the folder's `.lock`, re-reads the file, edits bytes, writes a temp
@@ -410,8 +412,8 @@ the agent does not have to run.
    `loading the diff`.
 
 The page is current when the last PR check found the head commit, base, title and state that the
-page shows, and the task's comments on the PR are the same. The page holds a hash of these in its
-`review-of` tag. A page without its diff is never current.
+page shows, and the task's comments on the PR and the look are the same. The page holds a hash of
+these in its `review-of` tag. A page without its diff is never current.
 
 - "In short" holds the task's comments that name the PR's URL, oldest first. The launch prompt asks
   the agent for such a comment when it opens the PR and after each later push. Without one, the
@@ -512,10 +514,69 @@ first state, usually `● working`, shows when its first hook fires. A failed la
 instead. A merge shows the same spinner with `merging` (see Pull requests). Tasks that spin at the
 same time spin in step.
 
+### Cyber look
+
+`c` turns on a second look and turns it off again. The plain look is the default. maestro keeps the
+choice in `~/.maestro/look`, for the next start and for the PR pages.
+
+```
+▌1 TASKS▐  2 BACKLOG   3 DONE   4 STATS   / all projects   N new project  ? keys
+/ project  ↑↓ select  n new  enter focus  d done  e edit  q quit
+┏━ ◐ IN PROGRESS 2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 進行中 ━┓
+┃► MAE-2    ● working    ▰▰▱▱▱  Fix the login redirect    maestro       Dec 08 ┃
+┃  WOR-2    ◆ waiting    ▰▰▰▰▰  Clean the inbox rules     workbench     Dec 08 ┃
+┣━ ○ TODO 1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 未着手 ━┫
+┃  MAE-1                        Write the README          maestro       Dec 08 ┃
+┃                                       ﾇ                                      ┃
+┃                                       ｷ                                      ┃
+┣━ MAE-2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫
+┃ Fix the login redirect                                                       ┃
+┃ ◐ in progress · maestro · ● working · ▰▰▰▱▱▱▱▱ 2/5                           ┃
+```
+
+The keys and the facts are those of the plain look. Three things are new:
+
+- Each checklist has a gauge, in the rows and in the details. The gauges leave the list when a title
+  would get fewer than 18 columns.
+- A waiting agent is orange and a stopped one is earth red. In the plain look they have no color.
+- In the Stats view each cost has a bar, when the screen has room for it next to every column.
+
+The frame needs 64 columns and 14 rows. A smaller screen keeps the headings and gives the cells of
+the frame to the tasks.
+
+Events play a short effect on top of the animations above:
+
+| Event | Effect |
+|---|---|
+| `enter` or `g` starts a launch or a resume | a strip with `JACK IN!!` and the task ID, for 1.1 s |
+| the launcher returns: the agent started | a strip with `BATTLE ROUTINE, SET!`, and the row lights up in gold |
+| a task becomes done | a strip with `JACK OUT` and `MERGED` or `DONE`, and the row breaks up |
+| an agent starts to wait, or gets ready | its row lights up in orange or green |
+| an error shows | the error line is noise for 0.4 s |
+| another view opens | its text comes out of noise in 0.2 s |
+| `c` | the new look sweeps over the old one in 0.45 s |
+
+The strip takes three lines below the last row, or covers the middle of a full list. On a screen
+that is too small for that, it takes one line.
+
+While maestro has focus, the screen also moves when nothing happens. The glyph of a working agent
+pulses and that of a waiting one blinks. A light runs along the bottom edge every 7 seconds, and a
+few faint characters fall through the blank cells below the list, more of them while more agents
+work. All of this stops when the terminal reports that another window or pane has focus. A waiting
+agent stays orange then.
+
+The Japanese shows on a dark terminal only, and a narrow one leaves it out. The headings repeat the
+English word next to them: 進行中 is in progress, 未着手 not started, 保留 on hold and 完了 completed.
+電脳, at the bottom right, is "cyberbrain", a word from *Ghost in the Shell*. The falling characters
+are single sounds with no meaning, and on a light terminal they are hex digits.
+
+The PR page has the look too, with a gauge of new and deleted lines for each file. The diff looks
+the same in both. After `c`, the next `p` makes the page once more.
+
 ### Recovery
 
-The TUI stores nothing of its own. On start, and every 5 seconds after, it checks each launch
-record:
+The TUI stores nothing of its own except the look. On start, and every 5 seconds after, it checks
+each launch record:
 
 - Agent pane still in its Rex tab: the agent runs. `enter` focuses it. maestro never launches a
   second agent for that task.
@@ -582,9 +643,21 @@ that file, so `src/tui/theme.rs` holds copies of the colors it uses:
 | Lit tab and lit row: background, text | tmux session badge | `#3dff6e`, `#0c1410` | `#6fcf5a`, `#33372a` |
 | Flying badge: background, text | tmux session badge at 60% over `page` | `#29a148`, `#0c1410` | `#9fd78b`, `#33372a` |
 
-The last three rows copy roles of Midori's UI map (`midori/MIDORI.md`). The tmux active window is
-`selection` and `neon` in the dark mode, `green` and `page` in the light mode. The tmux session
-badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mode.
+The cyber look uses these colors and adds:
+
+| Role | Midori token | Dark | Light |
+|---|---|---|---|
+| Headings, IDs, keys, gauges | `cool` | `#4fd2e6` | `#2c628a` |
+| Frame | `cool` over `page`, at 38% dark and 50% light | `#255c61` | `#89a3b0` |
+| Waiting | `orange` | `#ff9440` | `#95460e` |
+| Stopped | `earth` | `#d4775c` | `#874f35` |
+| Project and date on the selected row | `ink2` | `#a9c4b2` | `#474b39` |
+| Marks: selected row, edges of the active tab, trails | `neon` dark, `green` or `spring` light | `#3dff6e` | `#1c6941`, `#6fcf5a` |
+| Selected row background | `selection` over `page`, at 50% dark and 55% light | `#152f21` | `#d4dbc4` |
+
+The last three rows of the first table copy roles of Midori's UI map (`midori/MIDORI.md`). The tmux
+active window is `selection` and `neon` in the dark mode, `green` and `page` in the light mode. The
+tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mode.
 
 - The terminal keeps its own background, and the mode follows it. maestro asks the terminal for
   its background color at start and each time its window gets focus. A dark color selects the dark
@@ -596,8 +669,8 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
   256 or 16 colors.
 - Each text color passes WCAG AA (4.5:1) on Midori's page and surface. The tab text passes it on
   the tab background (7.5:1 dark, 5.2:1 light), and the badge text on the badge background (14.0:1
-  dark, 6.2:1 light), in flight too (5.6:1 dark, 7.3:1 light). Contrast on other backgrounds is not
-  checked.
+  dark, 6.2:1 light), in flight too (5.6:1 dark, 7.3:1 light). The text colors of the cyber look
+  pass it on the page and on its selected row. Contrast on other backgrounds is not checked.
 - To change a color, change `midori.toml` first (see `midori/MIDORI.md`), then `theme.rs` and this
   table.
 
@@ -631,7 +704,7 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
 - Grilling has been seen live only up to the agent's first questions, with the task shown as
   `◆ waiting`. No live run has reached a confirmed record or the build that follows it.
 - The grilling record is a comment, and its build steps stay in it. They are not checklist items
-  yet, and the TUI does not show the checklist.
+  yet, and the TUI does not show the items of a checklist. The cyber look counts them.
 - The details pane shows the first line of the last comment. The PR comment that comes after the
   record hides the record's line there; `e` shows the whole file.
 - One maestro shows the tasks of one computer. There is no list of the tasks of all computers.
@@ -639,6 +712,9 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
 - Focus has not yet been seen to work in an app other than the Mac app. On 2026-12-11 the iPhone
   app refused the action because its Remote Control was off. The refusal shows that maestro picked
   the iPhone app.
+- The cyber look needs a font with the Japanese characters and with `▰▱`. maestro cannot ask the
+  terminal whether it has them.
+- A terminal that does not report focus keeps the idle motion of the cyber look running.
 - Colors can look wrong on a terminal without 24-bit color. The Go version picked the closest of the
   terminal's 256 or 16 colors, and the Rust version does not.
 - Keys typed while maestro asks for the background color can get lost on a terminal that does not
@@ -675,7 +751,8 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
   `tests/go-tests.txt` does not list them.
 - `tests/golden/` holds 19 screens at three sizes, and the TUI must draw the same text. The Go TUI
   drew the first version of them. They catch changes of layout that no other test checks. The test
-  only compares, so after a wanted change of a screen, edit its files by hand.
+  only compares, so after a wanted change of a screen, edit its files by hand. `tests/golden-cyber/`
+  does the same for 8 screens of the cyber look at rest.
 - `tests/tmux-parity.sh` sends the same keys to the Go and the Rust binary in tmux and compares text,
   styles and cursor. It builds the Go binary from `c0de052`, so it needs Go and that commit. It is
   not part of `cargo test`. It reports every screen with task rows as different, because the Go
@@ -798,7 +875,19 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
   Accent text alone, the earlier look, was easy to miss among the muted names.
 - The animations draw over the finished screen. The list changes at once, keys keep working, and
   the badge only shows where the task went. The frame timer runs only while an animation runs, so
-  an idle TUI draws nothing new.
+  an idle TUI draws nothing new in the plain look.
+- The idle motion of the cyber look has its own timer, at 10 steps a second, and 30 while the light
+  runs. At 60 it would redraw a still screen all day. It needs focus, so a maestro pane next to an
+  agent or a PR does not distract you from it.
+- The plain look stays as it was, and `c` switches between the two. They share the text of the hints,
+  the details, the forms and the key help. A test checks that every word of the plain task
+  views and key help also shows in the cyber ones.
+- The look is a file of its own and not a key of `config.yml`. You edit `config.yml` by hand, and a
+  key press should not rewrite it.
+- A change of the selected task plays no effect. With `j` held down, the details would be noise.
+- The cyber PR page leaves the diff alone, because you merge on what it shows. scena's tastes guide
+  an agent that writes a page. maestro writes this page itself, so it has its own style sheet,
+  `src/review/cyber.css`.
 - The animations run at 60 frames a second. At that rate a badge moves about one cell a frame at its
   fastest. A higher rate would mostly redraw the same cells, since a badge cannot stand between two
   cells. Frames fall on the clock's 1/60 s boundaries, so a slow frame does not delay the ones after

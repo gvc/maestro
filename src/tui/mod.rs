@@ -8,6 +8,7 @@
 
 mod actions;
 mod anim;
+mod cyber;
 mod form;
 mod fuzzy;
 mod help;
@@ -119,6 +120,8 @@ pub enum Msg {
     },
     /// The terminal got focus back.
     Focus,
+    /// The terminal lost focus.
+    Blur,
     Key(Key),
     Paste(String),
     /// The refresh timer fired.
@@ -133,6 +136,8 @@ pub enum Msg {
     Spin,
     /// The animation timer fired: the animations move one frame on.
     Frame,
+    /// The timer of the cyber look's idle motion fired.
+    Idle,
     /// The result of one read of the stats: the reports by Claude config folder, and the error.
     Stats(
         std::collections::BTreeMap<String, usage::Report>,

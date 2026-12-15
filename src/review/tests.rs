@@ -74,9 +74,9 @@ new mode 100755
 fn page_is_current_until_the_pull_request_changes() {
     let explainer = comment(0, &format!("Keeps ?next=. {URL}"));
     let comments = [explainer.clone()];
-    let html = page(&detail(), &comments, Ok(DIFF));
+    let html = page(&detail(), &comments, Ok(DIFF), Look::Plain);
     let pr = detail().pr();
-    assert!(is_current(&html, &pr, &comments));
+    assert!(is_current(&html, &pr, &comments, Look::Plain));
 
     let changed = |change: fn(&mut gh::Pr)| {
         let mut pr = detail().pr();
@@ -90,25 +90,30 @@ fn page_is_current_until_the_pull_request_changes() {
         changed(|pr| pr.is_draft = true),
         changed(|pr| pr.title = "Fix it".into()),
     ] {
-        assert!(!is_current(&html, &pr, &comments), "{pr:?}");
+        assert!(!is_current(&html, &pr, &comments, Look::Plain), "{pr:?}");
     }
 
     // A comment that does not name the pull request is not on the page.
     let other = comment(1, "Started.");
-    assert!(is_current(&html, &pr, &[explainer.clone(), other]));
+    assert!(is_current(
+        &html,
+        &pr,
+        &[explainer.clone(), other],
+        Look::Plain
+    ));
     let second = comment(1, &format!("Renames it. {URL}"));
-    assert!(!is_current(&html, &pr, &[explainer, second]));
+    assert!(!is_current(&html, &pr, &[explainer, second], Look::Plain));
 }
 
 #[test]
 fn page_without_a_diff_or_a_head_is_not_current() {
-    let html = page(&detail(), &[], Err("HTTP 502"));
-    assert!(!is_current(&html, &detail().pr(), &[]));
+    let html = page(&detail(), &[], Err("HTTP 502"), Look::Plain);
+    assert!(!is_current(&html, &detail().pr(), &[], Look::Plain));
 
     let mut headless = detail();
     headless.head_ref_oid = String::new();
-    let html = page(&headless, &[], Ok(DIFF));
-    assert!(!is_current(&html, &headless.pr(), &[]));
+    let html = page(&headless, &[], Ok(DIFF), Look::Plain);
+    assert!(!is_current(&html, &headless.pr(), &[], Look::Plain));
 }
 
 #[test]
@@ -157,10 +162,10 @@ fn page_shows_the_explainer_the_description_and_the_diff() {
         comment(2, &format!("Opened {URL}. Keeps `next`.")),
         comment(3, "See https://github.com/o/r/pull/21 for the rest."),
     ];
-    let html = page(&detail(), &comments, Ok(DIFF));
+    let html = page(&detail(), &comments, Ok(DIFF), Look::Plain);
     for part in [
         "<title>#2 Keep &lt;next&gt; on redirect</title>",
-        "#2 · open · dev/fix → main",
+        "#2</span> · open · dev/fix → main",
         "<p>Opened #2. Keeps <code>next</code>.</p>",
         "data-scena-anchor>\n<summary>Description</summary>",
         "<h4>Summary</h4>",
@@ -182,13 +187,13 @@ fn page_shows_the_explainer_the_description_and_the_diff() {
 #[test]
 fn page_dates_each_of_several_notes() {
     let comments = [comment(2, &format!("Opened {URL}")), comment(9, URL)];
-    let html = page(&detail(), &comments, Ok(DIFF));
+    let html = page(&detail(), &comments, Ok(DIFF), Look::Plain);
     assert!(html.contains("Dec 15, 09:02") && html.contains("Dec 15, 09:09"));
 }
 
 #[test]
 fn page_without_an_explainer_opens_the_description() {
-    let html = page(&detail(), &[], Ok(""));
+    let html = page(&detail(), &[], Ok(""), Look::Plain);
     assert!(html.contains("class=\"description\" data-scena-anchor open>"));
     assert!(!html.contains("In short"));
     assert!(html.contains("The diff is empty."));
@@ -198,8 +203,13 @@ fn page_without_an_explainer_opens_the_description() {
         is_draft: true,
         ..detail()
     };
-    let html = page(&bare, &[], Err("gh pr diff: HTTP 406 <too large>"));
-    assert!(html.contains("#2 · draft · "));
+    let html = page(
+        &bare,
+        &[],
+        Err("gh pr diff: HTTP 406 <too large>"),
+        Look::Plain,
+    );
+    assert!(html.contains("#2</span> · draft · "));
     assert!(!html.contains("Description"));
     assert!(html.contains(&format!(
         "No diff: gh pr diff: HTTP 406 &lt;too large&gt;. See {URL}/files."
@@ -223,7 +233,7 @@ fn large_and_generated_files_start_folded() {
         new_file("web/pnpm-lock.yaml", 1, 1),
     ]
     .concat();
-    let html = page(&detail(), &[], Ok(&diff));
+    let html = page(&detail(), &[], Ok(&diff), Look::Plain);
     let open = |id: &str| {
         html.contains(&format!(
             "id=\"{id}\" class=\"file\" data-scena-anchor open>"
@@ -240,7 +250,7 @@ fn page_stays_under_the_limit_of_scena() {
     for n in 0..12 {
         diff.push_str(&new_file(&format!("{n}.txt"), 10_000, 80));
     }
-    let html = page(&detail(), &[], Ok(&diff));
+    let html = page(&detail(), &[], Ok(&diff), Look::Plain);
     assert!(html.len() < 5 << 20, "{} bytes", html.len());
     assert!(html.contains("Too large: 1 line more not shown."));
     assert!(html.contains("Too large: 10000 lines more not shown."));
@@ -292,4 +302,58 @@ fn markdown_drops_html_but_keeps_placeholders() {
     ] {
         assert_eq!(to_html(text), want, "{text:?}");
     }
+}
+
+#[test]
+fn the_cyber_look_changes_the_style_and_not_the_facts() {
+    let comments = [comment(0, &format!("Keeps ?next=. {URL}"))];
+    let plain = page(&detail(), &comments, Ok(DIFF), Look::Plain);
+    let cyber = page(&detail(), &comments, Ok(DIFF), Look::Cyber);
+    assert!(cyber.contains(CYBER_CSS) && !plain.contains(CYBER_CSS));
+    assert!(
+        cyber.contains(CSS),
+        "the cyber style stands on the plain one"
+    );
+
+    // Each page is current in its own look alone, so a switch makes the next one.
+    let pr = detail().pr();
+    for (html, look, other) in [
+        (&plain, Look::Plain, Look::Cyber),
+        (&cyber, Look::Cyber, Look::Plain),
+    ] {
+        assert!(is_current(html, &pr, &comments, look), "{look:?}");
+        assert!(!is_current(html, &pr, &comments, other), "{look:?}");
+    }
+
+    // The diff is the same, and without the gauges so is the rest of the body.
+    let body = |html: &str| {
+        let mut b = html.split_once("<body>").unwrap().1.to_string();
+        while let Some(at) = b.find(" <span class=\"gauge\"") {
+            let end = at + b[at..].find("</span>").unwrap() + "</span>".len();
+            b.replace_range(at..end, "");
+        }
+        b
+    };
+    assert_eq!(body(&cyber), body(&plain));
+    assert!(cyber.contains("gauge") && !body(&plain).contains("gauge"));
+}
+
+#[test]
+fn a_gauge_shows_each_kind_of_change() {
+    let cells = |additions, deletions| {
+        let html = gauge(additions, deletions);
+        let count = |cell: &str| html.matches(cell).count();
+        (
+            count("<i class=\"plus\">"),
+            count("<i class=\"minus\">"),
+            count("<i>"),
+        )
+    };
+    assert_eq!(cells(0, 0), (0, 0, 5));
+    assert_eq!(cells(3, 0), (5, 0, 0));
+    assert_eq!(cells(0, 3), (0, 5, 0));
+    assert_eq!(cells(50, 50), (3, 2, 0));
+    // One line among many still has a cell.
+    assert_eq!(cells(900, 1), (4, 1, 0));
+    assert_eq!(cells(1, 900), (1, 4, 0));
 }

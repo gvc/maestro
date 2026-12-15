@@ -70,7 +70,7 @@ fn test_fit_hints_drops_known_keys_first() {
     ];
     for (cells, want) in tests {
         let keys = keys.map(String::from).to_vec();
-        assert_eq!(fit_hints(keys, cells), want, "width {cells}");
+        assert_eq!(fit_hints(keys, cells).join(HINT_GAP), want, "width {cells}");
     }
 }
 

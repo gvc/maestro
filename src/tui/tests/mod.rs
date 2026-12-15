@@ -2,6 +2,7 @@
 
 mod agent;
 mod anim;
+mod cyber;
 mod done;
 mod golden;
 mod help;
@@ -28,7 +29,8 @@ use tempfile::TempDir;
 use super::*;
 use crate::store::{Config, Status, Store};
 use crate::tui::text::width;
-use crate::tui::view::{ADD_PROJECT_HINT, HELP_HINT, MARKER};
+use crate::tui::theme::MARKER;
+use crate::tui::view::{ADD_PROJECT_HINT, HELP_HINT};
 
 pub(super) fn fixed_now() -> ZonedDateTime {
     date(2026, 12, 8)
@@ -167,6 +169,8 @@ pub(super) fn run_frames(m: &mut Model, cmds: Vec<Cmd>, timer: bool, play: bool)
                 assert!(timer, "a write started a second refresh timer");
                 continue;
             }
+            // The idle motion of the cyber look never ends.
+            Cmd::After(_, Msg::Idle) => continue,
             Cmd::After(_, msg) => msg,
             Cmd::Frame => {
                 while play && m.animating() {

@@ -1,0 +1,46 @@
+/* The cyber look, on top of page.css. The diff keeps its plain look: you merge on what it shows. */
+:root {
+  --overlay: #1d2f25;
+  --cool: #4fd2e6;
+  --chip: #3dff6e;
+  --chip-ink: #0c1410;
+  --line: color-mix(in srgb, var(--cool) 45%, var(--page));
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --overlay: #d0cbb5;
+    --cool: #2c628a;
+    --chip: #6fcf5a;
+    --chip-ink: #33372a;
+  }
+}
+header {
+  padding: 16px 30px 16px 18px;
+  border-left: 4px solid var(--chip);
+  background:
+    repeating-linear-gradient(0deg, color-mix(in srgb, var(--cool) 7%, transparent) 0 1px, transparent 1px 4px),
+    var(--surface);
+  clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 0 100%);
+}
+h1, .meta { font-family: ui-monospace, Menlo, monospace; }
+.number { padding: 1px 8px; background: var(--chip); color: var(--chip-ink); font-weight: 700; }
+.gauge { display: inline-grid; grid-auto-flow: column; gap: 2px; margin-left: 4px; }
+.gauge i { width: 8px; height: 8px; background: var(--overlay); transform: skewX(-18deg); }
+.gauge .plus { background: var(--moss); }
+.gauge .minus { background: var(--red); }
+.explainer { padding: 0 0 14px; border: 1px solid var(--line); border-radius: 0; background: none; }
+.explainer.prose > :not(h2) { margin-right: 14px; margin-left: 14px; }
+.explainer h2 {
+  margin: 0 0 12px;
+  padding: 4px 14px;
+  background: color-mix(in srgb, var(--cool) 16%, var(--page));
+  color: var(--cool);
+  font: 700 13px/1.6 ui-monospace, Menlo, monospace;
+  text-transform: uppercase;
+}
+.description > summary { color: var(--cool); font: 700 13px/1.6 ui-monospace, Menlo, monospace; text-transform: uppercase; }
+.file { border: 1px solid var(--line); }
+.file > summary { background: color-mix(in srgb, var(--cool) 12%, var(--page)); }
+summary::marker { color: var(--cool); }
+nav a:hover { color: var(--cool); }
+:focus-visible { outline-color: var(--cool); }

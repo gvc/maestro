@@ -1,0 +1,20 @@
+ 1 TASKS   2 BACKLOG   3 DONE  ▌4 STATS▐  / all projects
+/ project  ↑↓ scroll  q quit
+━ PROJECTS ━━━━━━━━━━ Output  Cache read  Tokens ━━━━━━ Cost
+  workbench              12k        9.0M    9.8M   $1,234.50
+  maestro                46k         99M    101M      $62.25
+  quiet                    0           0       0       $0.00
+━ CLAUDE CONFIGS ━━━━ Output  Cache read  Tokens ━━━━━━ Cost
+  ~/.claude              12k        9.9M     11M   $1,235.25
+  ~/.claude-personal     45k         98M    100M      $61.50
+  Total                  58k        108M    111M   $1,296.75
+
+
+
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Tokens and cost of the Claude Code sessions in each project…
+Cost at Anthropic API list prices: a Claude subscription bi…
+Read at 18:30:00
+
