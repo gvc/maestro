@@ -340,6 +340,10 @@ it: `UserPromptSubmit`, or a `SessionStart`. Only a new turn clears it, so the `
 agent's own command leaves it set. A task without an agent file gets one, working, with `asked`
 set.
 
+In the task list, the state sits between the ID and the title. When no listed task has a state, the
+list has no column for it and the titles start right after the IDs. On a narrow screen the project
+drops out first, then the date, then the state.
+
 ### Pull requests
 
 - The TUI looks up each launched task's PR with `gh pr view <branch>` in its worktree: at first
@@ -575,12 +579,13 @@ badge is `neon` and `page` in the dark mode, `spring` and `ink` in the light mod
 - Each of the 316 Go tests has a Rust test of the same scenario, under a comment
   `// go: <package> <test>`. `tests/parity.rs` fails when a Go test has no such comment. The Go tests
   already described what maestro does, so the port needed no new spec.
-- `tests/golden/` holds 19 screens at three sizes, as the Go TUI drew them, and the Rust TUI must
-  draw the same text. They catch changes of layout that no other test checks. The test only compares,
-  so after a wanted change of a screen, edit its files by hand.
+- `tests/golden/` holds 19 screens at three sizes, and the TUI must draw the same text. The Go TUI
+  drew the first version of them. They catch changes of layout that no other test checks. The test
+  only compares, so after a wanted change of a screen, edit its files by hand.
 - `tests/tmux-parity.sh` sends the same keys to the Go and the Rust binary in tmux and compares text,
   styles and cursor. It builds the Go binary from `c0de052`, so it needs Go and that commit. It is
-  not part of `cargo test`.
+  not part of `cargo test`. It reports every screen with task rows as different, because the Go
+  version shows the agent state after the project.
 - Tests never run the real `rex`, `claude` or `gh`. Scripts stand in for them, next to real temporary
   git repositories.
 - Commands run on threads and send their results as messages over a channel to one loop, which also

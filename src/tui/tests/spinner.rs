@@ -30,7 +30,7 @@ fn test_spinner_while_launching() {
 
     let row = selected_line(&m);
     assert!(
-        row.ends_with("maestro       ⠋ launching  Dec 08"),
+        row.starts_with("› MAE-1    ⠋ launching  Write the README "),
         "{row:?}"
     );
     assert_eq!(detail(&m)[1], "MAE-1 · ○ todo · maestro · ⠋ launching");

@@ -1,5 +1,5 @@
-//! The golden screens of `tests/golden/`, which the Go TUI wrote. Each state's recipe is its doc
-//! comment in `internal/tui/golden_test.go`.
+//! The golden screens of `tests/golden/`, which the Go TUI wrote first. Each state's recipe is its
+//! doc comment in `internal/tui/golden_test.go`.
 
 use std::fs;
 use std::path::Path;

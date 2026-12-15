@@ -39,13 +39,10 @@ fn test_agent_state_in_rows() {
         ("WOR-1", "✓", "ready", m.theme.done),
     ] {
         let i = index_of(&lines, id);
-        // Agent column: after the project, before the date.
+        // Agent column: after the ID, before the title.
         let row = &lines[i];
-        let rest = row
-            .strip_suffix("Dec 08")
-            .and_then(|r| r.trim_end().strip_suffix(&format!("{glyph} {word}")));
         assert!(
-            rest.is_some_and(|r| r.ends_with(' ')) && row.contains(&format!(" {id} ")),
+            row.contains(&format!(" {id}    {glyph} {word} ")),
             "{id} row = {row:?}"
         );
         assert!(
@@ -55,13 +52,34 @@ fn test_agent_state_in_rows() {
     }
     check_widths(&m, 80, 24);
 
-    // A task with no agent file has a blank agent column.
-    press(&mut m, &["2"]); // Backlog: MAE-3
+    // No task of the Backlog view has an agent, so the view has no agent column.
+    press(&mut m, &["2"]);
     let row = selected_line(&m);
     assert!(
-        row.ends_with(&format!("maestro{}Dec 08", " ".repeat(20))),
-        "row without agent = {row:?}"
+        row.starts_with("› MAE-3    Try a dark theme "),
+        "row in a view without agents = {row:?}"
     );
+}
+
+#[test]
+fn test_row_without_agent_keeps_titles_aligned() {
+    let (_dir, s, cfg) = fixture();
+    set_agent(&s, "MAE-2", "working");
+    let m = open(&s, &cfg, 80, 24);
+    let lines = screen(&m);
+    let row = |id| &lines[index_of(&lines, id)];
+    assert!(
+        row("MAE-2").starts_with("› MAE-2    ● working    Fix the login redirect "),
+        "{:?}",
+        row("MAE-2")
+    );
+    let blank = " ".repeat(13);
+    assert!(
+        row("MAE-1").starts_with(&format!("  MAE-1    {blank}Write the README ")),
+        "{:?}",
+        row("MAE-1")
+    );
+    check_widths(&m, 80, 24);
 }
 
 // go: internal/tui TestAgentStateInDetail
@@ -143,23 +161,28 @@ fn test_narrow_terminal_keeps_agent_longest() {
 // go: internal/tui TestLayoutDropOrder
 #[test]
 fn test_layout_drop_order() {
-    // width, title, project, agent, date
-    for (cells, title, project, agent, date) in [
-        (80, 34, 12, 11, 6),
-        (56, 10, 12, 11, 6),
-        (55, 23, 0, 11, 6),
-        (42, 10, 0, 11, 6),
-        (41, 17, 0, 11, 0),
-        (34, 10, 0, 11, 0),
-        (33, 22, 0, 0, 0),
-        (5, 1, 0, 0, 0),
+    // width, whether a task has an agent state, then agent, title, project, date
+    for (cells, agents, agent, title, project, date) in [
+        (80, true, 11, 34, 12, 6),
+        (56, true, 11, 10, 12, 6),
+        (55, true, 11, 23, 0, 6),
+        (42, true, 11, 10, 0, 6),
+        (41, true, 11, 17, 0, 0),
+        (34, true, 11, 10, 0, 0),
+        (33, true, 0, 22, 0, 0),
+        (5, true, 0, 1, 0, 0),
+        (80, false, 0, 47, 12, 6),
+        (43, false, 0, 10, 12, 6),
+        (42, false, 0, 23, 0, 6),
+        (29, false, 0, 10, 0, 6),
+        (28, false, 0, 17, 0, 0),
     ] {
         let want = Columns {
+            agent,
             title,
             project,
-            agent,
             date,
         };
-        assert_eq!(columns(cells), want, "columns({cells})");
+        assert_eq!(columns(cells, agents), want, "columns({cells}, {agents})");
     }
 }

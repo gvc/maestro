@@ -1,7 +1,7 @@
  1 Tasks   2 Backlog   3 Done   4 Stats   / workbench
 filter by project · type filter  ←/→ project  enter apply  …
 ○ Todo 1
-› WOR-1    Clean the inb…  workbench                  Dec 08
+› WOR-1    Clean the inbox              workbench     Dec 08
 
 
 
