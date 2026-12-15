@@ -29,6 +29,7 @@ pub(super) static COLUMNS: [&[Section]; 2] = [
             ("p", "show the PR here"),
             ("m", "merge the PR"),
             ("d", "mark done, or clean up"),
+            ("D", "delete a kept worktree"),
             ("b", "todo task to backlog"),
             ("t", "backlog task to todo"),
             ("P", "move to another project"),
@@ -58,7 +59,7 @@ pub(super) static COLUMNS: [&[Section]; 2] = [
             &[("type", "filter the projects"), ("← →", "pick a project")],
         ),
         (
-            "Merge or done question",
+            "Yes or no question",
             &[("y", "yes"), ("any other key", "cancel")],
         ),
     ],

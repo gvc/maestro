@@ -38,6 +38,8 @@ pub(super) struct Calls {
     pub merge_err: Option<String>,
 
     pub cleaned: Vec<String>,
+    /// The cleanups that delete a worktree with its changes.
+    pub discarded: Vec<String>,
     pub clean_err: Option<String>,
     /// When set, a cleanup keeps the worktree for this reason.
     pub kept: String,
@@ -177,6 +179,13 @@ impl Launcher for Fake {
         let merged = format!("{}/{}#{}", rec.project, rec.id, pr.number);
         calls.merged.push(merged);
         fail(&calls.merge_err)
+    }
+
+    fn discard(&self, _: Deadline, p: &Project, id: &str) -> Result<()> {
+        let mut calls = self.calls();
+        calls.discarded.push(format!("{}/{id}", p.name));
+        fail(&calls.clean_err)?;
+        self.store.remove_launch(&p.name, id)
     }
 
     fn cleanup(&self, _: Deadline, p: &Project, id: &str) -> Result<()> {

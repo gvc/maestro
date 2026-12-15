@@ -131,6 +131,59 @@ fn test_cleanup_keeps_a_dirty_worktree() {
     );
 }
 
+/// The pull request was closed, not merged: the worktree goes with its changes, and the branch
+/// keeps the commits.
+#[test]
+fn test_discard_removes_a_dirty_worktree() {
+    let mut e = Env::new();
+    let (rec, f, head) = done_task(&mut e);
+    let closed = merged_pr(&rec.branch, &head).replacen("MERGED", "CLOSED", 1);
+    f.reply("pr-view", &closed);
+    let repo = &e.project.repo;
+    fs::write(Path::new(&rec.worktree).join("README.md"), "changed\n").unwrap();
+    fs::write(Path::new(&rec.worktree).join("notes.txt"), "draft\n").unwrap();
+    cleanup(&e).unwrap();
+    assert!(exists(&rec.worktree) && record_exists(&e));
+
+    e.launcher.discard(CTX, &e.project, "MAE-1").unwrap();
+    assert!(!exists(&rec.worktree) && !has_worktree(repo, &rec.worktree));
+    assert!(!record_exists(&e));
+    assert_eq!(e.rex.calls().len(), 3, "want no second close");
+    assert_eq!(git(repo, &["rev-parse", &rec.branch]), head);
+}
+
+#[test]
+fn test_discard_refusals() {
+    // Not done.
+    let mut e = Env::new();
+    let (rec, _f, _) = done_task(&mut e);
+    e.store.set_status("MAE-1", Status::InProgress).unwrap();
+    let err = e.launcher.discard(CTX, &e.project, "MAE-1").unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "MAE-1 is in-progress: only done tasks are cleaned up"
+    );
+    assert!(exists(&rec.worktree));
+
+    // Not a worktree: the folder is not maestro's to delete.
+    let e = Env::new();
+    e.task("Task", "", Status::Done);
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plain");
+    fs::create_dir(&dir).unwrap();
+    let rec = Launch {
+        project: "maestro".into(),
+        id: "MAE-1".into(),
+        worktree: dir.to_str().unwrap().into(),
+        branch: "b".into(),
+        ..Launch::default()
+    };
+    e.store.create_launch(&rec).unwrap();
+    let err = e.launcher.discard(CTX, &e.project, "MAE-1").unwrap_err();
+    assert!(err.to_string().contains("is not a worktree of"), "{err}");
+    assert!(exists(&dir) && record_exists(&e));
+}
+
 // go: internal/launch TestCleanupIgnoresIgnoredFiles
 #[test]
 fn test_cleanup_ignores_ignored_files() {

@@ -69,6 +69,7 @@ pub trait Launcher: Send + Sync {
     fn show_pr(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()>;
     fn merge(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()>;
     fn cleanup(&self, deadline: Deadline, p: &Project, id: &str) -> Result<()>;
+    fn discard(&self, deadline: Deadline, p: &Project, id: &str) -> Result<()>;
 }
 
 impl Launcher for launch::Launcher {
@@ -101,6 +102,9 @@ impl Launcher for launch::Launcher {
     }
     fn cleanup(&self, deadline: Deadline, p: &Project, id: &str) -> Result<()> {
         self.cleanup(deadline, p, id)
+    }
+    fn discard(&self, deadline: Deadline, p: &Project, id: &str) -> Result<()> {
+        self.discard(deadline, p, id)
     }
 }
 

@@ -72,6 +72,8 @@ pub(crate) enum Question {
     },
     /// Mark the task done? A launched task's tab then closes.
     Done { key: TaskKey, launched: bool },
+    /// Delete the done task's kept worktree with the uncommitted changes in it?
+    Discard { key: TaskKey },
 }
 
 /// Whether `since` is `interval` ago or more.
@@ -453,6 +455,10 @@ impl Model {
         match question {
             Question::Merge { key, rec, pr } => self.merge(key, *rec, pr),
             Question::Done { key, .. } => self.mark_done(&key),
+            Question::Discard { key } => match self.task(&key).cloned() {
+                Some(t) => self.clean_up(&t, true),
+                None => Vec::new(),
+            },
         }
     }
 
@@ -484,7 +490,7 @@ impl Model {
                 self.action_err = Some(format!("{} is cleaning up", t.id));
                 return Vec::new();
             }
-            return self.clean_up(&t);
+            return self.clean_up(&t, false);
         }
         if t.status != Status::InProgress {
             self.action_err = Some(format!(
@@ -502,6 +508,28 @@ impl Model {
         Vec::new()
     }
 
+    /// Asks to delete the worktree that the cleanup of the selected done task kept, with the
+    /// uncommitted changes in it.
+    pub(crate) fn discard_selected(&mut self) {
+        let Some(t) = self.selected_task() else {
+            return;
+        };
+        let k = key_of(t);
+        if self.cleaning.contains(&k) {
+            self.action_err = Some(format!("{} is cleaning up", k.id));
+        } else if !self.keeps_worktree(t) {
+            self.action_err = Some(format!("{} has no kept worktree to delete", k.id));
+        } else {
+            self.confirm = Some(Question::Discard { key: k });
+        }
+    }
+
+    /// Whether the cleanup of done task `t` stopped at a worktree with uncommitted changes.
+    pub(crate) fn keeps_worktree(&self, t: &Task) -> bool {
+        let rec = self.launches.get(&key_of(t));
+        t.status == Status::Done && rec.is_some_and(|rec| !rec.cleanup.kept.is_empty())
+    }
+
     /// Sets task `k` done. The read after the write starts its cleanup.
     fn mark_done(&self, k: &TaskKey) -> Vec<Cmd> {
         let store = self.store.clone();
@@ -516,7 +544,7 @@ impl Model {
     }
 
     /// Cleans up each done task that has a launch record and that this session has not cleaned up
-    /// yet. A cleanup that failed, or that kept a worktree, waits for d.
+    /// yet. A cleanup that failed, or that kept a worktree, waits for d or D.
     pub(crate) fn start_cleanups(&mut self) -> Vec<Cmd> {
         if self.launcher.is_none() {
             return Vec::new();
@@ -533,11 +561,12 @@ impl Model {
             })
             .cloned()
             .collect();
-        due.iter().flat_map(|t| self.clean_up(t)).collect()
+        due.iter().flat_map(|t| self.clean_up(t, false)).collect()
     }
 
-    /// Runs the cleanup of done task `t` in a command.
-    fn clean_up(&mut self, t: &Task) -> Vec<Cmd> {
+    /// Runs the cleanup of done task `t` in a command. With `discard`, the cleanup removes the
+    /// worktree with its uncommitted changes.
+    fn clean_up(&mut self, t: &Task, discard: bool) -> Vec<Cmd> {
         let k = key_of(t);
         let Some(launcher) = self.launcher.clone() else {
             self.action_err = Some("cleaning up is not set up".into());
@@ -553,7 +582,12 @@ impl Model {
         };
         self.cleaning.push(k.clone());
         vec![Cmd::run(move || {
-            let cleaned = launcher.cleanup(Deadline::after(CLEANUP_TIMEOUT), &project, &k.id);
+            let deadline = Deadline::after(CLEANUP_TIMEOUT);
+            let cleaned = if discard {
+                launcher.discard(deadline, &project, &k.id)
+            } else {
+                launcher.cleanup(deadline, &project, &k.id)
+            };
             wrote(Wrote {
                 cleaned: Some(k),
                 clean_err: cleaned.err().map(|e| e.to_string()),

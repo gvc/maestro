@@ -12,13 +12,13 @@ Task list                               Forms
   p          show the PR here             enter          create, move or apply
   m          merge the PR                 esc            cancel
   d          mark done, or clean up
-  b          todo task to backlog       Project field
-  t          backlog task to todo         type           filter the projects
-  P          move to another project      ← →            pick a project
-  e          edit the task file
-  ?          show or hide the keys      Merge or done question
-  q, ctrl+c  quit                         y              yes
-                                          any other key  cancel
+  D          delete a kept worktree     Project field
+  b          todo task to backlog         type           filter the projects
+  t          backlog task to todo         ← →            pick a project
+  P          move to another project
+  e          edit the task file         Yes or no question
+  ?          show or hide the keys        y              yes
+  q, ctrl+c  quit                         any other key  cancel
 
 
 
