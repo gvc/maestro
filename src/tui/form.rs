@@ -4,7 +4,7 @@
 use super::fuzzy::match_projects;
 use super::input::{Input, graphemes, wrap};
 use super::key::Key;
-use super::model::{HEADER_ROWS, MIN_LIST_ROWS, Model, TaskKey, VIEWS, key_of};
+use super::model::{MIN_LIST_ROWS, Model, TaskKey, VIEWS, key_of};
 use super::text::clean;
 use super::{Cmd, Msg, Wrote};
 use crate::error::quote;
@@ -270,7 +270,7 @@ impl Model {
     /// Stores where each field of the form starts on screen, so the next screen scrolls from
     /// there.
     pub(crate) fn scroll_form(&mut self) {
-        let (width, _) = self.size();
+        let width = self.bottom_cells();
         let rows = self.form_rows();
         for (i, field) in self.form.kind.fields().iter().enumerate() {
             let input = &mut self.form.inputs[i];
@@ -292,7 +292,8 @@ impl Model {
         if !form.open() {
             return Vec::new();
         }
-        let (width, height) = self.size();
+        let (_, height) = self.size();
+        let width = self.bottom_cells();
         let mut rows: Vec<usize> = form
             .kind
             .fields()
@@ -308,7 +309,7 @@ impl Model {
                     .min(MAX_FIELD_ROWS)
             })
             .collect();
-        let taken = HEADER_ROWS + 1 + MIN_LIST_ROWS + usize::from(!self.err_text().is_empty());
+        let taken = self.fixed_rows() + MIN_LIST_ROWS;
         let room = height as isize - taken as isize;
         let mut total: usize = rows.iter().sum();
         while total as isize > room {

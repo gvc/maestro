@@ -32,7 +32,7 @@ pub(crate) struct Motion {
 }
 
 /// The number of frames in `ms` milliseconds.
-const fn frames_of(ms: u64) -> usize {
+pub(super) const fn frames_of(ms: u64) -> usize {
     (ms * 1_000_000 / FRAME_INTERVAL.as_nanos() as u64) as usize
 }
 
@@ -59,7 +59,7 @@ pub(crate) enum Target {
 }
 
 impl Target {
-    fn motion(&self) -> Motion {
+    pub(super) fn motion(&self) -> Motion {
         match self {
             Target::Tab(_) => TAB_MOTION,
             Target::Row(_) => ROW_MOTION,
@@ -78,6 +78,12 @@ pub(crate) struct Flight {
     pub to: Target,
     /// 0 where it left, `flight - 1` on the target.
     pub frame: usize,
+}
+
+impl Flight {
+    pub(super) fn badge(&self) -> String {
+        format!(" {} {} ", self.glyph, clean(&self.id))
+    }
 }
 
 /// A target lit after a landing, and the frames it stays lit.
@@ -123,9 +129,9 @@ fn tab_of(s: &Status) -> Option<usize> {
 }
 
 impl Model {
-    /// Whether an animation runs: a badge flies or a target is lit.
+    /// Whether an animation runs: a badge flies, a target is lit, or the cyber look shows an event.
     pub(crate) fn animating(&self) -> bool {
-        !self.flights.is_empty() || !self.lights.is_empty()
+        !self.flights.is_empty() || !self.lights.is_empty() || !self.cyber.effects.is_empty()
     }
 
     /// Starts the animations that `next`, a new read of the store, brings: the flight of each task
@@ -153,6 +159,9 @@ impl Model {
         for t in next {
             let k = key_of(t);
             let Some(old) = was.get(&k) else { continue };
+            if t.status == Status::Done && *old != Status::Done {
+                self.show_done(&k);
+            }
             let Some(to) = tab_of(&t.status) else {
                 continue;
             };
@@ -228,6 +237,7 @@ impl Model {
             }
         }
         self.flights = flights;
+        self.cyber.advance();
         self.animating().then_some(Cmd::Frame)
     }
 
@@ -286,7 +296,7 @@ impl Model {
     /// edge of a row. `None` when the row is not on screen.
     fn landing(&self, at: &Target, w: usize) -> Option<(isize, isize)> {
         match at {
-            Target::Row(k) => Some((0, self.row_line(k)? as isize)),
+            Target::Row(k) => Some((self.list_left() as isize, self.row_line(k)? as isize)),
             Target::Tab(i) => {
                 let (x, tab_w) = tab_span(*i);
                 Some((x + (tab_w as isize - w as isize) / 2, 0))
@@ -298,19 +308,31 @@ impl Model {
     /// ends on its target, slow at both ends.
     pub(crate) fn draw_flights(&self, lines: &mut [Line<'static>], cells: usize) {
         for f in &self.flights {
-            let badge = format!(" {} {} ", f.glyph, clean(&f.id));
-            let w = width(&badge);
-            let Some((to_x, to_y)) = self.landing(&f.to, w) else {
+            let badge = f.badge();
+            let Some((x, y)) = self.flight_at(f, f.frame, cells) else {
                 continue;
             };
-            let t = ease(f.frame as f64 / (f.to.motion().flight - 1) as f64);
-            let x = lerp(0, to_x, t).min(cells as isize - w as isize).max(0);
-            let y = lerp(f.from as isize, to_y, t);
-            if y >= 0 && (y as usize) < lines.len() {
-                let line = std::mem::take(&mut lines[y as usize]);
-                lines[y as usize] = overlay(line, x as usize, span(badge, self.theme.flight));
+            if y < lines.len() {
+                let line = std::mem::take(&mut lines[y]);
+                lines[y] = overlay(line, x, span(badge, self.theme.flight));
             }
         }
+    }
+
+    /// The column and the screen line of badge `f` at `frame`, or `None` when the row it flies to
+    /// is not on screen.
+    pub(super) fn flight_at(
+        &self,
+        f: &Flight,
+        frame: usize,
+        cells: usize,
+    ) -> Option<(usize, usize)> {
+        let w = width(&f.badge());
+        let (to_x, to_y) = self.landing(&f.to, w)?;
+        let t = ease(frame as f64 / (f.to.motion().flight - 1) as f64);
+        let x = lerp(0, to_x, t).min(cells as isize - w as isize).max(0);
+        let y = lerp(f.from as isize, to_y, t).max(0);
+        Some((x as usize, y as usize))
     }
 }
 

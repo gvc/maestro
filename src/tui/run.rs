@@ -252,6 +252,7 @@ fn read_terminal(tx: &Sender<Msg>, requests: &Receiver<Request>) {
             Ok(Event::Key(e)) => Key::from_event(e).map(Msg::Key),
             Ok(Event::Paste(s)) => Some(Msg::Paste(s)),
             Ok(Event::FocusGained) => Some(Msg::Focus),
+            Ok(Event::FocusLost) => Some(Msg::Blur),
             Ok(Event::Resize(width, height)) => Some(Msg::Size(width, height)),
             Ok(_) => None,
             Err(_) => return,

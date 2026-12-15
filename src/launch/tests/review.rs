@@ -4,7 +4,7 @@ use std::fs;
 
 use super::*;
 use crate::gh;
-use crate::store::{Launch, RexPane};
+use crate::store::{Launch, Look, RexPane};
 use crate::testkit::{Gh, Tool};
 
 const URL: &str = "https://github.com/o/r/pull/12";
@@ -176,6 +176,42 @@ fn show_pr_opens_the_page_that_the_agent_prepared() {
     assert_eq!(f.gh.calls().len(), 6, "{:?}", f.gh.calls());
     let page = fs::read_to_string(e.store.review_path("maestro", "MAE-1")).unwrap();
     assert!(page.contains("+newer"), "{page}");
+}
+
+#[test]
+fn a_switch_of_the_look_makes_the_page_once_more() {
+    let mut e = Env::new();
+    let (mut rec, f) = launched(&mut e);
+    rec.worktree = e.project.repo.clone();
+    e.launcher.prepare_review(CTX, &rec).unwrap();
+    let pr = e.launcher.pr(CTX, &rec).unwrap().unwrap();
+    let calls = f.gh.calls().len();
+    let page = || fs::read_to_string(e.store.review_path("maestro", "MAE-1")).unwrap();
+    let plain = page();
+
+    let mut n = 1;
+    let mut show = || {
+        e.rex.reply(n, &maestro_tab(&[]));
+        n += 2;
+        e.launcher.show_pr(CTX, &rec, &pr).unwrap();
+    };
+    e.store.set_look(Look::Cyber).unwrap();
+    show();
+    let cyber = page();
+    assert_ne!(cyber, plain);
+    assert!(cyber.contains("class=\"gauge\""), "{cyber}");
+    assert_eq!(f.gh.calls().len(), calls + 2, "{:?}", f.gh.calls());
+    show();
+    assert_eq!(
+        f.gh.calls().len(),
+        calls + 2,
+        "a current page was made again"
+    );
+
+    // The page that the agent makes has the look too.
+    e.store.set_look(Look::Plain).unwrap();
+    e.launcher.prepare_review(CTX, &rec).unwrap();
+    assert_eq!(page(), plain);
 }
 
 #[test]

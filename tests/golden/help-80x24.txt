@@ -18,7 +18,7 @@ Task list                               Forms
   P          move to another project
   e          edit the task file         Yes or no question
   ?          show or hide the keys        y              yes
-  q, ctrl+c  quit                         any other key  cancel
-
+  c          cyber look on or off         any other key  cancel
+  q, ctrl+c  quit
 
 

@@ -8,6 +8,7 @@ use ratatui::text::{Line, Span};
 
 use super::actions::Question;
 use super::anim::Target;
+use super::cyber::{DETAIL_GAUGE_WIDTH, progress};
 use super::form::{
     FORM_LABEL_WIDTH, FORM_VALUE_COL, Kind, PROJECT_NAME, PROJECT_PREFIX, field_width,
 };
@@ -19,7 +20,7 @@ use crate::store::{Project, Status, Task, default_prefix};
 
 // The column widths of a task row. The title takes the rest of the line.
 pub(super) const MARKER_WIDTH: usize = 2;
-const ID_WIDTH: usize = 8;
+pub(super) const ID_WIDTH: usize = 8;
 const PROJECT_WIDTH: usize = 12;
 /// "● working", "⠋ launching"
 const AGENT_WIDTH: usize = 11;
@@ -27,9 +28,8 @@ const DATE_WIDTH: usize = 6;
 pub(super) const COL_GAP: usize = 2;
 const MIN_TITLE: usize = 10;
 
-pub(crate) const MARKER: &str = "›";
-const DATE_SHORT: &str = "%b %d";
-const DATE_LONG: &str = "%b %d %H:%M";
+pub(super) const DATE_SHORT: &str = "%b %d";
+pub(super) const DATE_LONG: &str = "%b %d %H:%M";
 
 pub(crate) const ADD_PROJECT_HINT: &str = "N new project";
 pub(crate) const HELP_HINT: &str = "? keys";
@@ -38,8 +38,8 @@ pub(crate) const ALL_PROJECTS: &str = "all projects";
 /// Separates the tabs, after their padding.
 const TAB_GAP: &str = " ";
 /// Sets the project filter apart from the tabs.
-const FILTER_GAP: &str = "  ";
-const CHOICE_GAP: &str = "  ";
+pub(super) const FILTER_GAP: &str = "  ";
+pub(super) const CHOICE_GAP: &str = "  ";
 pub(super) const HINT_GAP: &str = "  ";
 
 /// The task list keys that the hints row leaves out, in this order, when it is too narrow for
@@ -86,15 +86,16 @@ pub(super) fn columns(cells: usize, agents: bool) -> Columns {
     c
 }
 
-impl Model {
-    /// The lines of the screen.
-    #[cfg(test)]
-    pub(crate) fn screen(&self) -> Vec<Line<'static>> {
-        self.render().0
-    }
+/// The hints row: what the screen asks or edits, when it does, and the keys that work, each with
+/// what it does, as "n new".
+pub(super) struct Hints {
+    pub(super) about: String,
+    pub(super) keys: Vec<String>,
+}
 
-    /// The lines of the screen, and the column and line of the terminal cursor, which shows only
-    /// in a text field of the form.
+impl Model {
+    /// The lines of the plain look, and the column and line of the terminal cursor, which shows
+    /// only in a text field of the form.
     pub(crate) fn render(&self) -> (Vec<Line<'static>>, Option<(u16, u16)>) {
         let th = &self.theme;
         let (cells, _) = self.size();
@@ -140,19 +141,25 @@ impl Model {
         (fit_screen(lines), cursor)
     }
 
-    /// Draws the screen into `buf` and returns where the cursor shows.
+    /// Draws the screen into `buf`, in the look that is on, and returns where the cursor shows.
     pub(crate) fn draw(&self, area: Rect, buf: &mut Buffer) -> Option<(u16, u16)> {
-        let (lines, cursor) = self.render();
-        for (y, line) in (area.top()..area.bottom()).zip(lines) {
-            buf.set_line(area.x, y, &line, area.width);
-        }
+        let cursor = if self.cyber.on {
+            self.draw_cyber(area, buf)
+        } else {
+            let (lines, cursor) = self.render();
+            for (y, line) in (area.top()..area.bottom()).zip(lines) {
+                buf.set_line(area.x, y, &line, area.width);
+            }
+            cursor
+        };
+        self.draw_sweep(area, buf);
         cursor
     }
 
     /// The open form, below the rule: a text field takes one line per wrapped line, as many as
     /// `form_rows` gives it, and the project picker one line. Also the cursor column and line in
     /// the focused field.
-    fn form_lines(&self, cells: usize) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
+    pub(super) fn form_lines(&self, cells: usize) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
         let th = &self.theme;
         let form = &self.form;
         let rows = self.form_rows();
@@ -160,10 +167,14 @@ impl Model {
         let mut cursor = None;
         for (i, field) in form.kind.fields().iter().enumerate() {
             let focused = i == form.focus;
-            let mark = if focused { MARKER } else { " " };
+            let (mark, style) = if focused {
+                (th.marker, th.field)
+            } else {
+                (" ", th.muted)
+            };
             let label = [
-                span(fit(mark, MARKER_WIDTH), th.text),
-                span(fit(field.label, FORM_LABEL_WIDTH), th.muted),
+                span(fit(mark, MARKER_WIDTH), th.mark),
+                span(fit(field.label, FORM_LABEL_WIDTH), style),
             ];
             if field.picker {
                 let (value, x) = self.picker_value(i, focused, cells);
@@ -283,10 +294,28 @@ impl Model {
         line
     }
 
-    /// Lists the keys that apply to the selected task. The view keys, N and ? show in the tabs
-    /// row.
+    /// The hints row of the plain look.
     fn hints_line(&self) -> Line<'static> {
         let th = &self.theme;
+        let Hints { about, keys } = self.hints();
+        let keys = keys.join(HINT_GAP);
+        if self.confirm.is_some() {
+            return Line::from(vec![
+                span(about, th.text),
+                span(format!(" · {keys}"), th.muted),
+            ]);
+        }
+        let row = if about.is_empty() {
+            keys
+        } else {
+            format!("{about} · {keys}")
+        };
+        Line::from(span(row, th.muted))
+    }
+
+    /// The keys that apply now: to the question, the form, the key help, the Stats view or the
+    /// selected task. The view keys, N and ? show in the tabs row.
+    pub(super) fn hints(&self) -> Hints {
         let view = &VIEWS[self.view];
         let form = &self.form;
         if let Some(question) = &self.confirm {
@@ -304,10 +333,10 @@ impl Model {
                     "y delete",
                 ),
             };
-            return Line::from(vec![
-                span(clean(&text), th.text),
-                span(format!(" · {yes}{HINT_GAP}n cancel"), th.muted),
-            ]);
+            return Hints {
+                about: clean(&text),
+                keys: vec![yes.into(), "n cancel".into()],
+            };
         }
         if form.open() {
             let status = form.status.as_ref().map(|s| status_look(s).word);
@@ -330,21 +359,26 @@ impl Model {
                 keys.push("←/→ cursor");
             }
             keys.extend([submit, "esc cancel"]);
-            let row = format!("{} · {}", clean(&name), keys.join(HINT_GAP));
-            return Line::from(span(row, th.muted));
+            return Hints {
+                about: clean(&name),
+                keys: keys.into_iter().map(String::from).collect(),
+            };
         }
         if self.help {
-            let (cells, _) = self.size();
-            let mut keys = vec!["esc close"];
-            if th.help_lines(cells).len() > self.help_rows() {
-                keys.insert(0, "↑↓ scroll");
+            let mut keys = vec!["esc close".into()];
+            if self.theme.help_lines(self.help_cells()).len() > self.help_rows() {
+                keys.insert(0, "↑↓ scroll".into());
             }
-            let row = format!("keys · {}", keys.join(HINT_GAP));
-            return Line::from(span(row, th.muted));
+            return Hints {
+                about: "keys".into(),
+                keys,
+            };
         }
         if view.stats {
-            let row = ["/ project", "↑↓ scroll", "q quit"].join(HINT_GAP);
-            return Line::from(span(row, th.muted));
+            return Hints {
+                about: String::new(),
+                keys: vec!["/ project".into(), "↑↓ scroll".into(), "q quit".into()],
+            };
         }
         let mut keys: Vec<String> = vec!["/ project".into(), "↑↓ select".into()];
         if view.new_status.is_some() {
@@ -393,7 +427,10 @@ impl Model {
         }
         keys.push("q quit".into());
         let (cells, _) = self.size();
-        Line::from(span(fit_hints(keys, cells), th.muted))
+        Hints {
+            about: String::new(),
+            keys: fit_hints(keys, cells),
+        }
     }
 
     fn list_lines(&self, cells: usize) -> Vec<Line<'static>> {
@@ -439,8 +476,9 @@ impl Model {
         lines
     }
 
-    /// Renders the selected task: title, metadata, work line, last comment.
-    fn detail_lines(&self) -> Vec<Line<'static>> {
+    /// Renders the selected task: title, metadata, work line, last comment. The cyber look shows
+    /// the ID in the line above the details, and has room for the checklist.
+    pub(super) fn detail_lines(&self) -> Vec<Line<'static>> {
         let th = &self.theme;
         if VIEWS[self.view].stats {
             return self.stats_detail_lines();
@@ -450,12 +488,14 @@ impl Model {
         };
         let look = status_look(&t.status);
         let sep = span(" · ", th.muted);
-        let mut meta = vec![
-            span(clean(&t.id), th.muted),
-            sep.clone(),
+        let mut meta = Vec::new();
+        if !self.cyber.on {
+            meta.extend([span(clean(&t.id), th.muted), sep.clone()]);
+        }
+        meta.extend([
             span(look.glyph, th.style(look.role)),
             span(format!(" {}", look.word), th.text),
-        ];
+        ]);
         if t.status == Status::Done && t.done.is_some() {
             let done = format_time(t.done.as_ref(), DATE_LONG);
             meta.push(span(format!(" {done}"), th.muted));
@@ -464,9 +504,16 @@ impl Model {
         meta.push(span(clean(&t.project), th.muted));
         let agent = self.agent_shown(&key_of(t));
         if !agent.glyph.is_empty() {
-            meta.push(sep);
+            meta.push(sep.clone());
             meta.push(span(agent.glyph, th.style(agent.role)));
             meta.push(span(format!(" {}", clean(&agent.word)), th.text));
+        }
+        if self.cyber.on
+            && let Some((done, all)) = progress(t)
+        {
+            meta.push(sep);
+            meta.extend(th.gauge(done, all, DETAIL_GAUGE_WIDTH));
+            meta.push(span(format!(" {done}/{all}"), th.text));
         }
 
         let last = match t.comments.last() {
@@ -598,7 +645,7 @@ impl Theme {
         };
         let gap = cell("", COL_GAP, self.text);
         let (mark, title) = if selected {
-            (MARKER, self.title.add_modifier(Modifier::BOLD))
+            (self.marker, self.title.add_modifier(Modifier::BOLD))
         } else {
             (" ", self.text)
         };
@@ -684,22 +731,20 @@ fn tab_label(v: &View) -> String {
     format!(" {} {} ", v.key, v.name)
 }
 
-/// Joins `keys`, leaving out the keys of [`HINT_DROPS`] one by one until the row fits. A row that
-/// still does not fit is cut at the screen edge.
-pub(super) fn fit_hints(mut keys: Vec<String>, cells: usize) -> String {
-    let mut row = keys.join(HINT_GAP);
+/// Leaves out the keys of [`HINT_DROPS`] one by one until the row of `keys` fits. A row that still
+/// does not fit is cut at the screen edge.
+pub(super) fn fit_hints(mut keys: Vec<String>, cells: usize) -> Vec<String> {
     for drop in HINT_DROPS {
-        if width(&row) <= cells {
+        if width(&keys.join(HINT_GAP)) <= cells {
             break;
         }
         keys.retain(|k| k != drop);
-        row = keys.join(HINT_GAP);
     }
-    row
+    keys
 }
 
 /// Formats `t` in the zone it was written with; no time is empty.
-fn format_time(t: Option<&ZonedDateTime>, layout: &str) -> String {
+pub(super) fn format_time(t: Option<&ZonedDateTime>, layout: &str) -> String {
     t.map(|t| t.strftime(layout).to_string())
         .unwrap_or_default()
 }

@@ -15,10 +15,13 @@ use std::fmt::Write;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::gh;
-use crate::store::Comment;
+use crate::store::{Comment, Look};
 use diff::{Change, File, Line};
 
 const CSS: &str = include_str!("page.css");
+const CYBER_CSS: &str = include_str!("cyber.css");
+/// The cells of the gauge of a file in the cyber look.
+const GAUGE_WIDTH: usize = 5;
 
 /// The most bytes of HTML for the diff of the page. scena takes a page of up to 5 MiB.
 const DIFF_LIMIT: usize = 4 << 20;
@@ -41,7 +44,7 @@ const LOCK_FILES: [&str; 8] = [
 
 /// Returns the page of pull request `pr`. `comments` are the comments of its task: those that name
 /// the pull request explain it. `diff` is its unified diff, or why there is none.
-pub fn page(pr: &gh::Detail, comments: &[Comment], diff: Result<&str, &str>) -> String {
+pub fn page(pr: &gh::Detail, comments: &[Comment], diff: Result<&str, &str>, look: Look) -> String {
     let mut b = String::new();
     let title = escape(&pr.title);
     // Writing to a String cannot fail.
@@ -54,18 +57,25 @@ pub fn page(pr: &gh::Detail, comments: &[Comment], diff: Result<&str, &str>) -> 
     );
     // A page without its diff is never ready, so the next look tries again.
     if diff.is_ok() {
-        let _ = writeln!(b, "{}", stamp(&pr.pr(), comments));
+        let _ = writeln!(b, "{}", stamp(&pr.pr(), comments, look));
     }
-    let _ = write!(b, "<style>\n{CSS}</style>\n</head>\n<body>\n<header>\n");
+    let cyber = match look {
+        Look::Cyber => CYBER_CSS,
+        Look::Plain => "",
+    };
     let _ = write!(
         b,
-        "<p class=\"meta\">#{} · {} · {} → {}</p>\n<h1>{title}</h1>\n\
+        "<style>\n{CSS}{cyber}</style>\n</head>\n<body>\n<header>\n"
+    );
+    let _ = write!(
+        b,
+        "<p class=\"meta\"><span class=\"number\">#{}</span> · {} · {} → {}</p>\n<h1>{title}</h1>\n\
          <p class=\"meta\">{} in {} · by {} · {}</p>\n</header>\n",
         pr.number,
         state(pr),
         escape(&pr.head_ref_name),
         escape(&pr.base_ref_name),
-        stat(pr.additions, pr.deletions),
+        stat(pr.additions, pr.deletions, look),
         count(pr.changed_files, "file"),
         escape(&pr.author.login),
         escape(&pr.url),
@@ -101,7 +111,7 @@ pub fn page(pr: &gh::Detail, comments: &[Comment], diff: Result<&str, &str>) -> 
     }
 
     match diff {
-        Ok(diff) => files(&mut b, &diff::parse(diff)),
+        Ok(diff) => files(&mut b, &diff::parse(diff), look),
         Err(why) => {
             let _ = writeln!(
                 b,
@@ -116,26 +126,30 @@ pub fn page(pr: &gh::Detail, comments: &[Comment], diff: Result<&str, &str>) -> 
 }
 
 /// Reports whether `page` still shows pull request `pr` as it is: it holds the diff, and neither
-/// `pr` nor the comments that explain it changed since. An edit of the description alone does not
-/// show in `pr`, so it goes unseen.
-pub fn is_current(page: &str, pr: &gh::Pr, comments: &[Comment]) -> bool {
+/// `pr` nor the comments that explain it changed since, nor the look of the pages. An edit of the
+/// description alone does not show in `pr`, so it goes unseen.
+pub fn is_current(page: &str, pr: &gh::Pr, comments: &[Comment], look: Look) -> bool {
     // Only maestro writes a tag: the page escapes the text of the pull request.
-    !pr.head_ref_oid.is_empty() && page.contains(&stamp(pr, comments))
+    !pr.head_ref_oid.is_empty() && page.contains(&stamp(pr, comments, look))
 }
 
 /// Returns the tag that says what a page was made from. A new Rust version may hash in another
 /// way. Pages then get made once more.
-fn stamp(pr: &gh::Pr, comments: &[Comment]) -> String {
+fn stamp(pr: &gh::Pr, comments: &[Comment], look: Look) -> String {
     let mut h = DefaultHasher::new();
     pr.hash(&mut h);
     for c in comments.iter().filter(|c| names(&c.text, &pr.url)) {
         (c.time.timestamp(), &c.text).hash(&mut h);
     }
+    // Plain pages made before there were looks stay current.
+    if look == Look::Cyber {
+        "cyber".hash(&mut h);
+    }
     format!("<meta name=\"review-of\" content=\"{:016x}\">", h.finish())
 }
 
 /// Writes the list of `files`, then the diff of each.
-fn files(b: &mut String, files: &[File]) {
+fn files(b: &mut String, files: &[File], look: Look) {
     if files.is_empty() {
         b.push_str("<p class=\"note\">The diff is empty.</p>\n");
         return;
@@ -148,7 +162,7 @@ fn files(b: &mut String, files: &[File]) {
             b,
             "<li><a href=\"#{id}\">{}</a> {}</li>",
             escape(&f.path),
-            stat(f.additions, f.deletions)
+            stat(f.additions, f.deletions, look)
         );
     }
     b.push_str("</ul>\n</nav>\n");
@@ -172,7 +186,7 @@ fn files(b: &mut String, files: &[File]) {
             "<details id=\"{id}\" class=\"file\" data-scena-anchor{}>\n\
              <summary><span class=\"path\">{path}</span> {word}{}</summary>",
             if folded { "" } else { " open" },
-            stat(f.additions, f.deletions)
+            stat(f.additions, f.deletions, look)
         );
         let start = b.len();
         file(b, f, left.min(FILE_LIMIT));
@@ -251,11 +265,35 @@ fn state(pr: &gh::Detail) -> &'static str {
     }
 }
 
-fn stat(additions: usize, deletions: usize) -> String {
+/// The count of changed lines. The cyber look adds a gauge of how many are new.
+fn stat(additions: usize, deletions: usize, look: Look) -> String {
+    let gauge = match look {
+        Look::Cyber => gauge(additions, deletions),
+        Look::Plain => String::new(),
+    };
     format!(
         "<span class=\"stat\"><span class=\"plus\">+{additions}</span> \
-         <span class=\"minus\">−{deletions}</span></span>"
+         <span class=\"minus\">−{deletions}</span>{gauge}</span>"
     )
+}
+
+/// The share of new and deleted lines in [`GAUGE_WIDTH`] cells. Each kind with lines has a cell, and
+/// a file with no changed lines has blank cells.
+fn gauge(additions: usize, deletions: usize) -> String {
+    let all = additions + deletions;
+    let new = match (additions, deletions) {
+        (0, _) => 0,
+        (_, 0) => GAUGE_WIDTH,
+        _ => ((additions * GAUGE_WIDTH + all / 2) / all).clamp(1, GAUGE_WIDTH - 1),
+    };
+    let cells: String = (0..GAUGE_WIDTH)
+        .map(|i| match i {
+            _ if all == 0 => "<i></i>",
+            i if i < new => "<i class=\"plus\"></i>",
+            _ => "<i class=\"minus\"></i>",
+        })
+        .collect();
+    format!(" <span class=\"gauge\" aria-hidden=\"true\">{cells}</span>")
 }
 
 fn count(n: usize, what: &str) -> String {

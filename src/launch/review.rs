@@ -103,14 +103,20 @@ impl Launcher {
         })
     }
 
-    /// Returns the path of the task's review page when it shows `pr` as it is now.
+    /// Returns the path of the task's review page when it shows `pr` as it is now, in the look that
+    /// the user chose.
     fn ready_review(&self, rec: &Launch, pr: &gh::Pr) -> Result<Option<PathBuf>> {
         let Some(page) = self.store.read_review(&rec.project, &rec.id)? else {
             return Ok(None);
         };
         let task = self.store.get(&rec.id)?;
-        Ok(review::is_current(&page, pr, &task.comments)
-            .then(|| self.store.review_path(&rec.project, &rec.id)))
+        Ok(review::is_current(
+            &page,
+            pr,
+            &task.comments,
+            self.store.look().unwrap_or_default(),
+        )
+        .then(|| self.store.review_path(&rec.project, &rec.id)))
     }
 
     /// Writes the review page of `pr` and returns its path. A diff that gh does not give, such as
@@ -124,6 +130,7 @@ impl Launcher {
             &detail,
             &task.comments,
             diff.as_deref().map_err(String::as_str),
+            self.store.look().unwrap_or_default(),
         );
         self.store.save_review(&rec.project, &rec.id, &page)
     }

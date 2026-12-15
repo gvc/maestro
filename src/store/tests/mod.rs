@@ -5,6 +5,7 @@ mod agent;
 mod config;
 mod differential;
 mod launch;
+mod look;
 mod moves;
 mod project;
 mod store;

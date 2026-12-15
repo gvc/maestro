@@ -7,12 +7,14 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 
+use super::cyber::cyber_fixture;
 use super::launch::{Fake, pr12};
 use super::recover::{record, set_agent};
 use super::stats::{FakeUsage, stats_config, stats_reports};
 use super::*;
 use crate::launch::Check;
 use crate::store::{Cleanup, Launch, RexPane};
+use crate::tui::theme::Theme;
 
 const SIZES: [(u16, u16); 3] = [(80, 24), (60, 20), (120, 40)];
 
@@ -293,20 +295,22 @@ fn golden_text(m: &Model) -> String {
         .collect()
 }
 
-#[test]
-fn test_golden_screens() {
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let pending = fs::read_to_string(tests.join("golden-pending.txt")).unwrap();
-    let pending: Vec<&str> = pending.lines().collect();
+/// Compares the screens of `states` with the files of `tests/<dir>/`, after `change`. Each file
+/// must be a state that is built or still pending.
+fn check_screens(dir: &str, states: &[(&str, Build)], pending: &[&str], change: fn(&mut Model)) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join(dir);
     let mut wrong = Vec::new();
-    for (name, build) in STATES {
-        assert!(!pending.contains(&name), "{name} is built but pending");
+    for (name, build) in states {
+        assert!(!pending.contains(name), "{name} is built but pending");
         for size in SIZES {
             let file = format!("{name}-{}x{}.txt", size.0, size.1);
-            let (_dir, m) = build(size);
+            let (_dir, mut m) = build(size);
+            change(&mut m);
             check_widths(&m, size.0.into(), size.1.into());
             let got = golden_text(&m);
-            let want = fs::read_to_string(tests.join("golden").join(&file)).unwrap();
+            let want = fs::read_to_string(dir.join(&file)).unwrap_or_default();
             if got != want {
                 wrong.push(format!("{file}:\n{got}\nwant\n{want}"));
             }
@@ -314,13 +318,49 @@ fn test_golden_screens() {
     }
     assert!(wrong.is_empty(), "screens differ:\n{}", wrong.join("\n"));
 
-    // Every golden file is a state that is built or still pending.
-    for entry in fs::read_dir(tests.join("golden")).unwrap() {
+    for entry in fs::read_dir(&dir).unwrap() {
         let file = entry.unwrap().file_name().into_string().unwrap();
         let name = file.rsplit_once('-').unwrap().0;
         assert!(
-            STATES.iter().any(|(n, _)| *n == name) || pending.contains(&name),
+            states.iter().any(|(n, _)| *n == name) || pending.contains(&name),
             "{file} is no golden state"
         );
     }
+}
+
+#[test]
+fn test_golden_screens() {
+    let pending = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden-pending.txt");
+    let pending = fs::read_to_string(pending).unwrap();
+    let pending: Vec<&str> = pending.lines().collect();
+    check_screens("golden", &STATES, &pending, |_| {});
+}
+
+fn checklists(size: (u16, u16)) -> State {
+    let (dir, s, cfg) = cyber_fixture();
+    begin(dir, &s, cfg, None, size)
+}
+
+/// The states of the cyber look that differ in their layout.
+const CYBER_STATES: [(&str, Build); 8] = [
+    ("checklists", checklists),
+    ("scrolled", scrolled),
+    ("empty", empty),
+    ("error", error),
+    ("task-form", task_form),
+    ("help", help),
+    ("merge", merge),
+    ("stats", stats),
+];
+
+/// The cyber look at rest, as it is without focus.
+#[test]
+fn test_cyber_golden_screens() {
+    check_screens("golden-cyber", &CYBER_STATES, &[], |m| {
+        m.cyber.on = true;
+        m.cyber.effects.clear();
+        m.theme = Theme::cyber(true);
+        m.update(Msg::Paste(String::new())); // the form fits its text to the frame
+        m.update(Msg::Blur);
+    });
 }

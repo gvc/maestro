@@ -8,6 +8,7 @@ use std::time::Duration;
 use jiff::ZonedDateTime;
 
 use super::actions::{Merge, Question};
+use super::cyber::Cyber;
 use super::form::{Form, Kind};
 use super::key::Key;
 use super::theme::{Theme, status_look};
@@ -118,8 +119,9 @@ pub struct Model {
     pub(crate) editor: String,
     pub(crate) launcher: Option<Arc<dyn Launcher>>,
     /// The Midori mode that matches the terminal background: dark until the terminal reports a
-    /// light one.
+    /// light one. Its styles are those of the look that is on.
     pub(crate) theme: Theme,
+    pub(crate) cyber: Cyber,
     pub(crate) tasks: Vec<Task>,
     pub(crate) agents: HashMap<TaskKey, Agent>,
     pub(crate) launches: BTreeMap<TaskKey, Launch>,
@@ -194,13 +196,16 @@ impl Model {
         } else {
             editor
         };
+        // A look that cannot be read is the plain one. The next c writes the file again.
+        let cyber = Cyber::new(store.look().unwrap_or_default());
         Model {
             store,
             config: cfg.projects,
             interval: REFRESH_INTERVAL,
             editor: editor.into(),
             launcher,
-            theme: Theme::new(true),
+            theme: cyber.theme(true),
+            cyber,
             tasks: Vec::new(),
             agents: HashMap::new(),
             launches: BTreeMap::new(),
@@ -269,12 +274,19 @@ impl Model {
     /// Handles a message and returns the work it asks for.
     pub fn update(&mut self, msg: Msg) -> Vec<Cmd> {
         let mut cmds = Vec::new();
+        let animating = self.animating();
+        let err = self.err_text();
         match msg {
             Msg::Size(width, height) => (self.width, self.height) = (width, height),
-            Msg::Background { dark } => self.theme = Theme::new(dark),
-            // The terminal may have switched between dark and light while another window had
-            // focus.
-            Msg::Focus => cmds.push(Cmd::QueryBackground),
+            Msg::Background { dark } => self.theme = self.cyber.theme(dark),
+            Msg::Focus => {
+                self.cyber.focus = true;
+                // The terminal may have switched between dark and light while another window had
+                // focus.
+                cmds.push(Cmd::QueryBackground);
+            }
+            Msg::Blur => self.cyber.focus = false,
+            Msg::Idle => self.cyber.tick(),
             Msg::Key(key) => {
                 self.action_err = None;
                 if self.form.open() {
@@ -331,6 +343,11 @@ impl Model {
             }
         }
         self.clamp_scroll();
+        self.show_error(&err);
+        if !animating && self.animating() && !cmds.iter().any(|c| matches!(c, Cmd::Frame)) {
+            cmds.push(Cmd::Frame);
+        }
+        cmds.extend(self.cyber.idle());
         cmds
     }
 
@@ -343,8 +360,14 @@ impl Model {
         }
         if let Some(k) = wrote.launch {
             self.launching.retain(|x| *x != k);
+            if !failed {
+                self.show_started(&k);
+            }
         }
         if let Some(k) = wrote.resume {
+            if !failed {
+                self.show_started(&k);
+            }
             // Check the agent again, and let its PR pane open again in the new tab.
             self.resuming.retain(|x| *x != k);
             self.checks.remove(&k);
@@ -406,6 +429,7 @@ impl Model {
     }
 
     fn apply(&mut self, loaded: Loaded) {
+        self.show_agents(&loaded.agents);
         self.tasks = loaded.tasks;
         self.load_err = loaded.err;
         self.loaded = true;
@@ -464,6 +488,7 @@ impl Model {
             "m" => self.ask_merge(),
             "d" => return self.done_selected(),
             "D" => self.discard_selected(),
+            "c" => return self.switch_look(),
             "up" | "k" => self.move_by(-1),
             "down" | "j" => self.move_by(1),
             name => {
@@ -664,6 +689,7 @@ impl Model {
         }
         (self.view, self.offset) = (i, 0);
         self.reselect(0);
+        self.show_view();
     }
 
     /// Shows the tasks of project `name` only, or of every project when `name` is empty. A change
@@ -713,11 +739,16 @@ impl Model {
 
     pub(crate) fn list_height(&self) -> usize {
         let (_, height) = self.size();
-        let mut rows = HEADER_ROWS + 1 + self.bottom_rows();
-        if !self.err_text().is_empty() {
-            rows += 1;
-        }
-        height.saturating_sub(rows).max(MIN_LIST_ROWS)
+        height
+            .saturating_sub(self.fixed_rows() + self.bottom_rows())
+            .max(MIN_LIST_ROWS)
+    }
+
+    /// The number of rows that are neither list nor details: the header rows, the error line, the
+    /// rule, and the bottom of the frame that the cyber look draws.
+    pub(crate) fn fixed_rows(&self) -> usize {
+        let err = usize::from(!self.err_text().is_empty());
+        HEADER_ROWS + err + 1 + usize::from(self.framed())
     }
 
     /// The number of lines below the rule: the detail lines, or the open form when its fields
@@ -730,7 +761,9 @@ impl Model {
     pub(crate) fn help_rows(&self) -> usize {
         let (_, height) = self.size();
         let err = usize::from(!self.err_text().is_empty());
-        height.saturating_sub(HEADER_ROWS + err).max(1)
+        height
+            .saturating_sub(HEADER_ROWS + err + self.help_frame_rows())
+            .max(1)
     }
 
     /// The action error and the load error on one line, or an empty string.
@@ -748,10 +781,9 @@ impl Model {
     /// first row of its group.
     fn clamp_scroll(&mut self) {
         if self.help {
-            let (width, _) = self.size();
             let last = self
                 .theme
-                .help_lines(width)
+                .help_lines(self.help_cells())
                 .len()
                 .saturating_sub(self.help_rows());
             self.help_top = self.help_top.min(last);
@@ -790,7 +822,7 @@ impl Model {
 }
 
 /// The message of a write that only reports its error.
-fn wrote_result(err: Option<String>) -> Msg {
+pub(super) fn wrote_result(err: Option<String>) -> Msg {
     Msg::Wrote(Box::new(Wrote {
         err,
         ..Wrote::default()

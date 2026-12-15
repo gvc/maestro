@@ -1,0 +1,20 @@
+▌1 TASKS▐  2 BACKLOG   3 DONE   4 STATS   / all projects
+keys · ↑↓ scroll  esc close
+━ KEYS ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Task list
+  1 2 3 4    Tasks Backlog Done Stats
+  /          filter by project
+  esc        show all projects
+  ↑ ↓, k j   select a task, or scroll
+  n          new task
+  N          new project
+  enter      launch, focus or resume
+  g          launch, grill first
+  p          show the PR here
+  m          merge the PR
+  d          mark done, or clean up
+  D          delete a kept worktree
+  b          todo task to backlog
+  t          backlog task to todo
+  P          move to another project
+  e          edit the task file

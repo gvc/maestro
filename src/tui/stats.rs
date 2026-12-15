@@ -39,16 +39,35 @@ pub(crate) struct UsageSource {
     pub claude_dir: String,
 }
 
-struct StatsRow {
-    name: String,
-    usage: Usage,
+pub(super) struct StatsRow {
+    pub name: String,
+    pub usage: Usage,
 }
 
 #[derive(Clone)]
-struct StatsColumn {
-    label: &'static str,
-    width: usize,
-    value: fn(&Usage) -> String,
+pub(super) struct StatsColumn {
+    pub label: &'static str,
+    pub width: usize,
+    pub value: fn(&Usage) -> String,
+}
+
+/// What the Stats view shows: why there is no table, or the table.
+pub(super) enum StatsView {
+    Note(String),
+    Table(StatsTable),
+}
+
+pub(super) struct StatsTable {
+    pub columns: Vec<StatsColumn>,
+    /// The width of the names, less the indent of the rows.
+    pub name_width: usize,
+    pub lines: Vec<StatsLine>,
+}
+
+pub(super) enum StatsLine {
+    Heading(String),
+    Row(StatsRow),
+    Total(StatsRow),
 }
 
 fn columns() -> Vec<StatsColumn> {
@@ -118,7 +137,7 @@ fn stats_layout(cells: usize, want: usize) -> (Vec<StatsColumn>, usize) {
 }
 
 /// Pads `s` on the left to `cells` columns, cut with an ellipsis when longer.
-fn fit_right(s: &str, cells: usize) -> String {
+pub(super) fn fit_right(s: &str, cells: usize) -> String {
     let s = fit(s, cells);
     let trimmed = s.trim_end_matches(' ');
     format!("{}{trimmed}", " ".repeat(s.len() - trimmed.len()))
@@ -304,22 +323,20 @@ impl Model {
         }
     }
 
-    /// The Stats table: the projects, the Claude config folders, and the total. A section heading
-    /// carries the column labels.
-    pub(crate) fn stats_lines(&self, cells: usize) -> Vec<Line<'static>> {
-        let th = &self.theme;
-        let note = |text: String| vec![Line::from(span(text, th.muted))];
+    /// The Stats view in `cells` columns: the projects, the Claude config folders, and the total.
+    /// The names get `margin` cells more than the widest heading.
+    pub(super) fn stats_view(&self, cells: usize, margin: usize) -> StatsView {
         if self.usage.is_none() {
-            return note("Stats are not set up".into());
+            return StatsView::Note("Stats are not set up".into());
         }
         if !self.filter.is_empty() && self.project(&self.filter).is_none() {
-            return note(clean(&format!(
+            return StatsView::Note(clean(&format!(
                 "{} is not in config.yml: it has no repo to read stats for",
                 self.filter
             )));
         }
         if !self.stats.read {
-            return note("Reading transcripts…".into());
+            return StatsView::Note("Reading transcripts…".into());
         }
         let (projects, configs, total) = self.stats_table();
         let mut config_heading = "Claude configs".to_string();
@@ -334,12 +351,44 @@ impl Model {
             .max()
             .unwrap_or(0);
         for h in ["Projects", config_heading.as_str(), "Total"] {
-            want = want.max(width(h).saturating_sub(MARKER_WIDTH));
+            want = want.max((width(h) + margin).saturating_sub(MARKER_WIDTH));
         }
-        let (cols, name_width) = stats_layout(cells, want);
+        let (columns, name_width) = stats_layout(cells, want);
+        let mut sum = Usage::default();
+        for r in &configs {
+            sum.add(&r.usage);
+        }
+        let mut lines = vec![StatsLine::Heading("Projects".into())];
+        lines.extend(projects.into_iter().map(StatsLine::Row));
+        lines.push(StatsLine::Heading(config_heading));
+        lines.extend(configs.into_iter().map(StatsLine::Row));
+        if total {
+            lines.push(StatsLine::Total(StatsRow {
+                name: "Total".into(),
+                usage: sum,
+            }));
+        }
+        StatsView::Table(StatsTable {
+            columns,
+            name_width,
+            lines,
+        })
+    }
+
+    /// The lines of the Stats view in the plain look. A section heading carries the column labels.
+    pub(crate) fn stats_lines(&self, cells: usize) -> Vec<Line<'static>> {
+        let th = &self.theme;
+        let StatsTable {
+            columns,
+            name_width,
+            lines,
+        } = match self.stats_view(cells, 0) {
+            StatsView::Note(text) => return vec![Line::from(span(text, th.muted))],
+            StatsView::Table(table) => table,
+        };
         let heading = |name: &str| {
             let mut spans = vec![span(fit(&clean(name), MARKER_WIDTH + name_width), th.text)];
-            for c in &cols {
+            for c in &columns {
                 let text = format!("{}{}", " ".repeat(COL_GAP), fit_right(c.label, c.width));
                 spans.push(span(text, th.muted));
             }
@@ -349,7 +398,7 @@ impl Model {
             let name = fit(&clean(&r.name), MARKER_WIDTH + name_width - indent);
             let mut spans: Vec<Span<'static>> =
                 vec![Span::raw(" ".repeat(indent)), span(name, name_style)];
-            for c in &cols {
+            for c in &columns {
                 let text = format!(
                     "{}{}",
                     " ".repeat(COL_GAP),
@@ -359,22 +408,14 @@ impl Model {
             }
             Line::from(spans)
         };
-        let mut lines = vec![heading("Projects")];
-        lines.extend(projects.iter().map(|r| row(r, MARKER_WIDTH, th.text)));
-        lines.push(heading(&config_heading));
-        lines.extend(configs.iter().map(|r| row(r, MARKER_WIDTH, th.text)));
-        if total {
-            let mut sum = Usage::default();
-            for r in &configs {
-                sum.add(&r.usage);
-            }
-            let r = StatsRow {
-                name: "Total".into(),
-                usage: sum,
-            };
-            lines.push(row(&r, 0, th.title));
-        }
         lines
+            .iter()
+            .map(|line| match line {
+                StatsLine::Heading(name) => heading(name),
+                StatsLine::Row(r) => row(r, MARKER_WIDTH, th.text),
+                StatsLine::Total(r) => row(r, 0, th.title),
+            })
+            .collect()
     }
 
     /// The lines below the Stats table: what the numbers count, when they were read, and any read
