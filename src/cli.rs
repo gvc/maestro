@@ -1,5 +1,5 @@
-//! The maestro command line: with no arguments it opens the TUI; agents use its commands to write
-//! back to their task.
+//! The maestro command line: with no arguments it opens the TUI; agents and scripts use its commands
+//! to create tasks and to write back to them.
 
 use std::ffi::CStr;
 use std::io::{Read, Write};
@@ -15,6 +15,8 @@ use crate::{gh, rex, tui, usage};
 /// The usage text, printed by `maestro help` and after a usage error.
 pub const USAGE_TEXT: &str = "usage:
   maestro                          open the task list
+  maestro new <project> <title> [--backlog] [-]
+                                   create a task and print its ID (with -, its description is read from stdin)
   maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
   maestro check <ID> <N>           tick checklist item N of the task
   maestro done <ID>                mark the task done; the TUI then closes its tab and removes its worktree
@@ -74,12 +76,44 @@ fn run(
         return Ok(run_tui(stdin, &mut stdout, getenv)?);
     };
     match cmd {
-        "help" | "-h" | "--help" => {
-            // Go's os.Stdout is not buffered: a failed write is the error of the command.
-            stdout
-                .write_all(USAGE_TEXT.as_bytes())
-                .and_then(|()| stdout.flush())
-                .map_err(|e| Error::path("write", Path::new("/dev/stdout"), &e))?;
+        "help" | "-h" | "--help" => Ok(print(&mut stdout, USAGE_TEXT)?),
+        "new" => {
+            let mut status = Status::Todo;
+            // Stdin is read only on request. The stdin of an agent's shell can be a socket that
+            // never ends, and in a shell loop it can be the list that the loop reads.
+            let mut from_stdin = false;
+            let mut words = Vec::new();
+            for &arg in rest {
+                match arg {
+                    "--backlog" => status = Status::Backlog,
+                    "-" => from_stdin = true,
+                    // A mistyped option must not become the title of a task.
+                    _ if arg.starts_with('-') => {
+                        return Err(Failure::Usage(format!("unknown option {}", quote(arg))));
+                    }
+                    _ => words.push(arg),
+                }
+            }
+            let &[project, title] = words.as_slice() else {
+                return Err(Failure::Usage(
+                    "new needs a project and a title, the title as one argument".into(),
+                ));
+            };
+            if title.trim().is_empty() {
+                return Err(Failure::Usage("title is empty".into()));
+            }
+            let store = open_store(getenv)?;
+            let cfg = store::load_config(&store.home, &store.user_home)?;
+            let project = cfg.find(project)?;
+            let description = if from_stdin {
+                read_text(&mut stdin, "description")?
+            } else {
+                String::new()
+            };
+            let task = store.create(project, title, &description, status)?;
+            // The task exists even when its ID cannot be printed, so the error names it.
+            print(&mut stdout, &format!("{}\n", task.id))
+                .map_err(|err| err.wrap(format_args!("created {}", task.id)))?;
             Ok(())
         }
         "comment" => {
@@ -88,11 +122,7 @@ fn run(
             };
             let mut text = words.join(" ");
             if words.is_empty() {
-                let mut b = Vec::new();
-                stdin.read_to_end(&mut b).map_err(|e| {
-                    Error::path("read", Path::new("/dev/stdin"), &e).wrap("read comment from stdin")
-                })?;
-                text = String::from_utf8_lossy(&b).into_owned();
+                text = read_text(&mut stdin, "comment")?;
             }
             if text.trim().is_empty() {
                 return Err(Failure::Usage("comment text is empty".into()));
@@ -136,6 +166,25 @@ fn run(
         "hook" => Ok(run_hook(rest, stdin, getenv)?),
         _ => Err(Failure::Usage(format!("unknown command {}", quote(cmd)))),
     }
+}
+
+/// Reads the text of a `what`, such as a comment, from stdin to its end.
+fn read_text(stdin: &mut impl Read, what: &str) -> Result<String> {
+    let mut b = Vec::new();
+    stdin.read_to_end(&mut b).map_err(|e| {
+        Error::path("read", Path::new("/dev/stdin"), &e)
+            .wrap(format_args!("read {what} from stdin"))
+    })?;
+    Ok(String::from_utf8_lossy(&b).into_owned())
+}
+
+/// Writes `text` to stdout. Go's os.Stdout is not buffered: a failed write is the error of the
+/// command.
+fn print(stdout: &mut impl Write, text: &str) -> Result<()> {
+    stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush())
+        .map_err(|e| Error::path("write", Path::new("/dev/stdout"), &e))
 }
 
 /// Records the agent state that a Claude Code hook payload reports for the task. Claude Code

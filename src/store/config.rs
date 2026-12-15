@@ -83,6 +83,35 @@ impl Config {
     pub fn project(&self, name: &str) -> Option<&Project> {
         self.projects.iter().find(|p| p.name == name)
     }
+
+    /// Returns the project whose whole name or prefix is `query`. Case counts only when several
+    /// projects match without it.
+    ///
+    /// The TUI's project field also takes a part of a name, because it shows its choice before the
+    /// user accepts it. A command cannot, so here a part of a name is an error.
+    pub fn find(&self, query: &str) -> Result<&Project> {
+        let matches = |same: fn(&str, &str) -> bool| -> Vec<&Project> {
+            let named = |p: &&Project| same(&p.name, query) || same(&p.prefix, query);
+            self.projects.iter().filter(named).collect()
+        };
+        let mut found = matches(|a, b| a == b);
+        if found.is_empty() {
+            found = matches(str::eq_ignore_ascii_case);
+        }
+        match found.as_slice() {
+            [p] => Ok(p),
+            [] => Err(Error::other(format!(
+                "no project in {CONFIG_FILE} has the name or prefix {}",
+                quote(query)
+            ))),
+            [a, b, ..] => Err(Error::other(format!(
+                "{} matches both project {} and project {}",
+                quote(query),
+                a.name,
+                b.name
+            ))),
+        }
+    }
 }
 
 /// Reports whether `name` can name a project (Go `projectNameRE`).

@@ -4,7 +4,8 @@
 //! one carries the comment `// go: <package dir> <TestName>` directly above it, in a `.rs` file
 //! under `src/` or `tests/`. A Go test not ported yet has its line in `tests/go-tests-pending.txt`,
 //! which only shrinks and is empty at cutover. The ledger counts ports; whether a port is faithful
-//! is for the phase review.
+//! is for the phase review. A feature newer than the port, such as `maestro new`, has no Go test, so
+//! its tests get no line and no marker.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

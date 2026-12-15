@@ -50,6 +50,46 @@ fn test_parse_config() {
     assert!(cfg.project("missing").is_none(), "project(missing) found");
 }
 
+#[test]
+fn find_takes_a_whole_name_or_prefix() {
+    let data = "projects:
+  ext: {repo: /a, prefix: CLI}
+  extensions: {repo: /b, prefix: EXT}
+  Docs: {repo: /c, prefix: ONE}
+  docs: {repo: /d, prefix: TWO}
+";
+    let cfg = parse_config(data.as_bytes(), "/Users/u").unwrap();
+    let found = |query| cfg.find(query).map(|p| p.name.as_str());
+    for (query, want) in [
+        ("extensions", "extensions"),
+        ("Extensions", "extensions"),
+        ("cli", "ext"),
+        // The exact case decides between a name and another project's prefix.
+        ("ext", "ext"),
+        ("EXT", "extensions"),
+        ("docs", "docs"),
+    ] {
+        assert_eq!(found(query).unwrap(), want, "{query}");
+    }
+    for (query, want) in [
+        (
+            "Ext",
+            r#""Ext" matches both project ext and project extensions"#,
+        ),
+        (
+            "DOCS",
+            r#""DOCS" matches both project Docs and project docs"#,
+        ),
+        (
+            "exten",
+            r#"no project in config.yml has the name or prefix "exten""#,
+        ),
+        ("", r#"no project in config.yml has the name or prefix """#),
+    ] {
+        assert_eq!(found(query).unwrap_err().to_string(), want, "{query}");
+    }
+}
+
 // go: internal/store TestParseConfigEmpty
 #[test]
 fn test_parse_config_empty() {
