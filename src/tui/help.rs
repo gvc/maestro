@@ -30,7 +30,7 @@ pub(super) static COLUMNS: [&[Section]; 2] = [
             ("m", "merge the PR"),
             ("s", "put the agent to sleep"),
             ("d", "mark done, or clean up"),
-            ("D", "delete a kept worktree"),
+            ("D", "delete task or worktree"),
             ("b, t", "to backlog, to todo"),
             ("P", "move to another project"),
             ("e", "edit the task or project"),

@@ -56,6 +56,10 @@ pub struct Project {
     /// Where the project's tasks live.
     #[serde(deserialize_with = "or_zero")]
     pub backend: Backend,
+    /// The GitHub repository, as `OWNER/REPO`, whose issues are the project's tasks. Empty means
+    /// the project's own. Only the GitHub back-end reads it.
+    #[serde(deserialize_with = "or_zero")]
+    pub issues_repo: String,
 }
 
 /// Reads a value that may be null; null gives the type's zero value, as go-yaml does.
@@ -128,6 +132,19 @@ pub(crate) fn valid_project_name(name: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// Reports whether `repo` names a GitHub repository, as `OWNER/REPO`.
+fn valid_github_repo(repo: &str) -> bool {
+    let valid = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('-')
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    repo.split_once('/')
+        .is_some_and(|(owner, name)| valid(owner) && valid(name))
+}
+
 /// Reports whether `prefix` can start task IDs (Go `prefixRE`).
 pub(crate) fn valid_prefix(prefix: &str) -> bool {
     let mut bytes = prefix.bytes();
@@ -192,6 +209,21 @@ pub fn parse_config(data: &[u8], user_home: &str) -> Result<Config> {
                 "project {}: keep_done_days must not be negative",
                 quote(&name)
             )));
+        }
+        if !p.issues_repo.is_empty() {
+            if p.backend != Backend::Github {
+                return Err(Error::other(format!(
+                    "project {}: issues_repo needs backend: github",
+                    quote(&name)
+                )));
+            }
+            if !valid_github_repo(&p.issues_repo) {
+                return Err(Error::other(format!(
+                    "project {}: issues_repo {} must have the form OWNER/REPO",
+                    quote(&name),
+                    quote(&p.issues_repo)
+                )));
+            }
         }
         p.repo = expand_home(&p.repo, user_home);
         p.claude_config_dir = expand_home(&p.claude_config_dir, user_home);

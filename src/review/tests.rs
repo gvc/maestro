@@ -35,6 +35,7 @@ fn comment(minute: i8, text: &str) -> Comment {
             .at(9, minute, 0, 0)
             .to_zoned_datetime(TimeZone::UTC)
             .unwrap(),
+        author: String::new(),
         text: text.into(),
     }
 }
@@ -356,4 +357,18 @@ fn a_gauge_shows_each_kind_of_change() {
     // One line among many still has a cell.
     assert_eq!(cells(900, 1), (4, 1, 0));
     assert_eq!(cells(1, 900), (1, 4, 0));
+}
+
+#[test]
+fn only_the_agent_explains_the_pull_request() {
+    let pr = detail();
+    let mine = comment(1, &format!("Adds the key. {}", pr.url));
+    let theirs = Comment {
+        author: "ana".into(),
+        ..comment(2, &format!("I do not like {}", pr.url))
+    };
+    let alone = page(&pr, std::slice::from_ref(&mine), Ok(DIFF), Look::Plain);
+    assert!(alone.contains("In short") && alone.contains("Adds the key."));
+    let both = page(&pr, &[mine, theirs], Ok(DIFF), Look::Plain);
+    assert_eq!(both, alone, "a comment of another person changes the page");
 }

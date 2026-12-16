@@ -12,7 +12,7 @@ use super::{Cmd, Msg, Wrote};
 use crate::exec::Deadline;
 use crate::gh;
 use crate::launch::{Check, Skill};
-use crate::store::{Agent, AgentState, Launch, Project, RexPane, Status, Task};
+use crate::store::{Agent, AgentState, IssueRef, Launch, Project, RexPane, Status, Task};
 
 /// How often the TUI checks the pull request of each launched task. A task whose agent turns ready
 /// is checked at once.
@@ -103,6 +103,11 @@ impl SkillCheck {
 /// An open yes/no question about one task. y answers yes; any other key cancels.
 #[derive(Clone, Debug)]
 pub(crate) enum Question {
+    /// Delete the task? `issue` is set when it is one.
+    Delete {
+        key: TaskKey,
+        issue: Option<IssueRef>,
+    },
     /// Merge the task's PR?
     Merge {
         key: TaskKey,
@@ -654,6 +659,7 @@ impl Model {
                 Some(t) => self.clean_up(&t, true),
                 None => Vec::new(),
             },
+            Question::Delete { key, .. } => self.delete(key),
             Question::Sleep { key } => self.sleep(&key),
         }
     }
@@ -706,20 +712,40 @@ impl Model {
         Vec::new()
     }
 
-    /// Asks to delete the worktree that the cleanup of the selected done task kept, with the
-    /// uncommitted changes in it.
-    pub(crate) fn discard_selected(&mut self) {
+    /// Asks to delete the selected todo or backlog task, or the worktree that the cleanup of the
+    /// selected done task kept, with the uncommitted changes in it.
+    pub(crate) fn delete_selected(&mut self) {
         let Some(t) = self.selected_task() else {
             return;
         };
         let k = key_of(t);
-        if self.cleaning.contains(&k) {
+        if t.status != Status::Done {
+            match self.delete_refusal(t) {
+                Some(refusal) => self.action_err = Some(refusal),
+                None => {
+                    let issue = t.issue.clone();
+                    self.confirm = Some(Question::Delete { key: k, issue });
+                }
+            }
+        } else if self.cleaning.contains(&k) {
             self.action_err = Some(format!("{} is cleaning up", k.id));
         } else if !self.keeps_worktree(t) {
             self.action_err = Some(format!("{} has no kept worktree to delete", k.id));
         } else {
             self.confirm = Some(Question::Discard { key: k });
         }
+    }
+
+    /// Deletes task `k` in a command. The read after the write takes it off the list.
+    fn delete(&self, k: TaskKey) -> Vec<Cmd> {
+        let store = self.store.clone();
+        vec![Cmd::run(move || {
+            let deleted = store.delete_task(&k.project, &k.id);
+            wrote(Wrote {
+                err: deleted.err().map(|e| format!("delete {}: {e}", k.id)),
+                ..Wrote::default()
+            })
+        })]
     }
 
     /// Whether the cleanup of done task `t` stopped at a worktree with uncommitted changes.

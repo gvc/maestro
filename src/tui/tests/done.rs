@@ -162,11 +162,11 @@ fn test_shift_d_deletes_a_kept_worktree() {
     f.calls().kept = "uncommitted changes in 3 files".into();
     let mut p = open_pr(&f);
 
-    // MAE-2 is in progress: nothing to delete.
+    // MAE-2 is in progress: neither the task nor a worktree is deleted.
     p.press("D");
     assert_eq!(
         err_line(&p.m),
-        "error: MAE-2 has no kept worktree to delete"
+        "error: MAE-2 is in progress: only todo and backlog tasks are deleted"
     );
     assert!(p.m.confirm.is_none() && !hints(&p.m).contains("D delete"));
 

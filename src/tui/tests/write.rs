@@ -87,16 +87,16 @@ fn test_hints_list_the_keys_of_the_selected_task() {
         hints(&m),
         "/ project  ↑↓ select  n new  d done  e edit  q quit"
     );
-    press(&mut m, &["down"]); // MAE-1, todo: too many keys for 80 columns with ↑↓
+    press(&mut m, &["down"]); // MAE-1, todo: too many keys for 80 columns with ↑↓ and q
     assert_eq!(
         hints(&m),
-        "/ project  n new  enter launch  g grill  b backlog  P move  e edit  q quit"
+        "/ project  n new  enter launch  g grill  b backlog  P move  D delete  e edit"
     );
     check_widths(&m, 80, 24);
     press(&mut m, &["2"]);
     assert_eq!(
         hints(&m),
-        "/ project  n new  enter launch  g grill  t todo  P move  e edit  q quit"
+        "/ project  n new  enter launch  g grill  t todo  P move  D delete  e edit"
     );
     press(&mut m, &["n"]);
     assert_eq!(

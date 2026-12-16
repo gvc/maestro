@@ -18,7 +18,7 @@ fn workbench_project() -> Project {
 }
 
 /// Runs `test` on a store with task files, then on one whose two projects share a back-end in
-/// memory.
+/// memory, then on one whose two projects have issues on GitHub.
 fn on_each_task_backend(test: impl Fn(&Store)) {
     let (_home, files) = new_test_store();
     test(&files);
@@ -31,6 +31,11 @@ fn on_each_task_backend(test: impl Fn(&Store)) {
     test(&memory);
     let written = memory.home.join(PROJECTS_DIR).exists();
     assert!(!written, "tasks in memory went to files");
+
+    let (_home, _hub, github) = github_store();
+    test(&github);
+    let written = github.home.join(PROJECTS_DIR).exists();
+    assert!(!written, "issues went to files");
 }
 
 fn new_task(s: &Store, title: &str) -> Task {
@@ -226,6 +231,37 @@ fn a_task_moves_between_projects_of_one_back_end() {
 }
 
 #[test]
+fn a_todo_or_backlog_task_is_deleted() {
+    on_each_task_backend(|s| {
+        for title in ["One", "Two", "Three"] {
+            new_task(s, title);
+        }
+        s.set_status("MAE-2", Status::Backlog).unwrap();
+        s.set_status("MAE-3", Status::Done).unwrap();
+        s.delete_task("maestro", "MAE-1").unwrap();
+        s.delete_task("maestro", "MAE-2").unwrap();
+        let err = s.delete_task("maestro", "MAE-3").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "MAE-3 is done: only todo and backlog tasks are deleted"
+        );
+        assert_eq!(s.get("MAE-1").unwrap_err().kind(), ErrorKind::NotFound);
+        assert_eq!(s.list().0.len(), 1);
+        assert!(s.delete_task("maestro", "MAE-1").is_err());
+
+        new_task(s, "Launched");
+        s.create_launch(&Launch {
+            project: "maestro".into(),
+            id: "MAE-4".into(),
+            ..Launch::default()
+        })
+        .unwrap();
+        let err = s.delete_task("maestro", "MAE-4").unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Launched);
+    });
+}
+
+#[test]
 fn each_project_has_its_own_back_end() {
     let (_home, mut s) = new_test_store();
     new_task(&s, "In a file");
@@ -288,6 +324,9 @@ impl TaskBackend for Broken {
         unreachable!()
     }
     fn move_task(&self, _: &str, _: &str, _: &Project) -> Result<Task> {
+        unreachable!()
+    }
+    fn delete(&self, _: &str, _: &str) -> Result<()> {
         unreachable!()
     }
 }

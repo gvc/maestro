@@ -4,7 +4,7 @@
 use super::fuzzy::match_projects;
 use super::input::{Input, graphemes, wrap};
 use super::key::Key;
-use super::model::{MIN_LIST_ROWS, Model, TaskKey, VIEWS, key_of};
+use super::model::{MIN_LIST_ROWS, Model, TaskKey, VIEWS, key_of, takes};
 use super::text::clean;
 use super::{Cmd, Msg, Wrote};
 use crate::error::quote;
@@ -410,7 +410,8 @@ impl Model {
             matches.retain(|i| !self.config[*i].archived);
         }
         if self.form.kind == Kind::Move {
-            matches.retain(|i| self.config[*i].name != self.form.task.project);
+            let task = self.task(&self.form.task);
+            matches.retain(|i| task.is_some_and(|t| takes(&self.config[*i], t)));
         }
         matches
     }
@@ -597,8 +598,7 @@ impl Model {
             return;
         }
         let key = key_of(task);
-        let other = |p: &Project| p.name != key.project && !p.archived;
-        let other = self.config.iter().position(other);
+        let other = self.config.iter().position(|p| takes(p, task));
         let mut form = Form::new(Kind::Move, other);
         form.task = key;
         self.form = form;

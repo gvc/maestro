@@ -159,8 +159,12 @@ fn render_comments(t: &Task) -> String {
     }
     let mut out = format!("{COMMENTS_HEADING}\n");
     for c in &t.comments {
+        let by = match c.author.as_str() {
+            "" => String::new(),
+            login => format!(" by {login}"),
+        };
         out.push_str(&format!(
-            "\n### {}\n\n{}\n",
+            "\n### {}{by}\n\n{}\n",
             format_rfc3339(&c.time),
             c.text
         ));

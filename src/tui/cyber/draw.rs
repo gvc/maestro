@@ -31,7 +31,8 @@ use crate::tui::text::{clean, fit, line_width, span, truncate, truncate_line, wi
 use crate::tui::theme::{Palette, Role, Theme, mix};
 use crate::tui::view::{
     ADD_PROJECT_HINT, ALL_PROJECTS, CHOICE_GAP, COL_GAP, Columns, DATE_SHORT, FILTER_GAP,
-    HELP_HINT, HINT_GAP, Hints, ID_WIDTH, MARKER_WIDTH, TAB_GAP, columns, format_time, tab_label,
+    HELP_HINT, HINT_GAP, Hints, ID_WIDTH, MARKER_WIDTH, TAB_GAP, columns, format_time,
+    lists_issues, tab_label,
 };
 
 /// The width of the gauge of a checklist in a row.
@@ -480,7 +481,7 @@ impl Model {
         let gauges = list
             .iter()
             .any(|l| matches!(l, ListLine::Task(t) if progress(t).is_some()));
-        let (cols, gauges) = cyber_columns(self.list_cells(), agents, gauges);
+        let (cols, gauges) = cyber_columns(self.list_cells(), agents, lists_issues(&list), gauges);
         let projects = self.project_cols(self.list_cells());
 
         let mut y = top;
@@ -544,6 +545,10 @@ impl Model {
         x += MARKER_WIDTH;
         c.text(x, y, &fit(&clean(&t.id), ID_WIDTH), th.key);
         x += ID_WIDTH + 1;
+        if cols.issue > 0 {
+            c.text(x, y, self.issue_icon(t), second);
+            x += cols.issue;
+        }
         if cols.agent > 0 {
             let agent = self.agent_shown(&key);
             if !agent.glyph.is_empty() {
@@ -925,10 +930,10 @@ fn pick(dark: bool, at: f64) -> &'static str {
 
 /// The columns of a row of `cells`, and whether the gauges have one. The gauges are the first to
 /// go on a narrow screen: they leave before they take the project or the date, or most of the title.
-fn cyber_columns(cells: usize, agents: bool, gauges: bool) -> (Columns, bool) {
-    let all = columns(cells, agents);
+fn cyber_columns(cells: usize, agents: bool, issues: bool, gauges: bool) -> (Columns, bool) {
+    let all = columns(cells, agents, issues);
     if gauges {
-        let less = columns(cells.saturating_sub(GAUGE_WIDTH + COL_GAP), agents);
+        let less = columns(cells.saturating_sub(GAUGE_WIDTH + COL_GAP), agents, issues);
         let same = (less.agent, less.project, less.date) == (all.agent, all.project, all.date);
         if same && less.title >= GAUGE_MIN_TITLE {
             return (less, true);

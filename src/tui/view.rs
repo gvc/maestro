@@ -22,6 +22,8 @@ use crate::store::{Project, Status, Task, default_prefix};
 // The column widths of a task row. The title takes the rest of the line.
 pub(super) const MARKER_WIDTH: usize = 2;
 pub(super) const ID_WIDTH: usize = 8;
+/// The icon of an issue is one cell wide. A font may draw it wider, over the blank cell.
+const ISSUE_WIDTH: usize = 2;
 const PROJECT_WIDTH: usize = 12;
 /// "● working", "⠋ launching"
 const AGENT_WIDTH: usize = 11;
@@ -44,12 +46,15 @@ pub(super) const CHOICE_GAP: &str = "  ";
 pub(super) const HINT_GAP: &str = "  ";
 
 /// The task list keys that the hints row leaves out, in this order, when it is too narrow for
-/// every key. They are the keys a user knows best, and the key help still lists them.
-const HINT_DROPS: [&str; 3] = ["↑↓ select", "q quit", "/ project"];
+/// every key. They are the keys a user knows best and one that is seldom needed, and the key help
+/// still lists them.
+const HINT_DROPS: [&str; 4] = ["↑↓ select", "q quit", "D delete", "/ project"];
 
 /// The layout of a task row at one terminal width. A zero width drops the column.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub(super) struct Columns {
+    /// The icon of an issue, with the blank cell after it.
+    pub(super) issue: usize,
     pub(super) agent: usize,
     pub(super) title: usize,
     pub(super) project: usize,
@@ -60,8 +65,12 @@ pub(super) struct Columns {
 /// (`agents`): it sits before the title, so a blank one would push every title away from its ID.
 /// When the title would get fewer than [`MIN_TITLE`] columns, it drops the project, then the date,
 /// then the agent state.
-pub(super) fn columns(cells: usize, agents: bool) -> Columns {
+///
+/// Issues have a column for their icon only when the list has one (`issues`), so a list of task files
+/// keeps its layout. It never drops: it tells the tasks apart.
+pub(super) fn columns(cells: usize, agents: bool, issues: bool) -> Columns {
     let mut c = Columns {
+        issue: if issues { ISSUE_WIDTH } else { 0 },
         agent: if agents { AGENT_WIDTH } else { 0 },
         title: 0,
         project: PROJECT_WIDTH,
@@ -71,7 +80,9 @@ pub(super) fn columns(cells: usize, agents: bool) -> Columns {
         [c.agent, c.project, c.date]
             .iter()
             .filter(|w| **w > 0)
-            .fold(MARKER_WIDTH + ID_WIDTH + 1, |n, w| n + COL_GAP + w)
+            .fold(MARKER_WIDTH + ID_WIDTH + 1 + c.issue, |n, w| {
+                n + COL_GAP + w
+            })
     };
     let narrow = |c: &Columns| cells < fixed(c) + MIN_TITLE;
     if narrow(&c) {
@@ -356,6 +367,19 @@ impl Model {
                     format!("delete {}'s worktree and changes?", key.id),
                     "y delete",
                 ),
+                Question::Delete { key, issue } => (
+                    match issue {
+                        None => format!("delete {}?", key.id),
+                        Some(i) if i.mine => {
+                            format!("delete {} and close issue #{}?", key.id, i.number)
+                        }
+                        Some(i) => format!(
+                            "take {} off your list? issue #{} stays open",
+                            key.id, i.number
+                        ),
+                    },
+                    "y delete",
+                ),
                 Question::Sleep { key } => {
                     (format!("{} is not ready: sleep anyway?", key.id), "y sleep")
                 }
@@ -467,6 +491,9 @@ impl Model {
             if self.move_refusal(t).is_none() {
                 keys.push("P move".into());
             }
+            if self.delete_refusal(t).is_none() {
+                keys.push("D delete".into());
+            }
             keys.push("e edit".into());
         }
         keys.push("q quit".into());
@@ -491,7 +518,7 @@ impl Model {
         }
         let projects = self.project_cols(cells);
         let agents = self.lists_agents(&list);
-        let cols = columns(cells, agents);
+        let cols = columns(cells, agents, lists_issues(&list));
         let kept = VIEWS[self.view].kept;
         let draw = |line| match line {
             ListLine::Heading(look, count) => Line::from(vec![
@@ -506,7 +533,8 @@ impl Model {
                 let date = if kept { &t.done } else { &t.created };
                 let key = key_of(t);
                 let selected = key == self.selected;
-                let row = th.row(t, &self.agent_shown(&key), date.as_ref(), cols, selected);
+                let (icon, agent) = (self.issue_icon(t), self.agent_shown(&key));
+                let row = th.row(t, icon, &agent, date.as_ref(), cols, selected);
                 let Some(lit) = self.lit_style(&Target::Row(key)) else {
                     return row;
                 };
@@ -526,6 +554,15 @@ impl Model {
             "No projects".into()
         } else {
             clean(&format!("{} is not in config.yml", self.filter))
+        }
+    }
+
+    /// The icon of task `t`: that of an issue, or none.
+    pub(super) fn issue_icon(&self, t: &Task) -> &'static str {
+        if t.issue.is_some() {
+            self.issue_icon
+        } else {
+            ""
         }
     }
 
@@ -578,14 +615,33 @@ impl Model {
             meta.extend(th.gauge(done, all, DETAIL_GAUGE_WIDTH));
             meta.push(span(format!(" {done}/{all}"), th.text));
         }
+        if let Some(issue) = &t.issue {
+            // Half an address is of no use.
+            let used: usize = meta.iter().map(|s| width(&s.content)).sum();
+            let url = clean(&issue.url);
+            let fits = used + width(" · ") + width(&url) <= self.bottom_cells();
+            let text = if fits {
+                url
+            } else {
+                format!("#{}", issue.number)
+            };
+            meta.extend([span(" · ", th.muted), span(text, th.muted)]);
+        }
 
         let last = match t.comments.last() {
             None => Line::from(span("No comments", th.muted)),
-            Some(c) => Line::from(vec![
-                span(format_time(Some(&c.time), DATE_LONG), th.muted),
-                Span::raw("  "),
-                span(clean(first_line(&c.text)), th.text),
-            ]),
+            Some(c) => {
+                let by = match c.author.as_str() {
+                    "" => String::new(),
+                    login => format!("@{}: ", clean(login)),
+                };
+                Line::from(vec![
+                    span(format_time(Some(&c.time), DATE_LONG), th.muted),
+                    Span::raw("  "),
+                    span(by, th.muted),
+                    span(clean(first_line(&c.text)), th.text),
+                ])
+            }
         };
         vec![
             Line::from(span(clean(&t.title), th.title)),
@@ -690,11 +746,12 @@ impl Theme {
 }
 
 impl Theme {
-    /// Renders one task, its agent look (none without a glyph) and date in fixed columns. The
+    /// Renders one task, its icon, its agent look (none without a glyph) and date in fixed columns. The
     /// selected row has the theme's surface background on every cell and a bold title.
     fn row(
         &self,
         t: &Task,
+        icon: &str,
         agent: &Look,
         date: Option<&ZonedDateTime>,
         cols: Columns,
@@ -717,6 +774,9 @@ impl Theme {
             cell(&t.id, ID_WIDTH, self.muted),
             cell("", 1, self.muted),
         ];
+        if cols.issue > 0 {
+            spans.push(cell(icon, cols.issue, self.muted));
+        }
         if cols.agent > 0 {
             if agent.glyph.is_empty() {
                 spans.push(cell("", cols.agent, self.text));
@@ -775,6 +835,12 @@ impl Theme {
         }
         spans
     }
+}
+
+/// Whether `list` has a task that is an issue.
+pub(super) fn lists_issues(list: &[ListLine]) -> bool {
+    list.iter()
+        .any(|l| matches!(l, ListLine::Task(t) if t.issue.is_some()))
 }
 
 /// A project in the project field: prefix, then name. The filter form's first entry, with no

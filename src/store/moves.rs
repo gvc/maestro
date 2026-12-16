@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 
 use super::backend::{check_movable, next_id};
-use super::files::{Files, ids_in, new_file, permissions, read_task};
+use super::files::{Files, new_file, permissions, read_task};
 use super::{DirLock, Project, Task, create_dir_all, edit, parse, write_atomic};
 use crate::error::{Error, ErrorKind, Result};
 
@@ -39,7 +39,7 @@ impl Files {
         let out = edit::set_field(&raw, "project", &to.name)
             .map_err(|e| e.wrap(format_args!("task {id}")))?;
 
-        let new_id = next_id(&ids_in(&dst)?, &to.prefix);
+        let new_id = next_id(&self.used_ids(&to.name)?, &to.prefix);
         let new_path = new_file(&dst, &new_id)?;
         // Write the new file before removing the old one: a crash in between leaves the task in
         // both projects, never in neither.
