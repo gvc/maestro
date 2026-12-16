@@ -11,7 +11,7 @@ use super::theme::{AGENT_STOPPED, Look, Role, agent_look, asleep_look, pr_look, 
 use super::{Cmd, Msg, Wrote};
 use crate::exec::Deadline;
 use crate::gh;
-use crate::launch::Check;
+use crate::launch::{Check, Skill};
 use crate::store::{Agent, AgentState, Launch, Project, RexPane, Status, Task};
 
 /// How often the TUI checks the pull request of each launched task. A task whose agent turns ready
@@ -22,23 +22,23 @@ pub(crate) const PR_INTERVAL: Duration = Duration::from_secs(30);
 /// on sight and when its launch record names a new pane.
 pub(crate) const AGENT_INTERVAL: Duration = Duration::from_secs(5);
 
-/// How often the TUI checks that the agents of each project have the grilling skill. A check can
-/// run claude, and a skill is seldom installed. A project is also checked on sight and when its
-/// repo or its Claude config folder changes.
-pub(crate) const GRILL_INTERVAL: Duration = Duration::from_secs(5 * 60);
+/// How often the TUI checks which skills the agents of each project have. A check can run claude,
+/// and a skill is seldom installed. A project is also checked on sight and when its repo or its
+/// Claude config folder changes.
+pub(crate) const SKILL_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 // The time limits of the launcher's actions.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(120);
 const FOCUS_TIMEOUT: Duration = Duration::from_secs(15);
 const SLEEP_TIMEOUT: Duration = Duration::from_secs(15);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
-const GRILL_TIMEOUT: Duration = Duration::from_secs(30);
+const SKILL_TIMEOUT: Duration = Duration::from_secs(30);
 const PR_TIMEOUT: Duration = Duration::from_secs(30);
 const SHOW_TIMEOUT: Duration = Duration::from_secs(60);
 const MERGE_TIMEOUT: Duration = Duration::from_secs(60);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(120);
 
-// The spinner. From the press of enter or g until the launcher returns, a task that launches or
+// The spinner. From the press of enter, g or J until the launcher returns, a task that launches or
 // resumes shows a spinning glyph and "launching" or "resuming" in its row and its details, where
 // its agent state shows later. A task whose PR merges shows "merging" there, from the answer y until
 // a PR check sees the outcome. Tasks that spin at the same time spin in step.
@@ -79,11 +79,13 @@ pub struct AgentCheck {
     pub(crate) pane: RexPane,
 }
 
-/// The last check of the grilling skill of a project.
+/// The last check of the skills of a project.
 #[derive(Clone, Debug)]
-pub struct GrillCheck {
-    /// Whether the project's agents have the skill, or why the check failed.
-    pub(crate) found: Result<bool, String>,
+pub struct SkillCheck {
+    /// The skills that the project's agents have. With `err`, they may have more.
+    pub(crate) found: Vec<Skill>,
+    /// Why the check failed.
+    pub(crate) err: Option<String>,
     /// When the check started.
     pub(crate) at: Timestamp,
     /// The project's repo and Claude config folder when the check started.
@@ -91,7 +93,7 @@ pub struct GrillCheck {
     pub(crate) claude_config_dir: String,
 }
 
-impl GrillCheck {
+impl SkillCheck {
     /// Whether the check looked where the agents of `p` look now.
     fn covers(&self, p: &Project) -> bool {
         self.repo == p.repo && self.claude_config_dir == p.claude_config_dir
@@ -120,15 +122,23 @@ fn due(now: Timestamp, since: Timestamp, interval: Duration) -> bool {
     now.duration_since(since).as_nanos() >= interval.as_nanos() as i128
 }
 
+/// The key that launches a task with `skill`.
+fn skill_key(skill: Skill) -> &'static str {
+    match skill {
+        Skill::Grilling => "g",
+        Skill::Junji => "J",
+    }
+}
+
 fn wrote(wrote: Wrote) -> Msg {
     Msg::Wrote(Box::new(wrote))
 }
 
 impl Model {
     /// Focuses the agent tab of the selected task when it has a launch record, resumes its agent
-    /// when the agent stopped or sleeps, and launches a task that has no record. With `grill`,
-    /// launches with an agent that grills the user before it builds.
-    pub(crate) fn start_selected(&mut self, grill: bool) -> Vec<Cmd> {
+    /// when the agent stopped or sleeps, and launches a task that has no record. With `skill`, it
+    /// only launches, with an agent that uses the skill before it builds.
+    pub(crate) fn start_selected(&mut self, skill: Option<Skill>) -> Vec<Cmd> {
         let Some(t) = self.selected_task().cloned() else {
             return Vec::new();
         };
@@ -151,10 +161,15 @@ impl Model {
             return Vec::new();
         };
         if let Some(rec) = self.launches.get(&k).cloned() {
-            if grill {
+            if let Some(skill) = skill {
+                let does = match skill {
+                    Skill::Grilling => "grills",
+                    Skill::Junji => "plans",
+                };
                 self.action_err = Some(format!(
-                    "{} is launched: g grills only at launch; ask its agent in its tab",
-                    t.id
+                    "{} is launched: {} {does} only at launch; ask its agent in its tab",
+                    t.id,
+                    skill_key(skill)
                 ));
                 return Vec::new();
             }
@@ -194,9 +209,9 @@ impl Model {
             ));
             return Vec::new();
         };
-        if grill && !self.can_grill(&project) {
+        if let Some(skill) = skill.filter(|s| !self.has_skill(&project, *s)) {
             self.action_err = self
-                .grill_problem(&project)
+                .skill_problem(&project, skill)
                 .map(|problem| format!("{}: {problem}", t.id));
             return Vec::new();
         }
@@ -204,10 +219,14 @@ impl Model {
         self.show_launch(&k);
         vec![Cmd::run(move || {
             let deadline = Deadline::after(LAUNCH_TIMEOUT);
-            let (verb, launched) = if grill {
-                ("grill", launcher.grill(deadline, &project, &k.id))
-            } else {
-                ("launch", launcher.launch(deadline, &project, &k.id))
+            let verb = match skill {
+                Some(Skill::Grilling) => "grill",
+                Some(Skill::Junji) => "junji",
+                None => "launch",
+            };
+            let launched = match skill {
+                Some(skill) => launcher.launch_with(deadline, &project, &k.id, skill),
+                None => launcher.launch(deadline, &project, &k.id),
             };
             wrote(Wrote {
                 err: launched.err().map(|e| format!("{verb} {}: {e}", k.id)),
@@ -402,59 +421,64 @@ impl Model {
         })]
     }
 
-    /// Starts a check of the grilling skill of each project that is due: never checked, checked for
-    /// another repo or Claude config folder, or checked [`GRILL_INTERVAL`] ago or more. Archived
-    /// projects, whose tasks do not launch, and projects whose check is running are skipped. Each
-    /// project has its own command, so a slow check holds up no other.
-    pub(crate) fn check_grilling(&mut self) -> Vec<Cmd> {
+    /// Starts a check of the skills of each project that is due: never checked, checked for another
+    /// repo or Claude config folder, or checked [`SKILL_INTERVAL`] ago or more. Archived projects,
+    /// whose tasks do not launch, and projects whose check is running are skipped. Each project has
+    /// its own command, so a slow check holds up no other.
+    pub(crate) fn check_skills(&mut self) -> Vec<Cmd> {
         let Some(launcher) = self.launcher.clone() else {
             return Vec::new();
         };
         let now = (self.now)().timestamp();
         let mut cmds = Vec::new();
         for p in &self.config {
-            let fresh = |c: &GrillCheck| c.covers(p) && !due(now, c.at, GRILL_INTERVAL);
+            let fresh = |c: &SkillCheck| c.covers(p) && !due(now, c.at, SKILL_INTERVAL);
             if p.archived
-                || self.grill_checking.contains(&p.name)
-                || self.grilling.get(&p.name).is_some_and(fresh)
+                || self.skill_checking.contains(&p.name)
+                || self.skills.get(&p.name).is_some_and(fresh)
             {
                 continue;
             }
-            self.grill_checking.push(p.name.clone());
+            self.skill_checking.push(p.name.clone());
             let (launcher, p) = (launcher.clone(), p.clone());
             cmds.push(Cmd::run(move || {
-                let found = launcher.can_grill(Deadline::after(GRILL_TIMEOUT), &p);
-                let check = GrillCheck {
-                    found: found.map_err(|e| e.to_string()),
+                let (found, err) = launcher.skills(Deadline::after(SKILL_TIMEOUT), &p);
+                let check = SkillCheck {
+                    found,
+                    err: err.map(|e| e.to_string()),
                     at: now,
                     repo: p.repo,
                     claude_config_dir: p.claude_config_dir,
                 };
-                Msg::Grilling(p.name, check)
+                Msg::Skills(p.name, Box::new(check))
             }));
         }
         cmds
     }
 
-    /// Whether g launches the tasks of `p`: the last check found the grilling skill.
-    pub(crate) fn can_grill(&self, p: &Project) -> bool {
-        self.grill_found(p) == Some(&Ok(true))
+    /// Whether the last check of `p` found `skill`. The key that launches with it then works.
+    pub(crate) fn has_skill(&self, p: &Project, skill: Skill) -> bool {
+        self.skill_check(p)
+            .is_some_and(|c| c.found.contains(&skill))
     }
 
-    /// Why maestro does not know whether the agents of `p` have the grilling skill. It is `None`
-    /// when they have none: g then does nothing.
-    fn grill_problem(&self, p: &Project) -> Option<String> {
-        match self.grill_found(p) {
-            Some(Ok(_)) => None,
-            Some(Err(e)) => Some(format!("look for the grilling skill: {e}")),
-            None => Some("still looking for the grilling skill: try g again".into()),
-        }
+    /// Why maestro does not know whether the agents of `p` have `skill`, which the last check did
+    /// not find. It is `None` when they do not have it: its key then does nothing.
+    fn skill_problem(&self, p: &Project, skill: Skill) -> Option<String> {
+        let name = skill.name();
+        let Some(check) = self.skill_check(p) else {
+            return Some(format!(
+                "still looking for the {name} skill: try {} again",
+                skill_key(skill)
+            ));
+        };
+        let err = check.err.as_ref()?;
+        Some(format!("look for the {name} skill: {err}"))
     }
 
-    /// What the last check of `p` found, or `None` before the first one that covers it.
-    fn grill_found(&self, p: &Project) -> Option<&Result<bool, String>> {
-        let check = self.grilling.get(&p.name).filter(|c| c.covers(p));
-        check.map(|c| &c.found)
+    /// The last check of `p`, or `None` before the first one that covers it.
+    fn skill_check(&self, p: &Project) -> Option<&SkillCheck> {
+        self.skills.get(&p.name).filter(|c| c.covers(p))
     }
 
     /// Takes the results of a round of agent checks.

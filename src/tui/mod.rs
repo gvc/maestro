@@ -30,14 +30,14 @@ use std::io::{self, Read};
 use std::process::Command;
 use std::time::Duration;
 
-pub use actions::{AgentCheck, GrillCheck, PrState};
+pub use actions::{AgentCheck, PrState, SkillCheck};
 pub use key::Key;
 pub use model::Model;
 pub use run::run;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::exec::Deadline;
-use crate::launch::{self, Check};
+use crate::launch::{self, Check, Skill};
 use crate::store::{Agent, Draft, Launch, Project, Task};
 use crate::{gh, usage};
 
@@ -63,8 +63,14 @@ impl<T: AsRef<[u8]> + Send + 'static> Input for io::Cursor<T> {}
 /// real one; see its methods for what each does.
 pub trait Launcher: Send + Sync {
     fn launch(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch>;
-    fn can_grill(&self, deadline: Deadline, p: &Project) -> Result<bool>;
-    fn grill(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch>;
+    fn skills(&self, deadline: Deadline, p: &Project) -> (Vec<Skill>, Option<Error>);
+    fn launch_with(
+        &self,
+        deadline: Deadline,
+        p: &Project,
+        id: &str,
+        skill: Skill,
+    ) -> Result<Launch>;
     fn focus(&self, deadline: Deadline, rec: &Launch) -> Result<()>;
     fn check(&self, deadline: Deadline, rec: &Launch) -> Result<Check>;
     fn resume(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch>;
@@ -81,11 +87,17 @@ impl Launcher for launch::Launcher {
     fn launch(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch> {
         self.launch(deadline, p, id)
     }
-    fn can_grill(&self, deadline: Deadline, p: &Project) -> Result<bool> {
-        self.can_grill(deadline, p)
+    fn skills(&self, deadline: Deadline, p: &Project) -> (Vec<Skill>, Option<Error>) {
+        self.skills(deadline, p)
     }
-    fn grill(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch> {
-        self.grill(deadline, p, id)
+    fn launch_with(
+        &self,
+        deadline: Deadline,
+        p: &Project,
+        id: &str,
+        skill: Skill,
+    ) -> Result<Launch> {
+        self.launch_with(deadline, p, id, skill)
     }
     fn focus(&self, deadline: Deadline, rec: &Launch) -> Result<()> {
         self.focus(deadline, rec)
@@ -144,8 +156,8 @@ pub enum Msg {
     Checks(Vec<(model::TaskKey, AgentCheck)>),
     /// The results of one round of PR checks.
     Prs(Vec<(model::TaskKey, PrState)>),
-    /// The result of the grilling check of the project with this name.
-    Grilling(String, GrillCheck),
+    /// The result of the skill check of the project with this name.
+    Skills(String, Box<SkillCheck>),
     /// The spinner timer fired.
     Spin,
     /// The animation timer fired: the animations move one frame on.

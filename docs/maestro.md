@@ -145,6 +145,7 @@ the file a new name.
 | `enter` | todo or backlog task | launch |
 | `enter` | launched task | focus its agent tab, or resume a stopped or sleeping agent |
 | `g` | todo or backlog task of a project with the grilling skill | launch with an agent that grills you before it builds (see Grilling) |
+| `J` | todo or backlog task of a project with the junji skill | launch with an agent that writes a junji plan before it builds (see Junji) |
 | `p` | launched task with a PR | show the PR beside the task list: the summary and the diff (see Pull requests) |
 | `m`, then `y` | open, non-draft PR | squash-merge the PR |
 | `s` | launched in-progress task | put its agent to sleep (see Sleep); asks first when the agent is not ready |
@@ -160,10 +161,11 @@ the file a new name.
 | `q`, `ctrl+c` | anywhere | quit |
 
 The hints row lists only the keys that apply to the selected task or project. When the row is too
-narrow, `↑↓ select` drops out first, then `q quit`, then `/ project`; at 80 columns a todo task's
-row has no `↑↓ select`. `N` and `?` show at the right end of the tabs row. When that row is too
-narrow, `N` drops out first, then `?`, then the names of the views that are not open. At 80 columns
-there is no `N`, and at 60 columns the other views show only their numbers.
+narrow, `↑↓ select` drops out first, then `q quit`, then `/ project`. At 80 columns a todo task's
+row has no `↑↓ select`, and with both `g` and `J` it has no `q quit` either. `N` and `?` show at the
+right end of the tabs row. When that row is too narrow, `N` drops out first, then `?`, then the
+names of the views that are not open. At 80 columns there is no `N`, and at 60 columns the other
+views show only their numbers.
 
 In the task views and the Projects view, each group has a blank line above and below its rows. On a
 screen of fewer than 20 rows the tasks and projects get these lines.
@@ -458,7 +460,7 @@ open web pages with terminal-browser (the default browser without it), keep the 
 out of commits and the PR, run `maestro waiting` before ending a turn with a question for the user,
 tick items with `maestro check`, comment the PR link and a short summary with `maestro comment`, and
 then make the PR's page with `maestro review`.
-A launch with `g` adds the grilling rules (below).
+A launch with `g` adds the grilling rules and a launch with `J` the junji rules (below).
 
 ### Grilling
 
@@ -478,22 +480,46 @@ session, worktree and tab.
    shows the record's first line, and a later launch of the task gets the record in its prompt.
    A reply with changes reopens the decisions they touch.
 
-The rules are fixed text in `src/launch/prompt.rs`. junji's `plan` stays a separate tool: run it
-inside a task when the work needs phases. maestro does not read `.koi/`.
+The rules are fixed text in `src/launch/prompt.rs`.
 
-`g` works only in a project whose agents have a skill named `grilling`. In other projects the hints
-row leaves it out and the key does nothing. `?` always lists it. maestro looks in this order:
+### Junji
 
-1. `.claude/skills/grilling/` in the project's repo.
-2. `skills/grilling/` in the project's Claude config folder: its `claude_config_dir`, else
+`J` launches a todo or backlog task as `enter` does, with the junji rules after the prompt. Use it
+for work that needs phases. The agent plans the task with the junji skill in its tab and stops
+before it builds.
+
+1. The agent runs junji's `begin` and then `plan`, with the task as the source. junji keeps its
+   files in `.koi/run/` of the worktree, and the agent changes nothing else. When `.koi/run/`
+   already holds a plan, the agent asks you how to go on.
+2. junji grills you as part of `plan`. The agent asks in plain text in its tab, runs
+   `maestro waiting` and ends its turn, so the task shows `◆ waiting`.
+3. The agent writes the branch and the limit of one PR into `.koi/run/CONTEXT.md`, because the
+   later windows of a junji run do not see the launch prompt.
+4. When the plan is written, the agent comments a line that sums up the task, the decisions and the
+   path of the plan. It ends its turn and the task shows `✓ ready`.
+5. You start the next stages in the same tab: `/junji refine`, then `/junji next` for each phase.
+
+The rules are fixed text in `src/launch/prompt.rs`. maestro does not read `.koi/`, so it shows no
+phases. junji needs the `koi` command. Without it, the agent asks you to install it.
+
+### Skills that `g` and `J` need
+
+`g` works only in a project whose agents have a skill named `grilling`, and `J` only with a skill
+named `junji`. In other projects the hints row leaves the key out and the key does nothing. `?`
+always lists both. maestro looks for each skill in this order:
+
+1. `.claude/skills/<skill>/` in the project's repo.
+2. `skills/<skill>/` in the project's Claude config folder: its `claude_config_dir`, else
    `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
 3. The plugins that `claude plugin list --json` reports as enabled. It runs in the repo with the
    project's `CLAUDE_CONFIG_DIR`, so a plugin that the repo's settings turn off does not count.
-   maestro reads each plugin's `skills/` folder and the `skills` paths of its `plugin.json`.
+   maestro reads each plugin's `skills/` folder and the `skills` paths of its `plugin.json`. One run
+   answers for both skills, and none is needed when both are in the folders above.
 
 The TUI looks when it starts, when the repo or the Claude config folder of a project changes, and
-every 5 minutes. The first look takes about a second, and `g` appears when it ends. While the first
-look runs, or after a look that failed, the key shows a message that says so.
+every 5 minutes. The first look takes about a second, and `g` and `J` appear when it ends. While the
+first look runs, the keys show a message that says so. After a look that failed, the key of a skill
+that was not found shows the error.
 
 ### Agent state
 
@@ -507,7 +533,7 @@ no settings file. The hook maps each event to a state:
 | ready | moss `✓` | `SessionStart` (startup, resume, clear), `Stop`, `Notification` `idle_prompt` |
 | stopped | `■` | not a hook: the TUI found the agent's Rex pane gone |
 | sleeping | `☾` | not a hook: `s` put the agent to sleep (see Sleep) |
-| launching, resuming | green spinner `⠋` | not a hook: `enter` or `g` started a launch or a resume, and the launcher has not returned yet (see Animations) |
+| launching, resuming | green spinner `⠋` | not a hook: `enter`, `g` or `J` started a launch or a resume, and the launcher has not returned yet (see Animations) |
 | merging | green spinner `⠋` | not a hook: `m` `y` started a merge, and no PR check has seen its outcome yet (see Pull requests) |
 
 `idle_prompt` covers the case where the user interrupts the agent, because `Stop` does not fire
@@ -669,7 +695,7 @@ lights up in the full color.
 | The task becomes | Its badge flies to | By |
 |---|---|---|
 | todo, from backlog | `1 Tasks` | `t`, or a hand edit |
-| in progress, from backlog | `1 Tasks` | `enter` or `g` on a backlog task |
+| in progress, from backlog | `1 Tasks` | `enter`, `g` or `J` on a backlog task |
 | backlog, from todo | `2 Backlog` | `b`, or a hand edit |
 | done | `3 Done` | a merge, `d` `y`, or `maestro done` |
 
@@ -685,7 +711,7 @@ Backlog view. The flight takes 0.25 s. The row then lights up for 0.3 s and fade
 selected row. A task file written outside the TUI shows up at the next refresh without an animation.
 
 A launch takes a few seconds while git fetches `origin` and adds the worktree and Rex opens the tab.
-From the press of `enter` or `g` until the launcher returns, the task's row and its details show a
+From the press of `enter`, `g` or `J` until the launcher returns, the task's row and its details show a
 spinner where the agent state goes: a green braille glyph at 12 frames a second, then `launching`,
 or `resuming` for a stopped agent. The spinner stops when the launcher returns, and the agent's
 first state, usually `● working`, shows when its first hook fires. A failed launch shows its error
@@ -730,7 +756,7 @@ Events play a short effect on top of the animations above:
 
 | Event | Effect |
 |---|---|
-| `enter` or `g` starts a launch or a resume | a strip with words such as `JACK IN` and the task ID, for 1.1 s |
+| `enter`, `g` or `J` starts a launch or a resume | a strip with words such as `JACK IN` and the task ID, for 1.1 s |
 | the launcher returns: the agent started | a strip with words such as `GHOST ONLINE`, and the row lights up in gold |
 | a task becomes done | a strip with words such as `TEARS IN RAIN`, then `MERGED` or `DONE`, and the row breaks up |
 | an agent starts to wait, or gets ready | its row lights up in orange or green |
@@ -897,9 +923,11 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   deletes a review.
 - Grilling has been seen live only up to the agent's first questions, with the task shown as
   `◆ waiting`. No live run has reached a confirmed record or the build that follows it.
-- maestro does not find a grilling skill that a plugin has outside its `skills/` folder when only the
+- The junji rules have been seen live up to the written plan and its comment, with `claude -p` in a
+  scratch repository and not in a Rex tab. No live run has gone on to `refine` and `next`.
+- maestro does not find a skill that a plugin has outside its `skills/` folder when only the
   marketplace entry names the path, and not `plugin.json`. It also ignores `skillOverrides` in
-  Claude Code's settings, so `g` stays when a skill is turned off there.
+  Claude Code's settings, so `g` or `J` stays when its skill is turned off there.
 - The grilling record is a comment, and its build steps stay in it. They are not checklist items
   yet, and the TUI does not show the items of a checklist. The cyber look counts them.
 - The details pane shows the first line of the last comment. The PR comment that comes after the
@@ -1135,6 +1163,11 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   skill does not know: `maestro waiting`, and the record that goes into a comment. The skill only
   decides whether `g` is there. Skills are installed per Claude config, and projects can use
   different configs, so maestro looks for each project.
+- `J` runs the junji skill itself, unlike `g`, because junji's method and its run files are the
+  point. maestro's rules only add what junji does not know: `maestro waiting`, the comment, and the
+  limits of the work rules.
+- `J` stops after the plan. junji keeps its stages apart, and you decide on the plan before any
+  phase runs. `refine` and `next` are typed in the agent's tab, so they need no keys in maestro.
 - `claude plugin list` tells which plugins are enabled. Settings of the user, the repo and the
   organization decide that together, and maestro would have to copy Claude Code's rules to read them
   itself.

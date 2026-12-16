@@ -8,7 +8,7 @@ List                                    Forms
   n          new task or project          ctrl+a ctrl+e  jump to the start, end
   N          new project                  backspace      delete a character
   enter      launch, focus or resume      alt+backspace  delete the word before
-  g          launch, grill first          alt+delete     delete the word after
+  g, J       launch to grill, to plan     alt+delete     delete the word after
   p          show the PR here             enter          create, save or apply
   m          merge the PR                 esc            cancel
   s          put the agent to sleep

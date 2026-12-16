@@ -13,8 +13,9 @@ use super::form::{Form, Kind};
 use super::key::Key;
 use super::projects::project_key;
 use super::theme::{Look, Theme, asleep_look, status_look};
-use super::{AgentCheck, Cmd, GrillCheck, Launcher, Loaded, Msg, PrState, Wrote};
+use super::{AgentCheck, Cmd, Launcher, Loaded, Msg, PrState, SkillCheck, Wrote};
 use crate::error::Error;
+use crate::launch::Skill;
 use crate::store::{Agent, Clock, Config, Launch, Project, Status, Store, Task};
 
 /// How often the TUI re-reads the task store.
@@ -180,10 +181,10 @@ pub struct Model {
     /// The last agent check of each launched task, and the tasks whose check has not returned.
     pub(crate) checks: HashMap<TaskKey, AgentCheck>,
     pub(crate) agent_checking: Vec<TaskKey>,
-    /// The last grilling check of each project, by name, and the projects whose check has not
+    /// The last skill check of each project, by name, and the projects whose check has not
     /// returned.
-    pub(crate) grilling: HashMap<String, GrillCheck>,
-    pub(crate) grill_checking: Vec<String>,
+    pub(crate) skills: HashMap<String, SkillCheck>,
+    pub(crate) skill_checking: Vec<String>,
     /// The last PR check of each launched task, and the tasks whose check has not returned.
     pub(crate) prs: HashMap<TaskKey, PrState>,
     pub(crate) pr_checking: Vec<TaskKey>,
@@ -265,8 +266,8 @@ impl Model {
             spin_timer: false,
             checks: HashMap::new(),
             agent_checking: Vec::new(),
-            grilling: HashMap::new(),
-            grill_checking: Vec::new(),
+            skills: HashMap::new(),
+            skill_checking: Vec::new(),
             prs: HashMap::new(),
             pr_checking: Vec::new(),
             merging: HashMap::new(),
@@ -374,7 +375,7 @@ impl Model {
                     self.apply(*loaded);
                     cmds.extend(self.check_prs());
                     cmds.extend(self.check_agents());
-                    cmds.extend(self.check_grilling());
+                    cmds.extend(self.check_skills());
                     cmds.extend(self.start_cleanups());
                     cmds.extend(self.read_stats());
                     cmds.extend(anim);
@@ -382,9 +383,9 @@ impl Model {
             }
             Msg::Checks(results) => cmds = self.checked(results),
             Msg::Prs(results) => cmds = self.pr_checked(results),
-            Msg::Grilling(project, check) => {
-                self.grill_checking.retain(|p| *p != project);
-                self.grilling.insert(project, check);
+            Msg::Skills(project, check) => {
+                self.skill_checking.retain(|p| *p != project);
+                self.skills.insert(project, *check);
             }
             Msg::Spin => cmds = self.turn(),
             Msg::Frame => cmds.extend(self.advance()),
@@ -545,8 +546,13 @@ impl Model {
             "e" if VIEWS[self.view].projects => self.open_edit_form(),
             "e" => return self.edit_selected(),
             "a" => return self.archive_selected(),
-            "enter" | "g" => {
-                let mut cmds = self.start_selected(key.name == "g");
+            "enter" | "g" | "J" => {
+                let skill = match key.name.as_str() {
+                    "g" => Some(Skill::Grilling),
+                    "J" => Some(Skill::Junji),
+                    _ => None,
+                };
+                let mut cmds = self.start_selected(skill);
                 cmds.extend(self.spin());
                 return cmds;
             }

@@ -11,7 +11,7 @@ use crate::error::{Error, Result};
 use crate::exec::Deadline;
 use crate::gh;
 use crate::launch;
-use crate::launch::Check;
+use crate::launch::{Check, Skill};
 use crate::store::{Cleanup, Launch, PrPane, Project, RexPane, Status, Store};
 use crate::testkit;
 use crate::tui::Launcher;
@@ -24,10 +24,13 @@ use super::*;
 pub(super) struct Calls {
     pub launched: Vec<String>, // project/ID
     pub grilled: Vec<String>,
-    /// The projects without the grilling skill, and the projects asked about.
+    pub planned: Vec<String>,
+    /// The projects without the grilling skill, those with the junji skill, and the projects whose
+    /// skills were looked for.
     pub no_grilling: Vec<String>,
-    pub grill_checks: Vec<String>,
-    pub grill_check_err: Option<String>,
+    pub junji: Vec<String>,
+    pub skill_checks: Vec<String>,
+    pub skill_err: Option<String>,
     pub focused: Vec<String>,
     pub err: Option<String>,
 
@@ -113,16 +116,26 @@ impl Launcher for Fake {
         self.start(&calls.err, p, id)
     }
 
-    fn can_grill(&self, _: Deadline, p: &Project) -> Result<bool> {
+    fn skills(&self, _: Deadline, p: &Project) -> (Vec<Skill>, Option<Error>) {
         let mut calls = self.calls();
-        calls.grill_checks.push(p.name.clone());
-        fail(&calls.grill_check_err)?;
-        Ok(!calls.no_grilling.contains(&p.name))
+        calls.skill_checks.push(p.name.clone());
+        let mut found = Vec::new();
+        if !calls.no_grilling.contains(&p.name) {
+            found.push(Skill::Grilling);
+        }
+        if calls.junji.contains(&p.name) {
+            found.push(Skill::Junji);
+        }
+        (found, fail(&calls.skill_err).err())
     }
 
-    fn grill(&self, _: Deadline, p: &Project, id: &str) -> Result<Launch> {
+    fn launch_with(&self, _: Deadline, p: &Project, id: &str, skill: Skill) -> Result<Launch> {
         let mut calls = self.calls();
-        calls.grilled.push(format!("{}/{id}", p.name));
+        let task = format!("{}/{id}", p.name);
+        match skill {
+            Skill::Grilling => calls.grilled.push(task),
+            Skill::Junji => calls.planned.push(task),
+        }
         self.start(&calls.err, p, id)
     }
 

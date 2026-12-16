@@ -5,7 +5,6 @@ mod anim;
 mod cyber;
 mod done;
 mod golden;
-mod grilling;
 mod help;
 mod input;
 mod keys;
@@ -16,6 +15,7 @@ mod pr;
 mod project;
 mod projects;
 mod recover;
+mod skills;
 mod sleep;
 mod spinner;
 mod stats;
@@ -89,13 +89,14 @@ pub(super) fn fixture() -> (TempDir, Store, Config) {
 /// Gives every project of `m` the grilling skill, as a check at [`fixed_now`] that found it.
 pub(super) fn find_grilling(m: &mut Model) {
     for p in &m.config {
-        let check = GrillCheck {
-            found: Ok(true),
+        let check = SkillCheck {
+            found: vec![Skill::Grilling],
+            err: None,
             at: fixed_now().timestamp(),
             repo: p.repo.clone(),
             claude_config_dir: p.claude_config_dir.clone(),
         };
-        m.grilling.insert(p.name.clone(), check);
+        m.skills.insert(p.name.clone(), check);
     }
 }
 
