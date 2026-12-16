@@ -1,6 +1,6 @@
 // Data for the tests.
 
-import type { Can, Launch, Page, Task } from './types';
+import type { Can, Launch, Look, Page, Task } from './types';
 
 const NOTHING: Can = {
   start: null,
@@ -50,7 +50,7 @@ export function anAgent(): Launch {
   };
 }
 
-export function page(tasks: Task[]): Page {
+export function page(tasks: Task[], look: Look = 'plain'): Page {
   const project = (name: string) => ({
     name,
     prefix: name.toUpperCase(),
@@ -63,5 +63,5 @@ export function page(tasks: Task[]): Page {
     issues: false,
     counts: {},
   });
-  return { error: null, projects: [project('a'), project('b')], tasks };
+  return { error: null, look, projects: [project('a'), project('b')], tasks };
 }

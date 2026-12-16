@@ -1,7 +1,11 @@
 // What the server sends. `src/web/page.rs` has the same types.
 
+export type Look = 'plain' | 'cyber';
+
 export interface Page {
   error: string | null;
+  /** The look that the TUI and the pages of pull requests have too. */
+  look: Look;
   projects: Project[];
   tasks: Task[];
 }

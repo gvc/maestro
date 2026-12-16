@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 
-import type { Project, Task } from './types';
-import { AGENT_GLYPHS, PR_GLYPHS, type Group } from './views';
+import type { Item, Project, Task } from './types';
+import { AGENT_GLYPHS, filled, PR_GLYPHS, type Group } from './views';
 
 interface ListProps<T> {
   label: string;
@@ -12,15 +12,25 @@ interface ListProps<T> {
   /** What the list shows when it has no rows. */
   empty: ReactNode;
   row: (row: T) => ReactNode;
+  /** What fills the blank part below the rows. */
+  children?: ReactNode;
 }
 
 /** The rows of a view under the titles of their groups. The keys of the page move the selection. */
-export function List<T>({ label, groups, idOf, selected, onSelect, empty, row }: ListProps<T>) {
+export function List<T>(props: ListProps<T>) {
+  const { label, groups, idOf, selected, onSelect, empty, row, children } = props;
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     list.current?.querySelector('[aria-selected=true]')?.scrollIntoView?.({ block: 'nearest' });
   }, [selected]);
-  if (groups.length === 0) return <div className="list empty">{empty}</div>;
+  if (groups.length === 0) {
+    return (
+      <div className="list empty">
+        {empty}
+        {children}
+      </div>
+    );
+  }
   return (
     <div
       ref={list}
@@ -30,10 +40,15 @@ export function List<T>({ label, groups, idOf, selected, onSelect, empty, row }:
       tabIndex={0}
       aria-activedescendant={selected ? `row-${selected}` : undefined}
     >
-      {groups.map(({ title, glyph, rows }) => (
+      {groups.map(({ title, japanese, glyph, rows }) => (
         <div key={title} role="group" aria-label={title}>
           <h2 aria-hidden="true">
-            {glyph} {title} <span className="count">{rows.length}</span>
+            <span>
+              {glyph} {title} <span className="count">{rows.length}</span>
+            </span>
+            <span className="japanese" lang="ja">
+              {japanese}
+            </span>
           </h2>
           {rows.map((r) => {
             const id = idOf(r);
@@ -52,6 +67,7 @@ export function List<T>({ label, groups, idOf, selected, onSelect, empty, row }:
           })}
         </div>
       ))}
+      {children}
     </div>
   );
 }
@@ -62,6 +78,7 @@ export function TaskRow({ task }: { task: Task }) {
   return (
     <>
       <span className="id">{task.id}</span>
+      <Gauge items={task.checklist} cells={5} />
       <span className="title">{task.title}</span>
       {pr && (
         <span className={`state ${pr.state}`}>
@@ -76,7 +93,27 @@ export function TaskRow({ task }: { task: Task }) {
 export function AgentState({ agent }: { agent: string }) {
   return (
     <span className={`state ${agent}`}>
-      {AGENT_GLYPHS[agent] ?? '?'} {agent}
+      <span className="glyph">{AGENT_GLYPHS[agent] ?? '?'}</span>{' '}
+      <span className="word">{agent}</span>
+    </span>
+  );
+}
+
+/** How much of a checklist is done. Only the cyber look shows it. */
+export function Gauge({ items, cells }: { items: Item[]; cells: number }) {
+  const all = items.length;
+  if (all === 0) return <span className="gauge" />;
+  const done = items.filter((item) => item.done).length;
+  const full = filled(done, all, cells);
+  return (
+    <span
+      className={done === all ? 'gauge whole' : 'gauge'}
+      role="img"
+      aria-label={`${done} of ${all} done`}
+    >
+      {Array.from({ length: cells }, (_, i) => (
+        <i key={i} className={i < full ? 'full' : undefined} />
+      ))}
     </span>
   );
 }

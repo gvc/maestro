@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 
 import type { Action } from './actions';
-import { AgentState } from './List';
+import { AgentState, Gauge } from './List';
 import { post, taskPath } from './server';
 import type { Project, Task } from './types';
 import { PR_GLYPHS, STATUS_GLYPHS, statusWord } from './views';
@@ -34,6 +34,15 @@ export function Buttons({ actions, busy, onRun }: ButtonsProps) {
   );
 }
 
+/** What a panel shows, in the line at its top. Only the cyber look has the line. */
+export function Caption({ children }: { children: ReactNode }) {
+  return (
+    <p className="caption" aria-hidden="true">
+      <span>{children}</span>
+    </p>
+  );
+}
+
 interface TaskDetailsProps extends ButtonsProps {
   task: Task;
   onError: Report;
@@ -44,6 +53,7 @@ export function TaskDetails({ task, onError, ...buttons }: TaskDetailsProps) {
   const ticked = checklist.filter((item) => item.done).length;
   return (
     <article className="details" aria-label={task.id}>
+      <Caption>{task.id}</Caption>
       <header>
         <p className="meta">
           <span className="id">{task.id}</span>
@@ -72,7 +82,8 @@ export function TaskDetails({ task, onError, ...buttons }: TaskDetailsProps) {
       {checklist.length > 0 && (
         <section>
           <h2>
-            Checklist <span className="count">{`${ticked}/${checklist.length}`}</span>
+            Checklist <span className="count">{`${ticked}/${checklist.length}`}</span>{' '}
+            <Gauge items={checklist} cells={8} />
           </h2>
           <ul className="checklist">
             {checklist.map((item, i) => (
@@ -250,6 +261,7 @@ export function ProjectDetails({ project: p, onEdit, onArchive }: ProjectDetails
   ];
   return (
     <article className="details" aria-label={p.name}>
+      <Caption>{p.prefix}</Caption>
       <header>
         <p className="meta">{p.archived ? '◌ archived' : '● active'}</p>
         <h1>{p.name}</h1>

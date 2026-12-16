@@ -3,28 +3,33 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { App } from './App';
 import { aTask, anAgent, page } from './fixtures';
-import type { Task } from './types';
+import type { Look, Task } from './types';
 
 /** The server: what it sends to the page, and what the page posts. */
-let send: (tasks: Task[]) => void;
+let send: (tasks: Task[], look?: Look) => void;
 let posts: [string, unknown][];
 let answer: () => Response;
+/** The system does not ask for less motion. */
+let moves: boolean;
 
 class Events {
   static CLOSED = 2;
   onmessage?: (e: { data: string }) => void;
   constructor() {
-    send = (tasks) => act(() => this.onmessage?.({ data: JSON.stringify(page(tasks)) }));
+    send = (tasks, look) =>
+      act(() => this.onmessage?.({ data: JSON.stringify(page(tasks, look)) }));
   }
   close() {}
 }
 
 beforeEach(() => {
   posts = [];
+  moves = false;
   answer = () => Response.json(null);
   vi.stubGlobal('EventSource', Events);
-  vi.stubGlobal('matchMedia', () => ({
-    matches: false,
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    // jsdom cannot draw the noise of the cyber look.
+    matches: query.includes('reduced-motion') && !moves,
     addEventListener() {},
     removeEventListener() {},
   }));
@@ -40,7 +45,12 @@ beforeEach(() => {
   localStorage.clear();
   render(<App />);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  Reflect.deleteProperty(document, 'startViewTransition');
+});
 
 const press = (key: string, on: Element = document.body) => fireEvent.keyDown(on, { key });
 const settle = () => act(async () => {});
@@ -153,7 +163,7 @@ test('the open PR merges at the commit that the user reads', async () => {
   press('p');
   await settle();
   const frame = screen.getByTitle('PR #7');
-  expect(frame.getAttribute('src')).toBe('/api/tasks/A-1/pr?mode=dark&head=one');
+  expect(frame.getAttribute('src')).toBe('/api/tasks/A-1/pr?look=plain&mode=dark&head=one');
   send([withHead('two')]);
   expect(screen.getByText('Show them')).toBeTruthy();
   press('m');
@@ -172,4 +182,73 @@ test('the mode follows the system until the user switches it', () => {
   fireEvent.click(screen.getByLabelText('Switch to light mode'));
   expect(dataset.theme).toBe('light');
   expect(localStorage.getItem('maestro.theme')).toBe('light');
+});
+
+test('c asks for the other look, and the page takes the one that the server sends', async () => {
+  const { dataset } = document.documentElement;
+  send([todo('A-1')]);
+  expect(dataset.look).toBe('plain');
+  press('c');
+  await settle();
+  expect(posts).toEqual([['/api/look', { look: 'cyber' }]]);
+  expect(dataset.look).toBe('plain');
+  send([todo('A-1')], 'cyber');
+  expect(dataset.look).toBe('cyber');
+  press('c');
+  await settle();
+  expect(posts[1]).toEqual(['/api/look', { look: 'plain' }]);
+});
+
+test('only the cyber look has words for a launch and for a done task', async () => {
+  const strip = () => document.querySelector('.strip')?.textContent ?? '';
+  const done = (look: Look) => {
+    send([todo('A-1'), aTask('A-2', { status: 'in-progress' })], look);
+    send([todo('A-1'), aTask('A-2', { status: 'done', kept: true })], look);
+  };
+  done('plain');
+  press('Enter');
+  await settle();
+  expect(strip()).toBe('');
+  done('cyber');
+  expect(strip()).toMatch(/A-2 DONE$/);
+  let launched = (_: Response) => {};
+  vi.stubGlobal('fetch', () => new Promise((resolve) => (launched = resolve)));
+  press('Enter');
+  expect(strip()).toMatch(/[A-Z] ?A-1$/);
+  launched(Response.json(null));
+  await settle();
+  expect(strip()).toMatch(/A-1 RUNNING$/);
+});
+
+test('a page that comes during the sweep to another look is the one that stays', () => {
+  moves = true;
+  let draw = () => {};
+  document.startViewTransition = ((update: () => void) => {
+    draw = update;
+    return { ready: Promise.resolve() };
+  }) as typeof document.startViewTransition;
+  send([todo('A-1')]);
+  send([todo('A-1')], 'cyber');
+  send([todo('A-1'), todo('A-2')], 'cyber');
+  act(() => draw());
+  expect(document.querySelectorAll('.item').length).toBe(2);
+  expect(document.documentElement.dataset.look).toBe('cyber');
+});
+
+test('the idle motion runs only while the page has the focus', () => {
+  vi.useFakeTimers();
+  moves = true;
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  const moving = () => [
+    'moving' in document.documentElement.dataset,
+    document.querySelector('.rain') !== null,
+  ];
+  send([]);
+  expect(moving()).toEqual([false, false]);
+  send([], 'cyber');
+  expect(moving()).toEqual([true, true]);
+  focus.mockReturnValue(false);
+  act(() => void vi.advanceTimersByTime(1000));
+  expect(moving()).toEqual([false, false]);
 });
