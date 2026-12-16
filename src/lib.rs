@@ -14,9 +14,11 @@ mod gotime;
 pub mod launch;
 pub mod review;
 pub mod rex;
+mod rules;
 pub mod scena;
 pub mod store;
 #[cfg(test)]
 mod testkit;
 pub mod tui;
 pub mod usage;
+mod watch;

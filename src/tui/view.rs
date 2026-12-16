@@ -12,11 +12,12 @@ use super::cyber::{DETAIL_GAUGE_WIDTH, progress};
 use super::form::{
     EDIT_PREFIX, FORM_LABEL_WIDTH, FORM_VALUE_COL, Kind, PROJECT_NAME, PROJECT_PREFIX, field_width,
 };
-use super::model::{DETAIL_ROWS, ListLine, Model, VIEWS, View, key_of, launchable};
+use super::model::{DETAIL_ROWS, ListLine, Model, VIEWS, View, key_of};
 use super::text::{ELLIPSIS, clean, first_line, fit, line_width, span, truncate_line, width};
 use super::theme::{Look, Theme, pr_look, status_look};
 use crate::gh;
 use crate::launch::Skill;
+use crate::rules::{Delete, launchable};
 use crate::store::{Project, Status, Task, default_prefix};
 
 // The column widths of a task row. The title takes the rest of the line.
@@ -491,7 +492,7 @@ impl Model {
             if self.move_refusal(t).is_none() {
                 keys.push("P move".into());
             }
-            if self.delete_refusal(t).is_none() {
+            if self.facts(t).delete() == Ok(Delete::Task) {
                 keys.push("D delete".into());
             }
             keys.push("e edit".into());

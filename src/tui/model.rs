@@ -7,16 +7,18 @@ use std::time::Duration;
 
 use jiff::ZonedDateTime;
 
-use super::actions::{Merge, Question};
+use super::actions::Question;
 use super::cyber::Cyber;
 use super::form::{Form, Kind};
 use super::key::Key;
 use super::projects::project_key;
 use super::theme::{GITHUB_ICON, ISSUE_ICON, Look, Theme, asleep_look, status_look};
-use super::{AgentCheck, Cmd, Launcher, Loaded, Msg, PrState, SkillCheck, Wrote};
+use super::{Cmd, Launcher, Loaded, Msg, Wrote};
 use crate::error::Error;
 use crate::launch::Skill;
-use crate::store::{Agent, Backend, Clock, Config, Launch, Project, Status, Store, Task};
+use crate::rules;
+use crate::store::{Agent, Clock, Config, Launch, Project, Status, Store, Task};
+use crate::watch::{AgentCheck, Merge, PrState, SkillCheck};
 
 /// How often the TUI re-reads the task store.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
@@ -154,12 +156,6 @@ impl ListLine<'_> {
             ListLine::Project(p) => Some(project_key(&p.name)),
         }
     }
-}
-
-/// Whether task `t` can move to project `p`: an issue stays an issue, and a file stays a file.
-pub(super) fn takes(p: &Project, t: &Task) -> bool {
-    let issues = p.backend == Backend::Github;
-    p.name != t.project && !p.archived && issues == t.issue.is_some()
 }
 
 /// The TUI state. It reads the store on a timer. Writes run in commands and are followed by a
@@ -616,15 +612,8 @@ impl Model {
         let Some(t) = self.selected_task() else {
             return Vec::new();
         };
-        if t.status != from {
-            let word = |s: &Status| status_look(s).word;
-            self.action_err = Some(format!(
-                "{} is {}: only {} tasks move to {}",
-                t.id,
-                word(&t.status),
-                word(&from),
-                word(&to)
-            ));
+        if let Err(refusal) = rules::change_status(t, &from, &to) {
+            self.action_err = Some(refusal);
             return Vec::new();
         }
         let store = self.store.clone();
@@ -755,14 +744,7 @@ impl Model {
     /// Whether done task `t` is inside its project's keep period. A project missing from
     /// `config.yml` keeps its tasks for the default period.
     fn kept(&self, t: &Task) -> bool {
-        let keep = match self.project(&t.project) {
-            Some(p) => p.keep_done(),
-            None => Project::default().keep_done(),
-        };
-        let Some(done) = &t.done else {
-            return false;
-        };
-        (self.now)().timestamp().duration_since(done.timestamp()) < keep
+        rules::kept(t, self.project(&t.project), (self.now)().timestamp())
     }
 
     /// The selectable rows in screen order.
@@ -836,48 +818,9 @@ impl Model {
         self.reselect(0);
     }
 
-    /// Why task `t` cannot move to another project, or `None` when it can: it is todo or backlog,
-    /// not launched, and another project is configured. A launched task's worktree, branch and
-    /// agent belong to its ID, which the move changes.
+    /// Why task `t` cannot move to another project, or `None` when it can.
     pub(crate) fn move_refusal(&self, t: &Task) -> Option<String> {
-        if let Some(refusal) = self.started(t, "change project") {
-            return Some(refusal);
-        }
-        if self.config.iter().any(|p| takes(p, t)) {
-            return None;
-        }
-        let others = |p: &Project| p.name != t.project && !p.archived;
-        Some(match &t.issue {
-            _ if !self.config.iter().any(others) => {
-                "no other project in config.yml: N adds one".into()
-            }
-            Some(_) => "no other project keeps its tasks in GitHub issues".into(),
-            None => "no other project keeps its tasks in files".into(),
-        })
-    }
-
-    /// Why task `t` cannot be deleted, or `None` when it can: it is todo or backlog, and not
-    /// launched.
-    pub(crate) fn delete_refusal(&self, t: &Task) -> Option<String> {
-        self.started(t, "are deleted")
-    }
-
-    /// Why task `t` is not one of the tasks that nobody works on yet. `what` happens only to those.
-    fn started(&self, t: &Task, what: &str) -> Option<String> {
-        let id = &t.id;
-        if !launchable(&t.status) {
-            let word = status_look(&t.status).word;
-            return Some(format!(
-                "{id} is {word}: only todo and backlog tasks {what}"
-            ));
-        }
-        if self.launching.contains(&key_of(t)) {
-            return Some(format!("{id} is launching"));
-        }
-        if self.launches.contains_key(&key_of(t)) {
-            return Some(format!("{id} is launched: only tasks not launched {what}"));
-        }
-        None
+        self.facts(t).change_project(&self.config).err()
     }
 
     pub(crate) fn size(&self) -> (usize, usize) {
@@ -975,8 +918,4 @@ pub(super) fn wrote_result(err: Option<String>) -> Msg {
         err,
         ..Wrote::default()
     }))
-}
-
-pub(crate) fn launchable(s: &Status) -> bool {
-    matches!(s, Status::Todo | Status::Backlog)
 }

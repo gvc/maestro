@@ -11,9 +11,9 @@ use crate::gh;
 use crate::launch::Check;
 use crate::store::{AgentState, Cleanup, Launch, RexPane};
 use crate::testkit;
-use crate::tui::actions::AGENT_INTERVAL;
 use crate::tui::model::TaskKey;
 use crate::tui::theme::MIDORI_DARK;
+use crate::watch::AGENT_INTERVAL;
 
 /// Writes the launch record of task `id` of maestro, with the agent in pane `block:<n>` of tab
 /// `window:<n>`.
@@ -237,7 +237,7 @@ fn test_enter_resumes_a_stopped_agent() {
     assert_eq!(err_line(&p.m), "");
 
     // The PR pane stayed in the old tab: it opens again in the new one, at the next PR check.
-    p.advance(crate::tui::actions::PR_INTERVAL);
+    p.advance(crate::watch::PR_INTERVAL);
     p.poll();
     assert_eq!(f.calls().opened, ["maestro/MAE-2#12", "maestro/MAE-2#12"]);
 

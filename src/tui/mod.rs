@@ -30,10 +30,11 @@ use std::io::{self, Read};
 use std::process::Command;
 use std::time::Duration;
 
-pub use actions::{AgentCheck, PrState, SkillCheck};
 pub use key::Key;
 pub use model::Model;
 pub use run::run;
+
+pub use crate::watch::{AgentCheck, PrState, SkillCheck};
 
 use crate::error::{Error, Result};
 use crate::exec::Deadline;
