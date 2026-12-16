@@ -12,6 +12,7 @@ mod github;
 mod home;
 mod issue;
 mod launch;
+mod lock;
 mod look;
 #[cfg(test)]
 pub(crate) mod memory;
@@ -46,6 +47,7 @@ pub use github::ISSUES_DIR;
 pub use home::{HOME_ENV, home};
 pub(crate) use launch::launched_error;
 pub use launch::{Cleanup, LAUNCHES_DIR, Launch, PrPane, RexPane};
+pub use lock::HomeLock;
 pub use look::{LOOK_FILE, Look};
 pub use project::ProjectEdit;
 pub use review::REVIEWS_DIR;

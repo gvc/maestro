@@ -14,7 +14,7 @@ use super::key::Key;
 use super::projects::project_key;
 use super::theme::{GITHUB_ICON, ISSUE_ICON, Look, Theme, asleep_look, status_look};
 use super::{Cmd, Launcher, Loaded, Msg, Wrote};
-use crate::error::Error;
+use crate::error::{Error, ErrorKind};
 use crate::launch::Skill;
 use crate::rules;
 use crate::store::{Agent, Clock, Config, Launch, Project, Status, Store, Task};
@@ -163,6 +163,9 @@ impl ListLine<'_> {
 pub struct Model {
     pub(crate) store: Store,
     pub(crate) config: Vec<Project>,
+    /// The projects as the last read of `config.yml` had them. The TUI starts with those of the
+    /// first read, so only a later one can change them.
+    config_read: Option<Config>,
     pub(crate) interval: Duration,
     pub(crate) editor: String,
     pub(crate) launcher: Option<Arc<dyn Launcher>>,
@@ -255,6 +258,7 @@ impl Model {
         Model {
             store,
             config: cfg.projects,
+            config_read: None,
             interval: REFRESH_INTERVAL,
             editor: editor.into(),
             launcher,
@@ -323,11 +327,18 @@ impl Model {
             let (tasks, err) = store.list();
             let (agents, agent_err) = store.agents();
             let (launches, launch_err) = store.launches();
-            let errs: Vec<Error> = [err, agent_err, launch_err].into_iter().flatten().collect();
+            let (config, config_err) = match store.config() {
+                Ok(config) => (Some(config), None),
+                Err(err) if err.kind() == ErrorKind::NotExist => (None, None),
+                Err(err) => (None, Some(err)),
+            };
+            let errs = [err, agent_err, launch_err, config_err];
+            let errs: Vec<Error> = errs.into_iter().flatten().collect();
             Msg::Loaded(Box::new(Loaded {
                 tasks,
                 agents,
                 launches,
+                config,
                 err: Error::join(errs).map(|e| e.to_string()),
                 generation,
                 tick,
@@ -505,6 +516,15 @@ impl Model {
     }
 
     fn apply(&mut self, loaded: Loaded) {
+        match (&self.config_read, loaded.config) {
+            (None, config) => self.config_read = Some(config.unwrap_or_default()),
+            // An open form names its project by its place in the config, so a change waits for it.
+            (Some(last), Some(config)) if *last != config && !self.form.open() => {
+                self.set_config(config.projects.clone());
+                self.config_read = Some(config);
+            }
+            _ => {}
+        }
         self.show_agents(&loaded.agents);
         self.tasks = loaded.tasks;
         self.load_err = loaded.err;

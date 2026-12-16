@@ -320,6 +320,9 @@ fn run_tui(
         Err(err) if err.kind() == ErrorKind::NotExist => Config::default(),
         Err(err) => return Err(err),
     };
+    // While it holds, a web server leaves the merged and done tasks to this TUI. A home where files
+    // cannot be locked is no reason not to open.
+    let _open = store.lock_tui();
     let pane = getenv(rex::PANE_ENV);
     // Inside Rex, focus goes to the app that shows the TUI.
     let client = rex::Client {
