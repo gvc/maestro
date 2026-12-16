@@ -12,6 +12,7 @@ const SECTIONS: [string, [string, string][]][] = [
       ['N', 'new project'],
       ['e', 'edit the task or project'],
       ['a', 'archive or restore a project'],
+      ['c', 'cyber look on or off'],
       ['?', 'show or hide the keys'],
     ],
   ],

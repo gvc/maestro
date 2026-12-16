@@ -35,6 +35,8 @@ code, pre, kbd, .id { font-family: var(--mono); font-size: 13px; }
 .muted { color: var(--muted); }
 .count { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .loading { padding: 24px; color: var(--muted); }
+/* Only the cyber look shows these: see cyber/cyber.css. */
+.gauge, .japanese, .caption { display: none; }
 
 button, input, textarea, select {
   border: 1px solid var(--line);

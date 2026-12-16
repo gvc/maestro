@@ -10,7 +10,7 @@ use crate::gotime::format_rfc3339;
 use crate::launch::Skill;
 use crate::review::markdown::to_html_with_links;
 use crate::rules::{self, Delete, Done, Start};
-use crate::store::{self, Backend, Status};
+use crate::store::{self, Backend, Look, Status};
 
 /// The whole page. The server sends it again when it changes.
 #[derive(Serialize)]
@@ -18,6 +18,7 @@ use crate::store::{self, Backend, Status};
 pub(super) struct Page<'a> {
     /// Why a part of the tasks or the projects could not be read.
     error: Option<&'a str>,
+    look: Look,
     projects: Vec<Project<'a>>,
     /// The tasks of the active projects, and the launched ones of the archived projects. Done tasks
     /// are here until their keep period and their cleanup end.
@@ -156,6 +157,7 @@ impl<'a> Page<'a> {
     pub fn new(st: &'a State, now: Timestamp) -> Page<'a> {
         Page {
             error: st.load_err.as_deref(),
+            look: st.look,
             projects: st.config.iter().map(|p| Project::new(st, p)).collect(),
             tasks: st
                 .tasks

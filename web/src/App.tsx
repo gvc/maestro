@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { refusal, taskActions, type Action } from './actions';
+import { drawChange, showLaunch, showNotice, showStarted, showView } from './cyber/effects';
+import { Rain, useMoving } from './cyber/Idle';
 import { Buttons, ProjectDetails, TaskDetails } from './Details';
 import { Help } from './Help';
 import { List, ProjectRow, TaskRow } from './List';
@@ -49,7 +51,7 @@ function usePlace(): [Place, (change: Partial<Place>) => void] {
 }
 
 export function App() {
-  const { page, online } = usePage();
+  const { page, online } = usePage(drawChange);
   if (page) return <Main page={page} online={online} />;
   return <p className="loading">{online ? 'Reading the tasks…' : 'No answer from maestro web.'}</p>;
 }
@@ -68,6 +70,20 @@ function Main({ page, online }: { page: Page; online: boolean }) {
   const filter = useRef<HTMLSelectElement>(null);
 
   const { view } = place;
+  const { look } = page;
+  const cyber = look === 'cyber';
+  const moving = useMoving(cyber);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.look = look;
+  }, [look]);
+  const lastView = useRef(view);
+  useLayoutEffect(() => {
+    if (lastView.current !== view) showView();
+    lastView.current = view;
+  }, [view]);
+  useLayoutEffect(() => {
+    if (notice) showNotice();
+  }, [notice]);
   const active = page.projects.filter((p) => !p.archived);
   const project = active.some((p) => p.name === place.project) ? place.project : '';
   const groups = taskGroups(page, view, project);
@@ -130,9 +146,21 @@ function Main({ page, online }: { page: Page; online: boolean }) {
       else setReading(open ? null : { id: t.id, head: t.launch?.pr?.head ?? '' });
       return;
     }
-    const send = () => void attempt(t.id, () => post(taskPath(t.id, does.post), does.body));
+    const starts = does.post === 'start' && t.can.start !== 'focus';
+    const send = () =>
+      void attempt(t.id, async () => {
+        if (starts) showLaunch(t.id);
+        await post(taskPath(t.id, does.post), does.body);
+        if (starts) showStarted(t.id);
+      });
     if (ask) setDialog({ kind: 'ask', ...ask, onYes: send });
     else send();
+  };
+
+  const switchLook = () => {
+    setNotice('');
+    // The server sends the page again with the new look.
+    post('/api/look', { look: cyber ? 'plain' : 'cyber' }).catch((e) => setNotice(e.message));
   };
 
   const archive = (p: Project) =>
@@ -153,6 +181,7 @@ function Main({ page, online }: { page: Page; online: boolean }) {
     const to = VIEWS.find((v) => v.key === key);
     if (to) show(to.view);
     else if (key === '?') setDialog({ kind: 'help' });
+    else if (key === 'c') switchLook();
     else if (key === '/') filter.current?.focus();
     else if (key === 'Escape') {
       if (open) setReading(null);
@@ -202,6 +231,8 @@ function Main({ page, online }: { page: Page; online: boolean }) {
     return () => window.removeEventListener('keydown', listen);
   }, [listen]);
 
+  const working = page.tasks.filter((t) => t.agent === 'working').length;
+  const rain = cyber && moving && <Rain working={working} />;
   const close = () => setDialog(null);
   const buttons = {
     actions,
@@ -249,6 +280,9 @@ function Main({ page, online }: { page: Page; online: boolean }) {
         <button type="button" onClick={() => press('n')}>
           {view === 'projects' ? 'New project' : 'New task'} <kbd>n</kbd>
         </button>
+        <button type="button" onClick={switchLook} aria-pressed={cyber}>
+          Cyber <kbd>c</kbd>
+        </button>
         <button
           type="button"
           onClick={toggleMode}
@@ -273,7 +307,9 @@ function Main({ page, online }: { page: Page; online: boolean }) {
             onSelect={select}
             empty={<p>No projects. Press n to add one.</p>}
             row={(p) => <ProjectRow project={p} />}
-          />
+          >
+            {rain}
+          </List>
         ) : (
           <List
             label="Tasks"
@@ -283,7 +319,9 @@ function Main({ page, online }: { page: Page; online: boolean }) {
             onSelect={select}
             empty={<p>No tasks here. Press n to make one.</p>}
             row={(t) => <TaskRow task={t} />}
-          />
+          >
+            {rain}
+          </List>
         )}
         {open && task && pr ? (
           <PrPage
@@ -291,6 +329,7 @@ function Main({ page, online }: { page: Page; online: boolean }) {
             task={task}
             pr={pr}
             head={open.head}
+            look={look}
             mode={mode}
             onNewHead={(head) => setReading({ id: task.id, head })}
             onKey={listen}

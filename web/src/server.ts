@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import type { Page } from './types';
 
@@ -37,18 +38,28 @@ export function taskPath(id: string, action: string): string {
 
 const RETRY_MS = 2000;
 
+/** Calls `draw`, which changes the page on screen from `old` to `next`, now or a moment later. */
+type DrawChange = (old: Page, next: Page, draw: () => void) => void;
+
 /** The page as the server sends it, again at each change, and whether the connection is up. */
-export function usePage(): { page: Page | null; online: boolean } {
+export function usePage(drawChange: DrawChange): { page: Page | null; online: boolean } {
   const [page, setPage] = useState<Page | null>(null);
   const [online, setOnline] = useState(true);
   useEffect(() => {
     let events: EventSource;
+    let last: Page | undefined;
     let retry: ReturnType<typeof setTimeout>;
     const connect = () => {
       events = new EventSource('/api/events');
       events.onmessage = (e) => {
-        setPage(JSON.parse(e.data));
+        const next: Page = JSON.parse(e.data);
+        const old = last;
+        last = next;
         setOnline(true);
+        // A later page may come before this one shows.
+        const draw = () => flushSync(() => setPage(last!));
+        if (old) drawChange(old, next, draw);
+        else draw();
       };
       events.onerror = () => {
         setOnline(false);
@@ -61,6 +72,6 @@ export function usePage(): { page: Page | null; online: boolean } {
       clearTimeout(retry);
       events.close();
     };
-  }, []);
+  }, [drawChange]);
   return { page, online };
 }

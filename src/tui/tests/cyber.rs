@@ -744,3 +744,17 @@ fn test_cyber_text_has_contrast() {
         }
     }
 }
+
+/// The web page says the words of the TUI. It has its own copy of them.
+#[test]
+fn test_the_web_page_has_the_same_words() {
+    let web: serde_json::Value =
+        serde_json::from_str(include_str!("../../../web/src/cyber/words.json")).unwrap();
+    let here = serde_json::json!({
+        "launch": LAUNCH_WORDS,
+        "started": STARTED_WORDS,
+        "done": DONE_WORDS,
+        "merged": MERGED_WORDS,
+    });
+    assert_eq!(web, here, "copy the words to web/src/cyber/words.json");
+}

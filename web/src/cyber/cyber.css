@@ -1,0 +1,285 @@
+/* The cyber look, on top of style.css. The page has the same elements in both looks. */
+
+/* More Midori colors of src/tui/theme.rs, light then dark. */
+:root {
+  --faint: light-dark(#767961, #557461);
+  --cool: light-dark(#2c628a, #4fd2e6);
+  --orange: light-dark(#95460e, #ff9440);
+  --earth: light-dark(#874f35, #d4775c);
+  --neon: light-dark(#1c6941, #3dff6e);
+  --chip: light-dark(#6fcf5a, #3dff6e);
+}
+
+:root[data-look='cyber'] {
+  --line: light-dark(#89a3b0, #255c61);
+  --selection: light-dark(#d4dbc4, #152f21);
+  --shade: color-mix(in srgb, var(--cool) 12%, var(--page));
+  /* A faint line every 4 pixels, as on a tube. */
+  --scan: repeating-linear-gradient(
+    0deg,
+    color-mix(in srgb, var(--cool) 7%, transparent) 0 1px,
+    transparent 1px 4px
+  );
+  /* The line of the frame that holds a title: its height, and where the line is in it. */
+  --band: 28px;
+  --edge: 2px;
+  --sides: linear-gradient(transparent calc(var(--band) / 2 - 1px), var(--line) 0) 1;
+
+  body { font: 14px/1.5 var(--mono); }
+  .prose { font: 15px/1.5 ui-sans-serif, system-ui, sans-serif; }
+  ::selection { background: var(--tab); color: var(--on-tab); }
+  :focus-visible { outline-color: var(--cool); }
+  a, h2, .help h3 { color: var(--cool); }
+  h1 { font-size: 20px; }
+  h2, .help h3 { font-size: 13px; text-transform: uppercase; }
+
+  /* The controls. */
+  button, input, textarea, select, .prose pre, dialog { border-radius: 0; }
+  button, select { background: none; }
+  select option { background: var(--page); }
+  input, textarea { background: color-mix(in srgb, var(--cool) 6%, var(--page)); }
+  button:hover:not(:disabled), select:hover { border-color: var(--cool); background: var(--shade); }
+  button.primary, button[aria-pressed='true'] {
+    border-color: var(--tab);
+    background: var(--tab);
+    color: var(--on-tab);
+  }
+  button.primary { box-shadow: inset 3px 0 var(--chip), inset -3px 0 var(--chip); font-weight: 700; }
+  button.primary:hover:not(:disabled) { border-color: var(--chip); background: var(--tab); }
+  kbd { color: var(--cool); }
+  :is(button.primary, button[aria-pressed='true']) kbd { color: inherit; }
+  input[type='checkbox'] {
+    display: grid;
+    place-content: center;
+    padding: 0;
+    border-color: var(--cool);
+    background: none;
+    color: var(--page);
+    font: 700 12px/1 var(--mono);
+    appearance: none;
+  }
+  input[type='checkbox']:checked { background: var(--cool); }
+  input[type='checkbox']:checked::before { content: '✓'; }
+  .check input { top: 0; align-self: start; margin-top: 3px; }
+
+  /* The tabs. */
+  .bar { gap: 8px; border-bottom: 0; background: var(--scan); }
+  .bar strong { color: var(--neon); text-transform: uppercase; }
+  .bar nav button { color: var(--muted); text-transform: uppercase; }
+  .bar nav button[aria-current] {
+    box-shadow: inset 3px 0 var(--chip), inset -3px 0 var(--chip);
+    color: var(--on-tab);
+    font-weight: 700;
+  }
+
+  /* One frame around the list and the details. Its top is the first title of each. */
+  main {
+    position: relative;
+    margin: 4px 16px 18px;
+    border: solid;
+    border-width: 0 var(--edge) var(--edge);
+    border-image: var(--sides);
+  }
+  .list {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    border-right: solid var(--edge);
+    border-image: var(--sides);
+    scroll-padding-top: var(--band);
+    container: list / inline-size;
+  }
+  .list > * { flex: none; }
+  .list [role='group'] + [role='group'] { margin-top: 0; }
+  .list [role='group'] { padding-bottom: 12px; }
+  .list.empty { padding: 0; }
+  .list.empty > p { margin-top: var(--band); padding: 12px 20px; text-transform: uppercase; }
+  .list h2, .caption {
+    display: flex;
+    justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    height: var(--band);
+    padding: 0 12px;
+    background: linear-gradient(var(--line) 0 0) center / 100% var(--edge) no-repeat, var(--page);
+    color: var(--cool);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: var(--band);
+  }
+  .list h2 { margin-bottom: 8px; }
+  :is(.list h2, .caption) > span { padding: 0 8px; background: var(--page); }
+  .list h2 .count { margin-left: 2px; color: var(--ink-2); }
+
+  .rain { flex: 1 1 0; width: 100%; min-height: 0; color: var(--green); font: 14px var(--mono); }
+
+  /* The rows. */
+  .item { gap: 12px; padding: 3px 16px 3px 12px; border-radius: 0; }
+  .item::before { content: ''; flex: none; width: 1ch; color: var(--neon); }
+  .item[aria-selected='true']::before { content: '►'; }
+  .item:hover:not([aria-selected='true']) { background: var(--shade); }
+  .item[aria-selected='true'] .title { font-weight: 700; }
+  .list:focus-visible .item[aria-selected='true'] { outline: 1px solid var(--cool); outline-offset: -1px; }
+  .id, .item[aria-selected='true'] .id { color: var(--cool); }
+  .id, .state { line-height: 21px; }
+  .state, .word { color: var(--ink); }
+  .state { white-space: nowrap; }
+  .item .state:has(.glyph) { width: 11ch; }
+  .working .glyph { color: var(--gold); }
+  .ready .glyph { color: var(--moss); }
+  .waiting :is(.glyph, .word) { color: var(--orange); }
+  .stopped .glyph { color: var(--earth); }
+  :is(.launching, .resuming, .merging) .glyph { color: var(--cool); }
+
+  .gauge { display: inline-flex; flex: none; align-items: center; gap: 2px; }
+  .item .gauge { width: 48px; height: 21px; }
+  .list:not(:has(.gauge i)) .gauge { display: none; }
+  .gauge i { width: 8px; height: 8px; background: var(--line); transform: skewX(-18deg); }
+  .gauge .full { background: var(--cool); }
+  .gauge.whole .full { background: var(--moss); }
+
+  /* The gauges are the first to go when the titles need the room. */
+  @container list (max-width: 480px) {
+    .item .gauge { display: none; }
+  }
+  @container list (max-width: 400px) {
+    .item { flex-wrap: wrap; row-gap: 0; }
+    .item .title { order: 1; flex: 1 0 100%; padding-left: calc(1ch + 12px); }
+  }
+
+  /* The details. */
+  :is(.details, .pr-page) { margin-bottom: 9px; } /* the mark in the bottom line needs it */
+  .details { padding: 0 24px 32px; }
+  .details > * { max-width: 720px; }
+  .details > .caption { flex: none; max-width: none; margin: 0 -24px -4px; }
+  .details > header {
+    padding: 12px 30px 14px 16px;
+    border-left: 4px solid var(--chip);
+    background: var(--scan), var(--surface);
+    clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 0 100%);
+  }
+  .details > header .id { display: none; } /* the line above has it */
+  .meta { font-size: 12px; }
+  .facts { border: 1px solid var(--line); border-radius: 0; background: none; font-size: 13px; }
+  .facts dt { color: var(--cool); }
+  .details h2 .gauge { margin-left: 6px; }
+  .comment { padding: 0 14px 10px; border: 1px solid var(--line); border-radius: 0; background: none; }
+  .comment .meta { margin: 0 -14px 10px; padding: 4px 14px; background: var(--shade); }
+  .comment .meta > :first-child { color: var(--cool); }
+  .comment .prose pre { background: var(--surface); }
+
+  .pr-page > .caption { flex: none; padding: 0 12px; }
+  .pr-page > header { padding: 6px 16px 12px; }
+
+  .status p { margin-top: -6px; padding: 0 18px 10px; border-top: 0; color: var(--red); font-weight: 700; }
+  .status p::before { content: '▲ '; }
+
+  dialog { padding: 0 24px 20px; border: var(--edge) solid var(--line); }
+  dialog::backdrop { background: var(--scan), rgb(0 0 0 / 55%); }
+  dialog h2 {
+    margin: 0 -24px 16px;
+    padding: 6px 24px;
+    background: var(--shade);
+    color: var(--cool);
+    font-size: 14px;
+  }
+  dialog :is(input, textarea, select) { font-size: 14px; }
+  .help dt { width: 12ch; }
+
+  @media (max-width: 800px) {
+    main { margin: 4px 8px 18px; }
+    .list { border: 0; }
+    .bar nav button { padding: 4px 7px; white-space: nowrap; }
+    .bar nav button kbd { margin-right: 0; }
+  }
+
+  /* The Japanese repeats the English word next to it. Only the dark mode has it. */
+  &[data-theme='dark'] {
+    .list h2 .japanese { display: block; color: var(--faint); font-weight: 400; }
+    /* "Cyberbrain", the word of Ghost in the Shell. */
+    main::before {
+      content: '電脳';
+      position: absolute;
+      right: 16px;
+      bottom: -11px;
+      z-index: 2;
+      padding: 0 8px;
+      background: var(--page);
+      color: var(--faint);
+      font-size: 13px;
+      line-height: 20px;
+    }
+  }
+
+  /* What moves while nothing happens. */
+  &[data-moving] {
+    .working .glyph { animation: breathe 2.6s ease-in-out infinite; }
+    .waiting .glyph { animation: blink 1.2s steps(1) infinite; }
+    .working .word {
+      background: linear-gradient(90deg, var(--ink) 40%, var(--gold) 50%, var(--ink) 60%) 100% 0 / 400% 100%;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: shimmer 2.6s linear infinite;
+    }
+    main::after {
+      content: '';
+      position: absolute;
+      inset: auto 0 calc(-1 * var(--edge));
+      height: var(--edge);
+      background: linear-gradient(90deg, transparent, light-dark(var(--cool), var(--neon)), transparent) no-repeat;
+      background-size: 120px 100%;
+      animation: light 7s linear infinite;
+    }
+  }
+}
+
+@keyframes breathe { 50% { opacity: 0.4; } }
+@keyframes blink { 50% { opacity: 0.45; } }
+@keyframes shimmer { to { background-position: 0 0; } }
+/* The light runs in the last 1.5 of its 7 seconds. */
+@keyframes light {
+  0%, 78.5% { background-position: -120px 0; }
+  100% { background-position: calc(100% + 120px) 0; }
+}
+
+/* The effects of events: see effects.ts. */
+.noise { position: fixed; inset: 0; z-index: 4; width: 100%; height: 100%; pointer-events: none; }
+[data-noise], [data-noise] * { -webkit-text-fill-color: transparent !important; }
+[data-noise] ::before { -webkit-text-fill-color: currentcolor !important; }
+
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 3ch;
+  position: fixed;
+  z-index: 3;
+  padding: 16px 12px;
+  border: solid var(--tone);
+  border-width: 8px 0;
+  background: color-mix(in srgb, var(--tone) 22%, var(--page));
+  font: 700 15px/1.5 var(--mono);
+  pointer-events: none;
+  transform: translateY(-50%);
+  animation: open 110ms linear, open 110ms linear 990ms reverse forwards;
+}
+[data-theme='dark'] .strip strong { color: var(--tone); }
+@keyframes open { from { clip-path: inset(0 50%); } to { clip-path: inset(0); } }
+
+/* The sweep from one look to the other. The gap between the two looks shows a bright line. */
+::view-transition { background: var(--chip); }
+::view-transition-old(root) { animation: sweep-old 450ms linear both; mix-blend-mode: normal; }
+::view-transition-new(root) { animation: sweep-new 450ms linear both; mix-blend-mode: normal; }
+@keyframes sweep-old {
+  from { clip-path: inset(6px 0 0); }
+  to { clip-path: inset(calc(100% + 6px) 0 0); }
+}
+@keyframes sweep-new {
+  from { clip-path: inset(0 0 100%); }
+  to { clip-path: inset(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .strip { animation: none; }
+}

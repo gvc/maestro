@@ -73,6 +73,7 @@ fn failed(verb: &str, id: &str) -> impl Fn(Error) -> Failure {
 /// The last read of the store, the last checks, and what runs now.
 pub(super) struct State {
     pub store: Store,
+    pub look: Look,
     pub config: Vec<Project>,
     pub tasks: Vec<Task>,
     pub agents: HashMap<Key, Agent>,
@@ -101,6 +102,7 @@ impl State {
     fn new(store: Store) -> State {
         State {
             store,
+            look: Look::default(),
             config: Vec::new(),
             tasks: Vec::new(),
             agents: HashMap::new(),
@@ -273,10 +275,12 @@ impl Board {
         let (tasks, err) = store.list();
         let (agents, agents_err) = store.agents();
         let (launches, launches_err) = store.launches();
+        let look = store.look().unwrap_or_default();
         errs.extend([err, agents_err, launches_err].into_iter().flatten());
 
         let mut st = self.state();
         st.load_err = Error::join(errs).map(|e| e.to_string());
+        st.look = look;
         st.tasks = tasks;
         st.agents = agents
             .into_iter()
@@ -557,14 +561,22 @@ impl Board {
         Ok(())
     }
 
-    /// Returns the HTML page of the task's PR, in the dark or the light mode.
-    pub fn pr_page(&self, id: &str, dark: bool) -> Outcome<String> {
+    /// Saves the look of maestro, which every open web page takes.
+    pub fn set_look(&self, look: Look) -> Outcome {
+        let store = self.state().store.clone();
+        let saved = store.set_look(look);
+        self.refresh();
+        saved.map_err(|err| Failure::Failed(format!("save the look: {err}")))
+    }
+
+    /// Returns the HTML page of the task's PR in `look`, in the dark or the light mode.
+    pub fn pr_page(&self, id: &str, look: Look, dark: bool) -> Outcome<String> {
         let (k, rec, pr, page) = {
             let st = self.state();
             let t = st.task(id)?;
             let (rec, pr) = st.facts(t).pr().map_err(Failure::Refused)?;
             let k = key_of(t);
-            let current = |page: &&String| review::is_current(page, pr, &t.comments, Look::Plain);
+            let current = |page: &&String| review::is_current(page, pr, &t.comments, look);
             let page = st.pages.get(&k).filter(current).cloned();
             (k, rec.clone(), pr.clone(), page)
         };
@@ -574,7 +586,7 @@ impl Board {
                 let deadline = Deadline::after(SHOW_TIMEOUT);
                 let page = self
                     .launcher
-                    .pr_page(deadline, &rec, &pr)
+                    .pr_page(deadline, &rec, &pr, look)
                     .map_err(failed("PR of", id))?;
                 self.state().pages.insert(k, page.clone());
                 page

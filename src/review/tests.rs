@@ -413,9 +413,13 @@ fn a_page_takes_the_mode_it_is_given() {
         body: "@media (prefers-color-scheme: light)".into(),
         ..gh::Detail::default()
     };
-    let page = page(&pr, &[], Ok(""), Look::Plain);
-    let dark = in_mode(&page, true);
-    assert!(dark.contains("@media not all {") && !dark.contains("@media all {"));
-    assert!(in_mode(&page, false).contains("@media all {"));
-    assert!(dark.contains("<p>@media (prefers-color-scheme: light)</p>"));
+    // The cyber look has light colors of its own.
+    for (look, styles) in [(Look::Plain, 1), (Look::Cyber, 2)] {
+        let page = page(&pr, &[], Ok(""), look);
+        let dark = in_mode(&page, true);
+        assert_eq!(dark.matches("@media not all {").count(), styles, "{look:?}");
+        let light = in_mode(&page, false);
+        assert_eq!(light.matches("@media all {").count(), styles, "{look:?}");
+        assert!(dark.contains("<p>@media (prefers-color-scheme: light)</p>"));
+    }
 }

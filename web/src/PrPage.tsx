@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { Link } from './Details';
+import { Caption, Link } from './Details';
 import { request, taskPath } from './server';
 import type { Mode } from './theme';
-import type { Pr, Task } from './types';
+import type { Look, Pr, Task } from './types';
 
 interface PrPageProps {
   task: Task;
   pr: Pr;
   /** The commit that the page shows. */
   head: string;
+  look: Look;
   mode: Mode;
   onNewHead: (head: string) => void;
   /** The keys of the page work in the frame too. It must stay the same function. */
@@ -21,8 +22,8 @@ interface PrPageProps {
 
 /** The page of the pull request, in place of the details of its task. */
 export function PrPage(props: PrPageProps) {
-  const { task, pr, head, mode, onNewHead, onKey, onClose, children } = props;
-  const address = `${taskPath(task.id, 'pr')}?mode=${mode}&head=${head}`;
+  const { task, pr, head, look, mode, onNewHead, onKey, onClose, children } = props;
+  const address = `${taskPath(task.id, 'pr')}?look=${look}&mode=${mode}&head=${head}`;
   const [ready, setReady] = useState('');
   const [error, setError] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
@@ -41,6 +42,9 @@ export function PrPage(props: PrPageProps) {
   }, [address]);
   return (
     <article className="pr-page" aria-label={`Pull request of ${task.id}`}>
+      <Caption>
+        {task.id} · PR #{pr.number}
+      </Caption>
       <header>
         <div className="buttons">
           <button type="button" onClick={onClose}>

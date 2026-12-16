@@ -388,16 +388,17 @@ can: then Show in Rex goes to the Rex app that shows that pane, as `enter` does 
 - A task has the actions of the TUI as buttons, and the keys of the TUI work too. `?` lists them.
   A key that does nothing for the task now says why.
 - Show in Rex selects the agent's tab and brings the Rex app to the front.
-- `p` shows the PR in place of the task, with a link to GitHub. It is the page of the TUI's `p`,
-  always in the plain look. `m` merges the commit that this page shows: after a newer push, maestro
-  refuses until you read the new page.
+- `p` shows the PR in place of the task, with a link to GitHub. It is the page of the TUI's `p`. `m`
+  merges the commit that this page shows: after a newer push, maestro refuses until you read the new
+  page.
 - `n` and `e` open a form with the title, the description and the checklist. A click on a checklist
   item ticks it, and the field under the comments adds one. When an agent changed a field that you
   edited, the save fails and the form keeps your text. You can then read the new text and replace
   it with yours.
 - The page follows the dark or light mode of the system. The button at the top right switches it,
   and the browser remembers the choice.
-- The page has no Stats view, no cyber look and no terminal.
+- `c`, or the Cyber button, turns the cyber look on and off (see Cyber look).
+- The page has no Stats view and no terminal.
 
 The TUI and the server can run at the same time. While a TUI is open, the TUI marks merged tasks
 done, cleans them up and opens the PR pane beside an agent. While none is open, the server does the
@@ -850,7 +851,7 @@ same time spin in step.
 ### Cyber look
 
 `c` turns on a second look and turns it off again. The plain look is the default. maestro keeps the
-choice in `~/.maestro/look`, for the next start and for the PR pages.
+choice in `~/.maestro/look`, for the next start, the web page and the PR pages.
 
 ```
 ▌1 TASKS▐  2 BACKLOG   3 DONE   4 STATS   / all projects   N new project  ? keys
@@ -900,8 +901,8 @@ three lines, the strip takes one.
 The words of a strip come from William Gibson's books, *Ghost in the Shell* and *Blade Runner*.
 maestro picks them at random, and never the same ones twice in a row. `I'M THE MATRIX, CASE` and
 `ONE WITH THE NET` show only for a merged PR. To change the words, edit `LAUNCH_WORDS`,
-`STARTED_WORDS`, `DONE_WORDS` and `MERGED_WORDS` in `src/tui/cyber.rs`. Each text can have up to 20
-columns.
+`STARTED_WORDS`, `DONE_WORDS` and `MERGED_WORDS` in `src/tui/cyber.rs`, then copy them to
+`web/src/cyber/words.json`. A test compares the two. Each text can have up to 20 columns.
 
 While maestro has focus, the screen also moves when nothing happens. The glyph of a working agent
 pulses and that of a waiting one blinks. A light runs along the bottom edge every 7 seconds, and a
@@ -917,6 +918,19 @@ are single sounds with no meaning, and on a light terminal they are hex digits.
 
 The PR page has the look too, with a gauge of new and deleted lines for each file. The diff looks
 the same in both. After `c`, the next `p` makes the page once more.
+
+The web page has the frame, the gauges, the colors, the idle motion and the effects in the table
+above, with the same words. A few things differ:
+
+- The frame goes around the list and the details, which are side by side. The title of a group stays
+  at the top while you scroll through its tasks.
+- `c` in the TUI also changes the web page, within about a second. `c` on the web page does not
+  change an open TUI, which takes the saved look at its next start.
+- The strip for a launch or a resume shows only on the page where you started it.
+- The gauges leave a list that is narrower than 480 pixels. Under 400 pixels, each title gets a line
+  of its own.
+- When the system asks for less motion, the page keeps only the strip and the light of a row. It has
+  no idle motion then.
 
 ### Recovery
 
@@ -973,7 +987,8 @@ Total                       31    2.5k    1.4M         4.3M        148M    154M 
 
 The TUI uses Midori, the theme in `~/code/dotfiles` (`midori/midori.toml`). maestro cannot read
 that file, so `src/tui/theme.rs` holds copies of the colors it uses. `src/review/page.css` and
-`web/src/style.css` have copies for the PR page and the web page.
+`web/src/style.css` have copies for the PR page and the web page, and the `cyber.css` of each adds
+those of the cyber look.
 
 | Role | Midori token | Dark | Light |
 |---|---|---|---|
@@ -1017,8 +1032,8 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   the tab background (7.5:1 dark, 5.2:1 light), and the badge text on the badge background (14.0:1
   dark, 6.2:1 light), in flight too (5.6:1 dark, 7.3:1 light). The text colors of the cyber look
   pass it on the page and on its selected row. Contrast on other backgrounds is not checked.
-- To change a color, change `midori.toml` first (see `midori/MIDORI.md`), then `theme.rs` and this
-  table.
+- To change a color, change `midori.toml` first (see `midori/MIDORI.md`), then `theme.rs`, the style
+  sheets and this table.
 
 ### Known gaps
 
@@ -1304,6 +1319,11 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   views and key help also shows in the cyber ones.
 - The look is a file of its own and not a key of `config.yml`. You edit `config.yml` by hand, and a
   key press should not rewrite it.
+- The TUI, the web page and the PR pages share one look. The dark or light mode of the web page stays
+  in the browser, because it follows the system of the device.
+- The web page has the same elements in both looks, and `web/src/cyber/cyber.css` makes the
+  difference. `web/src/cyber/effects.ts` draws the effects of events over the page, outside React, so
+  a change of the page never waits for an effect.
 - A change of the selected task plays no effect. With `j` held down, the details would be noise.
 - The cyber PR page leaves the diff alone, because you merge on what it shows. scena's tastes guide
   an agent that writes a page. maestro writes this page itself, so it has its own style sheet,

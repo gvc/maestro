@@ -1,9 +1,10 @@
 import { expect, test } from 'vitest';
 
 import { refusal, taskActions } from './actions';
+import { changes } from './cyber/effects';
 import { taskEdit } from './TaskForms';
 import { aTask, anAgent, page } from './fixtures';
-import { rowAt, taskGroups } from './views';
+import { filled, rowAt, taskGroups } from './views';
 
 const keys = (...args: Parameters<typeof taskActions>) => taskActions(...args).map((a) => a.key);
 
@@ -91,4 +92,47 @@ test('an edit has only the fields that the user changed', () => {
   expect(taskEdit(start, start, now)).toEqual({});
   expect(taskEdit(start, mine, start)).toEqual({ description: { from: 'Old', to: 'Mine' } });
   expect(taskEdit(start, mine, now)).toEqual({ description: { from: 'By the agent', to: 'Mine' } });
+});
+
+test('the changes of a page that have an effect', () => {
+  const agent = (id: string, state: string | null) =>
+    aTask(id, { status: 'in-progress', agent: state });
+  const merged = {
+    ...anAgent(),
+    pr: { number: 7, title: 'Fix', url: 'u', state: 'merged', head: 'a' },
+  };
+  const old = [
+    agent('A-1', 'working'),
+    agent('A-2', 'working'),
+    agent('A-3', 'ready'),
+    agent('A-4', 'launching'),
+    agent('A-5', null),
+    agent('A-6', 'merging'),
+    agent('A-7', 'ready'),
+    aTask('A-8', { status: 'done' }),
+  ];
+  const next = [
+    agent('A-1', 'waiting'),
+    agent('A-2', 'ready'),
+    agent('A-3', 'working'),
+    // The start of an agent has an effect of its own.
+    agent('A-4', 'ready'),
+    agent('A-5', 'ready'),
+    aTask('A-6', { status: 'done', launch: merged }),
+    aTask('A-7', { status: 'done' }),
+    aTask('A-8', { status: 'done' }),
+    // The page shows it for the first time.
+    agent('A-9', 'waiting'),
+  ];
+  expect(changes(page(old), page(next))).toEqual([
+    { what: 'waiting', id: 'A-1' },
+    { what: 'ready', id: 'A-2' },
+    { what: 'done', id: 'A-6', merged: true },
+    { what: 'done', id: 'A-7', merged: false },
+  ]);
+});
+
+test('a gauge is full or empty only when all or none is done', () => {
+  const cells = [0, 1, 5, 19, 20].map((done) => filled(done, 20, 5));
+  expect(cells).toEqual([0, 1, 1, 4, 5]);
 });

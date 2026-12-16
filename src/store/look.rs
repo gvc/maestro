@@ -1,7 +1,9 @@
-//! The look the user chose for the TUI and the review pages: plain, or cyber.
+//! The look the user chose for the TUI, the web page and the review pages: plain, or cyber.
 
 use std::fs;
 use std::io;
+
+use serde::{Deserialize, Serialize};
 
 use super::{DirLock, Store, create_dir_all, write_atomic};
 use crate::error::{Error, Result};
@@ -10,8 +12,9 @@ use crate::error::{Error, Result};
 /// key of `config.yml`, which the user edits.
 pub const LOOK_FILE: &str = "look";
 
-/// How maestro draws the TUI and the review pages.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// How maestro draws the TUI, the web page and the review pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Look {
     #[default]
     Plain,
@@ -40,7 +43,7 @@ impl Store {
         }
     }
 
-    /// Saves `look` for the next start of the TUI and the next review page.
+    /// Saves `look` for the next start of the TUI, the web page and the next review page.
     pub fn set_look(&self, look: Look) -> Result<()> {
         create_dir_all(&self.home)?;
         let _lock = DirLock::new(&self.home)?;

@@ -18,7 +18,7 @@ use tokio_stream::wrappers::WatchStream;
 use super::board::{Board, Failure, Outcome};
 use super::{assets, guard};
 use crate::launch::Skill;
-use crate::store::{Change, ChecklistItem, Project, ProjectEdit, Status, TaskEdit};
+use crate::store::{Change, ChecklistItem, Look, Project, ProjectEdit, Status, TaskEdit};
 
 type Shared = State<Arc<Board>>;
 
@@ -39,6 +39,7 @@ pub(super) fn router(board: Arc<Board>, port: u16) -> Router {
         .route("/api/tasks/{id}/cleanup", post(clean_up))
         .route("/api/tasks/{id}/discard", post(discard))
         .route("/api/tasks/{id}/delete", post(delete))
+        .route("/api/look", post(set_look))
         .route("/api/projects", post(add_project))
         .route("/api/projects/{name}/edit", post(edit_project))
         .fallback(get(asset))
@@ -265,14 +266,26 @@ async fn sleep(State(board): Shared, Path(id): Path<String>, Json(how): Json<Sle
 }
 
 #[derive(Deserialize)]
-struct Mode {
+struct NewLook {
+    look: Look,
+}
+
+async fn set_look(State(board): Shared, Json(new): Json<NewLook>) -> Response {
+    run(board, move |board| board.set_look(new.look)).await
+}
+
+/// How the browser shows the page of a PR.
+#[derive(Deserialize)]
+struct Shown {
+    #[serde(default)]
+    look: Look,
     #[serde(default)]
     mode: String,
 }
 
 /// The page of the PR, for a frame. It runs no script and loads nothing.
-async fn pr(State(board): Shared, Path(id): Path<String>, Query(q): Query<Mode>) -> Response {
-    let page = spawn_blocking(move || board.pr_page(&id, q.mode != "light")).await;
+async fn pr(State(board): Shared, Path(id): Path<String>, Query(q): Query<Shown>) -> Response {
+    let page = spawn_blocking(move || board.pr_page(&id, q.look, q.mode != "light")).await;
     match page {
         Ok(Ok(html)) => {
             let headers = [

@@ -125,12 +125,18 @@ pub fn page(pr: &gh::Detail, comments: &[Comment], diff: Result<&str, &str>, loo
 /// Where the page takes its light colors: when the system is light.
 const LIGHT_QUERY: &str = "@media (prefers-color-scheme: light)";
 
-/// Returns `page`, in the plain look, with its dark or its light colors, whatever the system has.
+/// Returns `page` with its dark or its light colors, whatever the system has.
 pub fn in_mode(page: &str, dark: bool) -> String {
     let query = if dark { "@media not all" } else { "@media all" };
     // The style comes before any text of the pull request but the title, which holds no tag.
-    match page.split_once("<style>") {
-        Some((head, rest)) => format!("{head}<style>{}", rest.replacen(LIGHT_QUERY, query, 1)),
+    let style = page
+        .split_once("<style>")
+        .and_then(|(head, rest)| Some((head, rest.split_once("</style>")?)));
+    match style {
+        Some((head, (style, rest))) => {
+            let style = style.replace(LIGHT_QUERY, query);
+            format!("{head}<style>{style}</style>{rest}")
+        }
         None => page.into(),
     }
 }

@@ -14,9 +14,13 @@ export const VIEWS: { view: View; title: string; key: string }[] = [
 
 export interface Group<T> {
   title: string;
+  /** The title in Japanese, which the cyber look shows too. */
+  japanese: string;
   glyph: string;
   rows: T[];
 }
+
+const DONE = { title: 'Done', japanese: '完了', glyph: '✓' };
 
 /** The groups of `view` that have tasks, of `project` alone unless it is empty. */
 export function taskGroups(page: Page, view: View, project: string): Group<Task>[] {
@@ -27,26 +31,27 @@ export function taskGroups(page: Page, view: View, project: string): Group<Task>
   if (view === 'tasks') {
     const started = having('in-progress');
     groups = [
-      { title: 'In progress', glyph: '◐', rows: started.filter((t) => !asleep(t)) },
-      { title: 'Sleeping', glyph: '☾', rows: started.filter(asleep) },
-      { title: 'Todo', glyph: '○', rows: having('todo') },
+      { title: 'In progress', japanese: '進行中', glyph: '◐', rows: started.filter((t) => !asleep(t)) },
+      { title: 'Sleeping', japanese: '睡眠中', glyph: '☾', rows: started.filter(asleep) },
+      { title: 'Todo', japanese: '未着手', glyph: '○', rows: having('todo') },
       // Its cleanup has not ended.
-      { title: 'Done', glyph: '✓', rows: having('done').filter((t) => t.launch) },
+      { ...DONE, rows: having('done').filter((t) => t.launch) },
     ];
   } else if (view === 'backlog') {
-    groups = [{ title: 'Backlog', glyph: '◌', rows: having('backlog') }];
+    groups = [{ title: 'Backlog', japanese: '保留', glyph: '◌', rows: having('backlog') }];
   } else if (view === 'done') {
     const time = (t: Task) => Date.parse(t.done ?? '') || 0;
     const kept = having('done').filter((t) => t.kept);
-    groups = [{ title: 'Done', glyph: '✓', rows: kept.sort((a, b) => time(b) - time(a)) }];
+    groups = [{ ...DONE, rows: kept.sort((a, b) => time(b) - time(a)) }];
   }
   return groups.filter((g) => g.rows.length > 0);
 }
 
 export function projectGroups(page: Page): Group<Project>[] {
+  const having = (archived: boolean) => page.projects.filter((p) => p.archived === archived);
   return [
-    { title: 'Active', glyph: '●', rows: page.projects.filter((p) => !p.archived) },
-    { title: 'Archived', glyph: '◌', rows: page.projects.filter((p) => p.archived) },
+    { title: 'Active', japanese: '稼働中', glyph: '●', rows: having(false) },
+    { title: 'Archived', japanese: '保管中', glyph: '◌', rows: having(true) },
   ].filter((g) => g.rows.length > 0);
 }
 
@@ -88,4 +93,12 @@ export function rowAt(ids: string[], selected: string, lastIndex: number): numbe
 
 export function statusWord(status: string): string {
   return status === 'in-progress' ? 'in progress' : status;
+}
+
+/** How many of `cells` a gauge fills: all of them only when everything is done, and none only when
+ * nothing is. */
+export function filled(done: number, all: number, cells: number): number {
+  if (done === 0) return 0;
+  if (done === all) return cells;
+  return Math.min(Math.max(Math.round((done * cells) / all), 1), cells - 1);
 }
