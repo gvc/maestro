@@ -730,9 +730,9 @@ Events play a short effect on top of the animations above:
 
 | Event | Effect |
 |---|---|
-| `enter` or `g` starts a launch or a resume | a strip with `JACK IN!!` and the task ID, for 1.1 s |
-| the launcher returns: the agent started | a strip with `BATTLE ROUTINE, SET!`, and the row lights up in gold |
-| a task becomes done | a strip with `JACK OUT` and `MERGED` or `DONE`, and the row breaks up |
+| `enter` or `g` starts a launch or a resume | a strip with words such as `JACK IN` and the task ID, for 1.1 s |
+| the launcher returns: the agent started | a strip with words such as `GHOST ONLINE`, and the row lights up in gold |
+| a task becomes done | a strip with words such as `TEARS IN RAIN`, then `MERGED` or `DONE`, and the row breaks up |
 | an agent starts to wait, or gets ready | its row lights up in orange or green |
 | an error shows | the error line is noise for 0.4 s |
 | another view opens | its text comes out of noise in 0.2 s |
@@ -741,6 +741,12 @@ Events play a short effect on top of the animations above:
 The strip lies over the middle of the groups in the open view, so it covers up to three rows while it
 shows. The first heading stays in sight. On a screen that is too small for three lines, the strip
 takes one.
+
+The words of a strip come from William Gibson's books, *Ghost in the Shell* and *Blade Runner*.
+maestro picks them at random, and never the same ones twice in a row. `I'M THE MATRIX, CASE` and
+`ONE WITH THE NET` show only for a merged PR. To change the words, edit `LAUNCH_WORDS`,
+`STARTED_WORDS`, `DONE_WORDS` and `MERGED_WORDS` in `src/tui/cyber.rs`. Each text can have up to 20
+columns.
 
 While maestro has focus, the screen also moves when nothing happens. The glyph of a working agent
 pulses and that of a waiting one blinks. A light runs along the bottom edge every 7 seconds, and a

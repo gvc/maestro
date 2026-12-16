@@ -1,6 +1,7 @@
 //! The cyber look, which `c` turns on and off. It shows the facts of the plain look and the
 //! progress of the checklists, with a frame, idle motion and effects. At rest it follows *Ghost in
-//! the Shell*, and an event plays a short effect in the manner of *Mega Man Battle Network*.
+//! the Shell*. An event plays a short effect, with words from there, from the books of William
+//! Gibson or from *Blade Runner*.
 //!
 //! Two timers move it. The effects of events run on the frame timer of the [animations](super::anim)
 //! and end on their own. The idle motion has a slow timer, which stops while another window has
@@ -8,6 +9,7 @@
 
 mod draw;
 
+use std::hash::{BuildHasher, RandomState};
 use std::time::Duration;
 
 use ratatui::buffer::Buffer;
@@ -37,6 +39,74 @@ const LIGHT_STEP: u64 = 33;
 const LIGHT_PERIOD: u64 = 7000;
 const LIGHT_RUN: u64 = 1500;
 
+/// What the strip of a launch or a resume can say. The agent does not run yet, so the words only
+/// announce it. No text here or below is wider than 20 columns, so that it fits next to the ID on a
+/// narrow screen.
+pub(crate) const LAUNCH_WORDS: &[&str] = &[
+    // Gibson.
+    "JACK IN",
+    "TRODES ON",
+    "PUNCH DECK",
+    "BOOT THE ONO-SENDAI",
+    "SLOT THE ICEBREAKER",
+    "WAKE THE CONSTRUCT",
+    "LEAVE THE MEAT",
+    "LEAVING CHIBA CITY",
+    // Ghost in the Shell.
+    "DIVE INTO THE NET",
+    "BOOT THE CYBERBRAIN",
+    "WAKE THE TACHIKOMA",
+    "SECTION 9, MOVE OUT",
+    // Blade Runner.
+    "BEGIN VOIGHT-KAMPFF",
+    "WAKE THE NEXUS-6",
+    "ENHANCE 224 TO 176",
+    "NEW LIFE OFF-WORLD",
+];
+/// What the strip of an agent that started can say.
+pub(crate) const STARTED_WORDS: &[&str] = &[
+    // Gibson.
+    "STRAYLIGHT RUN",
+    "THROUGH THE ICE",
+    "ICEBREAKER RUNNING",
+    "KUANG ELEVEN LIVE",
+    "CONSTRUCT ONLINE",
+    "SIMSTIM LINK OPEN",
+    "WINTERMUTE IS AWAKE",
+    "BODILESS EXULTATION",
+    // Ghost in the Shell.
+    "GHOST ONLINE",
+    "GHOST IN THE SHELL",
+    "STAND ALONE COMPLEX",
+    "TACHIKOMA DEPLOYED",
+    // Blade Runner.
+    "CELLS INTERLINKED",
+    "NEXUS-6 ACTIVE",
+    "SPINNER IN THE AIR",
+    "C-BEAMS GLITTER",
+];
+/// What the strip of a done task can say.
+pub(crate) const DONE_WORDS: &[&str] = &[
+    // Gibson.
+    "JACK OUT",
+    "ICE BROKEN",
+    "CLEAN RUN",
+    "PAID IN NEW YEN",
+    "CHROME IS BURNED",
+    "BACK TO THE SPRAWL",
+    // Ghost in the Shell.
+    "THE NET IS VAST",
+    "SECTION 9 OUT",
+    "THE SHELL IS EMPTY",
+    // Blade Runner.
+    "TEARS IN RAIN",
+    "REPLICANT RETIRED",
+    "UNICORN FOLDED",
+];
+/// What it can also say when the PR of the task is merged. *Neuromancer* and *Ghost in the Shell*
+/// both end with a merge.
+pub(crate) const MERGED_WORDS: &[&str] = &["I'M THE MATRIX, CASE", "ONE WITH THE NET"];
+
 /// The state of the cyber look.
 pub(crate) struct Cyber {
     pub on: bool,
@@ -48,6 +118,30 @@ pub(crate) struct Cyber {
     timer: bool,
     /// What the last events still show.
     pub effects: Vec<Effect>,
+    launch_words: Words,
+    started_words: Words,
+    done_words: Words,
+}
+
+/// The words that the strip of an event said last.
+#[derive(Default)]
+struct Words(&'static str);
+
+impl Words {
+    /// Picks some of `lists` at random, but never the same twice in a row. The lists hold at least
+    /// two together.
+    fn pick(&mut self, lists: &[&[&'static str]]) -> &'static str {
+        let mut words = lists.concat();
+        words.retain(|w| *w != self.0);
+        self.0 = words[random(words.len())];
+        self.0
+    }
+}
+
+/// A random number from 0 up to `end`.
+fn random(end: usize) -> usize {
+    // A fresh RandomState is randomly keyed: its hash of nothing is a random number.
+    (RandomState::new().hash_one(()) % end as u64) as usize
 }
 
 /// An effect and the frame it is at.
@@ -118,6 +212,9 @@ impl Cyber {
             clock: 0,
             timer: false,
             effects: Vec::new(),
+            launch_words: Words::default(),
+            started_words: Words::default(),
+            done_words: Words::default(),
         }
     }
 
@@ -278,18 +375,20 @@ impl Model {
 
     /// Shows that task `k` launches, or that its agent resumes.
     pub(super) fn show_launch(&mut self, k: &TaskKey) {
+        let words = self.cyber.launch_words.pick(&[LAUNCH_WORDS]);
         self.cyber.play(Kind::Strip {
-            words: "JACK IN!!",
-            about: format!("{}.EXE", k.id),
+            words,
+            about: k.id.clone(),
             tone: Tone::Cool,
         });
     }
 
     /// Shows that the agent of task `k` started.
     pub(super) fn show_started(&mut self, k: &TaskKey) {
+        let words = self.cyber.started_words.pick(&[STARTED_WORDS]);
         self.cyber.play(Kind::Strip {
-            words: "BATTLE ROUTINE, SET!",
-            about: format!("{} EXECUTE", k.id),
+            words,
+            about: format!("{} RUNNING", k.id),
             tone: Tone::Gold,
         });
         self.flash(k, Tone::Gold);
@@ -312,9 +411,14 @@ impl Model {
         }
         let pr = self.prs.get(k).and_then(|s| s.pr.as_ref());
         let merged = pr.is_some_and(|pr| pr.state == gh::STATE_MERGED);
-        let word = if merged { "MERGED" } else { "DONE" };
+        let (word, lists): (_, &[_]) = if merged {
+            ("MERGED", &[DONE_WORDS, MERGED_WORDS])
+        } else {
+            ("DONE", &[DONE_WORDS])
+        };
+        let words = self.cyber.done_words.pick(lists);
         self.cyber.play(Kind::Strip {
-            words: "JACK OUT",
+            words,
             about: format!("{} {word}", k.id),
             tone: Tone::Moss,
         });
