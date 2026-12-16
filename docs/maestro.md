@@ -738,9 +738,9 @@ Events play a short effect on top of the animations above:
 | another view opens | its text comes out of noise in 0.2 s |
 | `c` | the new look sweeps over the old one in 0.45 s |
 
-The strip lies over the middle of the groups in the open view, so it covers up to three rows while it
-shows. The first heading stays in sight. On a screen that is too small for three lines, the strip
-takes one.
+The strip lies in the middle of the list, between the top of the frame and the line above the
+details. In a long list it covers up to three rows while it shows. On a screen that is too small for
+three lines, the strip takes one.
 
 The words of a strip come from William Gibson's books, *Ghost in the Shell* and *Blade Runner*.
 maestro picks them at random, and never the same ones twice in a row. `I'M THE MATRIX, CASE` and

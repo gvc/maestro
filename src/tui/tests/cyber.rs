@@ -499,10 +499,19 @@ fn test_a_launch_jacks_in_and_its_agent_starts() {
     assert!(effects.any(|e| matches!(e.kind, Kind::Glitch)));
 }
 
-/// The strip keeps to the groups, however many blank lines a tall screen has below them.
+/// The strip has as many lines above it, up to the top of the frame, as below it, down to the
+/// details, however many tasks there are.
 #[test]
-fn test_the_strip_lies_over_the_middle_of_the_groups() {
-    for (tasks, first) in [(0, 3), (1, 3), (3, 3), (10, 7), (80, 31)] {
+fn test_the_strip_lies_in_the_middle_of_the_list() {
+    for (tasks, height) in [
+        (0, 69),
+        (1, 69),
+        (3, 69),
+        (10, 69),
+        (80, 69),
+        (3, 24),
+        (80, 25),
+    ] {
         for (view, status) in [("1", Status::InProgress), ("2", Status::Backlog)] {
             let (_dir, s) = new_store();
             for _ in 0..tasks {
@@ -512,7 +521,7 @@ fn test_the_strip_lies_over_the_middle_of_the_groups() {
             let cfg = Config {
                 projects: vec![maestro()],
             };
-            let mut m = open(&s, &cfg, 120, 69);
+            let mut m = open(&s, &cfg, 120, height);
             press(&mut m, &[view]);
             finish(&mut m);
             m.show_launch(&mae("MAE-1"));
@@ -522,7 +531,12 @@ fn test_the_strip_lies_over_the_middle_of_the_groups() {
             }
             let lines = screen(&m);
             let y = index_of(&lines, &format!("{words}   MAE-1 "));
-            assert_eq!(y - 1, first, "view {view}, {tasks} tasks: {lines:#?}");
+            let details = lines.iter().position(|l| l.starts_with('┣')).unwrap();
+            let (above, below) = (y - 1 - 3, details - (y + 2));
+            assert!(
+                below == above || below == above + 1,
+                "view {view}, {tasks} tasks, {height} lines: {above} above, {below} below: {lines:#?}"
+            );
             assert!(lines[2].starts_with("┏━ "), "{:?}", lines[2]);
         }
     }
