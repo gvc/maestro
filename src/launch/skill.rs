@@ -1,4 +1,4 @@
-//! Finds out whether the agents of a project have a skill.
+//! Finds out which skills the agents of a project have.
 
 use std::fs;
 use std::path::Path;
@@ -13,8 +13,26 @@ use crate::exec::{self, Deadline};
 use crate::gojson::or_default;
 use crate::store::Project;
 
-/// The skill that a launch with [`Launcher::grill`] is offered for.
-const GRILL_SKILL: &str = "grilling";
+/// A skill that maestro offers a launch of its own for (see [`Launcher::launch_with`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Skill {
+    /// The agent grills the user before it builds.
+    Grilling,
+    /// The agent plans the task with junji before it builds.
+    Junji,
+}
+
+impl Skill {
+    pub const ALL: [Skill; 2] = [Skill::Grilling, Skill::Junji];
+
+    /// The name of the skill, which is also the name of its folder.
+    pub fn name(self) -> &'static str {
+        match self {
+            Skill::Grilling => "grilling",
+            Skill::Junji => "junji",
+        }
+    }
+}
 
 /// A folder with this file is a skill, named as the folder.
 const SKILL_FILE: &str = "SKILL.md";
@@ -34,39 +52,39 @@ struct Plugin {
 }
 
 impl Launcher {
-    /// Reports whether the agents of project `p` have the grilling skill, from any source: the
-    /// project's Claude config folder, its repository or a plugin that is enabled there.
-    pub fn can_grill(&self, deadline: Deadline, p: &Project) -> Result<bool> {
-        self.has_skill(deadline, p, GRILL_SKILL)
-    }
-
-    fn has_skill(&self, deadline: Deadline, p: &Project, name: &str) -> Result<bool> {
+    /// Returns which skills of [`Skill`] the agents of project `p` have, from any source: the
+    /// project's Claude config folder, its repository or a plugin that is enabled there. With an
+    /// error, the plugins are not known, and the agents may have more skills than the returned ones.
+    pub fn skills(&self, deadline: Deadline, p: &Project) -> (Vec<Skill>, Option<Error>) {
         let config = Path::new(if p.claude_config_dir.is_empty() {
             &self.claude_dir
         } else {
             &p.claude_config_dir
         });
-        if is_skill(
-            &Path::new(&p.repo)
-                .join(".claude")
-                .join(SKILLS_DIR)
-                .join(name),
-        ) {
-            return Ok(true);
-        }
+        let mut dirs = vec![Path::new(&p.repo).join(".claude").join(SKILLS_DIR)];
         // claude makes a config folder that is missing, and a look must not leave one behind.
-        if !config.is_dir() {
-            return Ok(false);
+        let has_config = config.is_dir();
+        if has_config {
+            dirs.push(config.join(SKILLS_DIR));
         }
-        if is_skill(&config.join(SKILLS_DIR).join(name)) {
-            return Ok(true);
+        let (mut found, missing): (Vec<Skill>, Vec<Skill>) = Skill::ALL
+            .into_iter()
+            .partition(|skill| dirs.iter().any(|dir| is_skill(&dir.join(skill.name()))));
+        if missing.is_empty() || !has_config {
+            return (found, None);
         }
-        let plugins = self.plugins(deadline, p)?;
-        Ok(plugins.iter().any(|plugin| {
-            plugin.enabled
-                && !plugin.install_path.is_empty()
-                && plugin_has_skill(Path::new(&plugin.install_path), name)
-        }))
+        let plugins = match self.plugins(deadline, p) {
+            Ok(plugins) => plugins,
+            Err(e) => return (found, Some(e)),
+        };
+        found.extend(missing.into_iter().filter(|skill| {
+            plugins.iter().any(|plugin| {
+                plugin.enabled
+                    && !plugin.install_path.is_empty()
+                    && plugin_has_skill(Path::new(&plugin.install_path), skill.name())
+            })
+        }));
+        (found, None)
     }
 
     /// Returns the plugins of the agents of `p`. claude itself lists them, because settings of the

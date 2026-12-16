@@ -1,4 +1,4 @@
-//! The look for the grilling skill in the Claude config folder, the repository and the plugins.
+//! The look for skills in the Claude config folder, the repository and the plugins.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use serde_json::json;
 
 use super::*;
+use crate::launch::Skill;
 
 /// A claude that lists the plugins in `plugins.json` of its config folder, notes its working
 /// directory there, and fails when the file is missing.
@@ -61,8 +62,15 @@ impl Skills {
         root
     }
 
+    /// The skills of the project's agents, from a look that did not fail.
+    fn found(&self) -> Vec<Skill> {
+        let (found, err) = self.e.launcher.skills(CTX, &self.e.project);
+        assert!(err.is_none(), "{err:?}");
+        found
+    }
+
     fn can_grill(&self) -> bool {
-        self.e.launcher.can_grill(CTX, &self.e.project).unwrap()
+        self.found().contains(&Skill::Grilling)
     }
 
     /// The working directory of each run of claude.
@@ -93,18 +101,38 @@ fn finds_the_skill_in_the_config_folder_of_the_project() {
 fn finds_the_skill_in_the_repository() {
     let s = Skills::new();
     add_skill(&Path::new(&s.e.project.repo).join(".claude/skills/grilling"));
-    assert!(s.can_grill());
-    assert!(s.runs().is_empty(), "claude ran for a skill on disk");
+    assert_eq!(s.found(), [Skill::Grilling]);
+    assert_eq!(s.runs().len(), 1, "claude did not run for the other skill");
+
+    add_skill(&s.config.path().join("skills/junji"));
+    assert_eq!(s.found(), Skill::ALL);
+    assert_eq!(s.runs().len(), 1, "claude ran with every skill on disk");
+}
+
+#[test]
+fn one_plugin_list_finds_every_skill() {
+    let s = Skills::new();
+    let grilling = s.plugin("grilling", "skills/grilling", json!(null));
+    let junji = s.plugin("junji", "skills/junji", json!(null));
+    s.list(&[(&junji, true), (&grilling, true)]);
+    assert_eq!(s.found(), Skill::ALL);
+    assert_eq!(s.runs().len(), 1);
+    s.list(&[(&junji, true), (&grilling, false)]);
+    assert_eq!(s.found(), [Skill::Junji]);
 }
 
 #[test]
 fn a_project_without_a_config_folder_uses_the_default_one() {
     let mut s = Skills::new();
-    add_skill(&s.config.path().join("skills/grilling"));
+    // With every skill on disk, the fake claude does not run: it needs `CLAUDE_CONFIG_DIR`, which
+    // only the folder of a project sets.
+    for skill in Skill::ALL {
+        add_skill(&s.config.path().join("skills").join(skill.name()));
+    }
     s.e.project.claude_config_dir.clear();
-    assert!(!s.can_grill(), "no config folder is known");
+    assert_eq!(s.found(), [], "no config folder is known");
     s.e.launcher.claude_dir = s.config.path().to_str().unwrap().into();
-    assert!(s.can_grill());
+    assert_eq!(s.found(), Skill::ALL);
 
     // The folder of the project wins over the default one.
     let other = tempfile::tempdir().unwrap();
@@ -147,9 +175,11 @@ fn follows_the_skill_paths_of_a_plugin_manifest() {
 #[test]
 fn a_failed_plugin_list_is_an_error() {
     let s = Skills::new();
+    add_skill(&s.config.path().join("skills/junji"));
     let err = || {
-        let found = s.e.launcher.can_grill(CTX, &s.e.project);
-        found.unwrap_err().to_string()
+        let (found, err) = s.e.launcher.skills(CTX, &s.e.project);
+        assert_eq!(found, [Skill::Junji], "the skill on disk is lost");
+        err.unwrap().to_string()
     };
     fs::write(s.config.path().join("plugins.json"), "no JSON").unwrap();
     assert!(

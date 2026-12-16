@@ -14,8 +14,9 @@ use std::sync::Mutex;
 use jiff::ZonedDateTime;
 
 pub use name::{WORKTREES_DIR, branch_name, tab_label, worktree_path};
-pub use prompt::{grill_rules, prompt};
+pub use prompt::{grill_rules, junji_rules, prompt};
 pub use recover::Check;
+pub use skill::Skill;
 
 use crate::claude;
 use crate::error::{Error, Result, quote};
@@ -100,16 +101,29 @@ impl Launcher {
     /// error is [`ErrorKind::Launched`](crate::error::ErrorKind::Launched). When Rex fails to
     /// open the tab, the record is removed and the worktree kept, so a new launch reuses it.
     pub fn launch(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch> {
-        self.start(deadline, p, id, false)
+        self.start(deadline, p, id, None)
     }
 
-    /// Launches the task as [`Launcher::launch`] does, with [`grill_rules`] after the prompt: its
-    /// agent grills the user about the task before it builds.
-    pub fn grill(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch> {
-        self.start(deadline, p, id, true)
+    /// Launches the task as [`Launcher::launch`] does, with the rules of `skill` after the prompt.
+    /// With [`grill_rules`] its agent grills the user about the task before it builds. With
+    /// [`junji_rules`] it plans the task with junji, and the user starts the build.
+    pub fn launch_with(
+        &self,
+        deadline: Deadline,
+        p: &Project,
+        id: &str,
+        skill: Skill,
+    ) -> Result<Launch> {
+        self.start(deadline, p, id, Some(skill))
     }
 
-    fn start(&self, deadline: Deadline, p: &Project, id: &str, grill: bool) -> Result<Launch> {
+    fn start(
+        &self,
+        deadline: Deadline,
+        p: &Project,
+        id: &str,
+        skill: Option<Skill>,
+    ) -> Result<Launch> {
         let t = self.store.get(id)?;
         if t.project != p.name {
             return Err(Error::other(format!(
@@ -145,8 +159,10 @@ impl Launcher {
         self.store.create_launch(&rec)?;
 
         let mut text = prompt(&t, &branch, &self.maestro);
-        if grill {
-            text.push_str(&grill_rules(id, &self.maestro));
+        match skill {
+            Some(Skill::Grilling) => text.push_str(&grill_rules(id, &self.maestro)),
+            Some(Skill::Junji) => text.push_str(&junji_rules(id, &self.maestro)),
+            None => {}
         }
         let mut args = vec![claude, "--session-id".into(), session];
         args.extend(agent_args);

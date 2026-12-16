@@ -16,6 +16,7 @@ use super::model::{DETAIL_ROWS, ListLine, Model, VIEWS, View, key_of, launchable
 use super::text::{ELLIPSIS, clean, first_line, fit, line_width, span, truncate_line, width};
 use super::theme::{Look, Theme, pr_look, status_look};
 use crate::gh;
+use crate::launch::Skill;
 use crate::store::{Project, Status, Task, default_prefix};
 
 // The column widths of a task row. The title takes the rest of the line.
@@ -430,8 +431,12 @@ impl Model {
                 None if launched => keys.push("enter focus".into()),
                 None if launchable(&t.status) => {
                     keys.push("enter launch".into());
-                    if self.project(&t.project).is_some_and(|p| self.can_grill(p)) {
+                    let project = self.project(&t.project);
+                    if project.is_some_and(|p| self.has_skill(p, Skill::Grilling)) {
                         keys.push("g grill".into());
+                    }
+                    if project.is_some_and(|p| self.has_skill(p, Skill::Junji)) {
+                        keys.push("J junji".into());
                     }
                 }
                 None => {}
