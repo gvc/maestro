@@ -73,7 +73,20 @@ pub struct ChecklistItem {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Comment {
     pub time: ZonedDateTime,
+    /// The GitHub login of another person who wrote it. Empty for the user and their agents.
+    pub author: String,
     pub text: String,
+}
+
+/// The GitHub issue that holds a task.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IssueRef {
+    pub number: i64,
+    pub url: String,
+    /// The user wrote the issue.
+    pub mine: bool,
+    /// The issue is in the repository of the project, where a pull request can close it.
+    pub in_repo: bool,
 }
 
 /// A task, as its back-end holds it.
@@ -91,6 +104,8 @@ pub struct Task {
     pub description: String,
     pub checklist: Vec<ChecklistItem>,
     pub comments: Vec<Comment>,
+    /// The issue that the task is. `None` for a task in a file.
+    pub issue: Option<IssueRef>,
     /// The file content the task was parsed from. Empty when its back-end has no file for it.
     pub raw: Vec<u8>,
 }
@@ -110,7 +125,11 @@ impl Task {
 pub(crate) const CHECKLIST_HEADING: &str = "## Checklist";
 pub(crate) const COMMENTS_HEADING: &str = "## Comments";
 
-/// Reports whether `id` has the form PREFIX-N, as in MAE-12 (Go `^([A-Z][A-Z0-9]*)-([1-9][0-9]*)$`).
+/// Ends the ID of an issue whose number a task file of the project has already, as in MAE-12G.
+pub(super) const ISSUE_SUFFIX: char = 'G';
+
+/// Reports whether `id` has the form PREFIX-N, as in MAE-12, or that form with [`ISSUE_SUFFIX`]
+/// (`^([A-Z][A-Z0-9]*)-([1-9][0-9]*)G?$`).
 pub fn valid_id(id: &str) -> bool {
     split_id(id).is_some()
 }
@@ -118,6 +137,7 @@ pub fn valid_id(id: &str) -> bool {
 /// Splits a valid ID into its prefix and its number's digits.
 pub(crate) fn split_id(id: &str) -> Option<(&str, &str)> {
     let (prefix, number) = id.split_once('-')?;
+    let number = number.strip_suffix(ISSUE_SUFFIX).unwrap_or(number);
     let prefix_ok = prefix
         .as_bytes()
         .first()
@@ -165,6 +185,7 @@ pub fn parse(id: &str, data: &[u8]) -> Result<Task> {
         description: String::new(),
         checklist: Vec::new(),
         comments: Vec::new(),
+        issue: None,
         raw: data.to_vec(),
     };
     parse_body(&mut task, &data[body_start..]);
@@ -256,6 +277,7 @@ fn parse_body(task: &mut Task, body: &[u8]) {
         if let Some((time, lines)) = current.take() {
             comments.push(Comment {
                 time,
+                author: String::new(),
                 text: trimmed(&lines.join(&b'\n')),
             });
         }

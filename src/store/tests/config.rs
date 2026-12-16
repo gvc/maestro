@@ -173,3 +173,26 @@ fn the_backend_key_takes_only_known_back_ends() {
         "{err}"
     );
 }
+
+#[test]
+fn the_issues_repo_belongs_to_the_github_back_end() {
+    let config = |keys: &str| {
+        let data = format!("projects:\n  a:\n    repo: /a\n{keys}");
+        parse_config(data.as_bytes(), "").map_err(|e| e.to_string())
+    };
+    let cfg = config("    backend: github\n").unwrap();
+    assert_eq!(cfg.projects[0].backend, Backend::Github);
+    assert_eq!(cfg.projects[0].issues_repo, "");
+    let cfg = config("    backend: github\n    issues_repo: gvc/my.tasks\n").unwrap();
+    assert_eq!(cfg.projects[0].issues_repo, "gvc/my.tasks");
+
+    let err = config("    issues_repo: gvc/tasks\n").unwrap_err();
+    assert_eq!(err, r#"project "a": issues_repo needs backend: github"#);
+    for repo in ["tasks", "gvc/", "/tasks", "gvc/a/b", "-x/a", "gvc/a b"] {
+        let err = config(&format!("    backend: github\n    issues_repo: {repo}\n")).unwrap_err();
+        assert!(
+            err.contains("must have the form OWNER/REPO"),
+            "{repo}: {err}"
+        );
+    }
+}

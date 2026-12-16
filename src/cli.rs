@@ -336,7 +336,7 @@ fn run_tui(
         return tui::run(model, stdin, stdout);
     }
     rex::report_app(stdout, REX_ICON)?;
-    let ran = tui::run(model, stdin, stdout);
+    let ran = tui::run(model.in_rex(), stdin, stdout);
     let _ = rex::clear_status(stdout);
     ran
 }

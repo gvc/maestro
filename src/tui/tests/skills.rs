@@ -29,7 +29,7 @@ fn g_shows_only_in_projects_with_the_grilling_skill() {
     press(&mut p.m, &["down"]); // MAE-1, todo
     assert_eq!(
         hints(&p.m),
-        "/ project  ↑↓ select  n new  enter launch  b backlog  P move  e edit  q quit"
+        "/ project  n new  enter launch  b backlog  P move  D delete  e edit  q quit"
     );
     // There g does nothing and says nothing.
     let before = screen(&p.m);

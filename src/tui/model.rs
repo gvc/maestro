@@ -12,11 +12,11 @@ use super::cyber::Cyber;
 use super::form::{Form, Kind};
 use super::key::Key;
 use super::projects::project_key;
-use super::theme::{Look, Theme, asleep_look, status_look};
+use super::theme::{GITHUB_ICON, ISSUE_ICON, Look, Theme, asleep_look, status_look};
 use super::{AgentCheck, Cmd, Launcher, Loaded, Msg, PrState, SkillCheck, Wrote};
 use crate::error::Error;
 use crate::launch::Skill;
-use crate::store::{Agent, Clock, Config, Launch, Project, Status, Store, Task};
+use crate::store::{Agent, Backend, Clock, Config, Launch, Project, Status, Store, Task};
 
 /// How often the TUI re-reads the task store.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
@@ -156,6 +156,12 @@ impl ListLine<'_> {
     }
 }
 
+/// Whether task `t` can move to project `p`: an issue stays an issue, and a file stays a file.
+pub(super) fn takes(p: &Project, t: &Task) -> bool {
+    let issues = p.backend == Backend::Github;
+    p.name != t.project && !p.archived && issues == t.issue.is_some()
+}
+
 /// The TUI state. It reads the store on a timer. Writes run in commands and are followed by a
 /// fresh read.
 pub struct Model {
@@ -164,6 +170,8 @@ pub struct Model {
     pub(crate) interval: Duration,
     pub(crate) editor: String,
     pub(crate) launcher: Option<Arc<dyn Launcher>>,
+    /// Marks the tasks that are GitHub issues.
+    pub(crate) issue_icon: &'static str,
     /// The Midori mode that matches the terminal background: dark until the terminal reports a
     /// light one. Its styles are those of the look that is on.
     pub(crate) theme: Theme,
@@ -254,6 +262,7 @@ impl Model {
             interval: REFRESH_INTERVAL,
             editor: editor.into(),
             launcher,
+            issue_icon: ISSUE_ICON,
             theme: cyber.theme(true),
             cyber,
             tasks: Vec::new(),
@@ -296,6 +305,13 @@ impl Model {
             width: 0,
             height: 0,
         }
+    }
+
+    /// Draws for Rex, which has the icons of Nerd Fonts whatever the font of the user is. A program
+    /// cannot ask a terminal which icons it has, so the others get a common character.
+    pub fn in_rex(mut self) -> Model {
+        self.issue_icon = GITHUB_ICON;
+        self
     }
 
     /// Loads the tasks, starts the refresh timer and asks the terminal for its background color,
@@ -560,7 +576,7 @@ impl Model {
             "m" => self.ask_merge(),
             "s" => return self.sleep_selected(),
             "d" => return self.done_selected(),
-            "D" => self.discard_selected(),
+            "D" => self.delete_selected(),
             "c" => return self.switch_look(),
             "up" | "k" => self.move_by(-1),
             "down" | "j" => self.move_by(1),
@@ -824,28 +840,42 @@ impl Model {
     /// not launched, and another project is configured. A launched task's worktree, branch and
     /// agent belong to its ID, which the move changes.
     pub(crate) fn move_refusal(&self, t: &Task) -> Option<String> {
+        if let Some(refusal) = self.started(t, "change project") {
+            return Some(refusal);
+        }
+        if self.config.iter().any(|p| takes(p, t)) {
+            return None;
+        }
+        let others = |p: &Project| p.name != t.project && !p.archived;
+        Some(match &t.issue {
+            _ if !self.config.iter().any(others) => {
+                "no other project in config.yml: N adds one".into()
+            }
+            Some(_) => "no other project keeps its tasks in GitHub issues".into(),
+            None => "no other project keeps its tasks in files".into(),
+        })
+    }
+
+    /// Why task `t` cannot be deleted, or `None` when it can: it is todo or backlog, and not
+    /// launched.
+    pub(crate) fn delete_refusal(&self, t: &Task) -> Option<String> {
+        self.started(t, "are deleted")
+    }
+
+    /// Why task `t` is not one of the tasks that nobody works on yet. `what` happens only to those.
+    fn started(&self, t: &Task, what: &str) -> Option<String> {
+        let id = &t.id;
         if !launchable(&t.status) {
             let word = status_look(&t.status).word;
             return Some(format!(
-                "{} is {word}: only todo and backlog tasks change project",
-                t.id
+                "{id} is {word}: only todo and backlog tasks {what}"
             ));
         }
         if self.launching.contains(&key_of(t)) {
-            return Some(format!("{} is launching", t.id));
+            return Some(format!("{id} is launching"));
         }
         if self.launches.contains_key(&key_of(t)) {
-            return Some(format!(
-                "{} is launched: only tasks not launched change project",
-                t.id
-            ));
-        }
-        if !self
-            .config
-            .iter()
-            .any(|p| p.name != t.project && !p.archived)
-        {
-            return Some("no other project in config.yml: N adds one".into());
+            return Some(format!("{id} is launched: only tasks not launched {what}"));
         }
         None
     }

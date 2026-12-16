@@ -6,6 +6,8 @@
     reason = "the launcher and TUI tests use what the client tests do not"
 )]
 
+pub mod github;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{ErrorKind, Write};

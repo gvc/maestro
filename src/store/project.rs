@@ -17,7 +17,8 @@ use super::config::{
 use super::files::permissions;
 use super::task::split_id;
 use super::{
-    DirLock, LAUNCHES_DIR, Store, create_dir_all, id_order, read_dir, valid_id, write_atomic, yaml,
+    Backend, DirLock, LAUNCHES_DIR, Store, create_dir_all, id_order, read_dir, valid_id,
+    write_atomic, yaml,
 };
 use crate::error::{Error, ErrorKind, Result, quote};
 
@@ -100,6 +101,7 @@ impl Store {
     /// The paths follow the rules of [`Store::add_project`]. A project with launched tasks keeps
     /// its repo and its Claude config folder, and is not archived: the worktrees of those tasks are
     /// in the repo, their conversations are in the folder, and their agents must stay in sight.
+    /// When its tasks are GitHub issues, it keeps its prefix too, which names the worktrees.
     pub fn edit_project(&self, name: &str, mut edit: ProjectEdit) -> Result<Config> {
         if let Some(prefix) = &mut edit.prefix {
             if prefix.is_empty() {
@@ -130,6 +132,18 @@ impl Store {
                 (
                     edit.claude_config_dir.is_some(),
                     "the Claude dir cannot change with launched tasks",
+                ),
+                (
+                    // The ID of an issue has the prefix of the project as it is now, and a task
+                    // file keeps the ID that it has.
+                    config.project(name).is_some_and(|p| {
+                        let new = edit
+                            .prefix
+                            .as_ref()
+                            .is_some_and(|prefix| *prefix != p.prefix);
+                        new && p.backend == Backend::Github
+                    }),
+                    "the prefix cannot change with launched tasks",
                 ),
             ] {
                 if changes {

@@ -81,10 +81,7 @@ pub fn page(pr: &gh::Detail, comments: &[Comment], diff: Result<&str, &str>, loo
         escape(&pr.url),
     );
 
-    let explainer: Vec<&Comment> = comments
-        .iter()
-        .filter(|c| names(&c.text, &pr.url))
-        .collect();
+    let explainer: Vec<&Comment> = comments.iter().filter(|c| explains(c, &pr.url)).collect();
     if !explainer.is_empty() {
         b.push_str(
             "<section id=\"explainer\" class=\"explainer prose\" data-scena-anchor>\n\
@@ -138,7 +135,7 @@ pub fn is_current(page: &str, pr: &gh::Pr, comments: &[Comment], look: Look) -> 
 fn stamp(pr: &gh::Pr, comments: &[Comment], look: Look) -> String {
     let mut h = DefaultHasher::new();
     pr.hash(&mut h);
-    for c in comments.iter().filter(|c| names(&c.text, &pr.url)) {
+    for c in comments.iter().filter(|c| explains(c, &pr.url)) {
         (c.time.timestamp(), &c.text).hash(&mut h);
     }
     // Plain pages made before there were looks stay current.
@@ -327,8 +324,10 @@ fn places<'a>(text: &'a str, url: &'a str) -> impl Iterator<Item = usize> + 'a {
         .filter(move |i| !text[i + url.len()..].starts_with(|c: char| c.is_ascii_digit()))
 }
 
-fn names(text: &str, url: &str) -> bool {
-    !url.is_empty() && places(text, url).next().is_some()
+/// Whether `c` explains the pull request at `url`: it names it, and the user's agent wrote it. On an
+/// issue, other people comment too.
+fn explains(c: &Comment, url: &str) -> bool {
+    c.author.is_empty() && !url.is_empty() && places(&c.text, url).next().is_some()
 }
 
 /// Returns `text` with `#<number>` in place of `url`.

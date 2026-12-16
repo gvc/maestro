@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use super::backend::{ProjectBackend, ProjectCheck, TaskBackend, TaskEdit, check_movable, next_id};
+use super::backend::{
+    ProjectBackend, ProjectCheck, TaskBackend, TaskEdit, check_deletable, check_movable, next_id,
+};
 use super::{Clock, Comment, Config, Project, ProjectEdit, Status, Task};
 use crate::error::{Error, ErrorKind, Result};
 
@@ -95,6 +97,7 @@ impl TaskBackend for MemoryTasks {
             description: description.into(),
             checklist: Vec::new(),
             comments: Vec::new(),
+            issue: None,
             raw: Vec::new(),
         };
         tasks.push(task.clone());
@@ -127,6 +130,7 @@ impl TaskBackend for MemoryTasks {
             }
             t.comments.push(Comment {
                 time: (self.now)(),
+                author: String::new(),
                 text: text.trim().into(),
             });
             Ok(())
@@ -154,6 +158,16 @@ impl TaskBackend for MemoryTasks {
         there.push(task.clone());
         tasks.entry(from.into()).or_default().retain(|t| t.id != id);
         Ok(task)
+    }
+
+    fn delete(&self, project: &str, id: &str) -> Result<()> {
+        check_deletable(&self.get(project, id)?)?;
+        let mut tasks = self.tasks.lock().unwrap();
+        tasks
+            .entry(project.into())
+            .or_default()
+            .retain(|t| t.id != id);
+        Ok(())
     }
 }
 

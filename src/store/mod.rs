@@ -8,7 +8,9 @@ mod config;
 mod draft;
 mod edit;
 mod files;
+mod github;
 mod home;
+mod issue;
 mod launch;
 mod look;
 #[cfg(test)]
@@ -39,18 +41,21 @@ pub use config::{
     CONFIG_FILE, Config, DEFAULT_KEEP_DONE_DAYS, Project, default_prefix, load_config, parse_config,
 };
 pub use draft::{Draft, EDITS_DIR};
-pub use files::PROJECTS_DIR;
+pub use files::{DELETED_DIR, PROJECTS_DIR};
+pub use github::ISSUES_DIR;
 pub use home::{HOME_ENV, home};
 pub(crate) use launch::launched_error;
 pub use launch::{Cleanup, LAUNCHES_DIR, Launch, PrPane, RexPane};
 pub use look::{LOOK_FILE, Look};
 pub use project::ProjectEdit;
 pub use review::REVIEWS_DIR;
-pub use task::{ChecklistItem, Comment, Status, Task, parse, valid_id};
+pub use task::{ChecklistItem, Comment, IssueRef, Status, Task, parse, valid_id};
 
 use crate::error::{Error, ErrorKind, Result, quote};
+use crate::gh;
 use config::{PREFIX_PATTERN, PROJECT_NAME_PATTERN, valid_prefix, valid_project_name};
 use files::Files;
+use github::Github;
 use launch::check_record_key;
 
 const LOCK_FILE: &str = ".lock";
@@ -75,6 +80,11 @@ pub struct Store {
     /// Dates new tasks, comments and agent states. `None` means the system clock in the local time
     /// zone.
     pub now: Option<Clock>,
+    /// Runs gh for the projects whose tasks are GitHub issues. Set it before
+    /// [`Store::open_backends`].
+    pub gh: gh::Client,
+    /// The back-end of the projects whose tasks are GitHub issues. `None` without such a project.
+    github: Option<Arc<Github>>,
     /// The back-end of each project whose tasks are not in files.
     task_backends: BTreeMap<String, Arc<dyn TaskBackend>>,
     /// The back-end of the projects. `None` means `config.yml`.
@@ -88,6 +98,8 @@ impl Store {
             home: home.into(),
             user_home: String::new(),
             now: None,
+            gh: gh::Client::default(),
+            github: None,
             task_backends: BTreeMap::new(),
             project_backend: None,
         }
@@ -114,18 +126,49 @@ impl Store {
     }
 
     /// Opens the back-end that each project of `cfg` names. Tasks of a project that is not in `cfg`
-    /// are in files.
+    /// are in files. When the projects changed, call it again: the clones of this store that were
+    /// made after the first call follow.
     pub fn open_backends(&mut self, cfg: &Config) {
+        let mut issues = BTreeMap::new();
         for p in &cfg.projects {
             match p.backend {
-                Backend::Files => self.task_backends.remove(&p.name),
-            };
+                Backend::Files => {
+                    self.task_backends.remove(&p.name);
+                }
+                Backend::Github => {
+                    issues.insert(p.name.clone(), p.clone());
+                }
+            }
         }
+        if issues.is_empty() && self.github.is_none() {
+            return;
+        }
+        let (files, gh) = (self.files(), self.gh.clone());
+        let github = self
+            .github
+            .get_or_insert_with(|| Arc::new(Github::new(files, gh)));
+        let backend: Arc<dyn TaskBackend> = Arc::clone(github) as _;
+        // A project that is gone from `cfg`.
+        self.task_backends
+            .retain(|name, b| !Arc::ptr_eq(b, &backend) || issues.contains_key(name));
+        for name in issues.keys() {
+            self.task_backends
+                .insert(name.clone(), Arc::clone(&backend));
+        }
+        github.set_projects(issues);
     }
 
     /// Keeps the tasks of `project` in `backend`.
     pub fn set_task_backend(&mut self, project: &str, backend: Arc<dyn TaskBackend>) {
         self.task_backends.insert(project.to_owned(), backend);
+    }
+
+    /// Reads the issues of `project` into the cache, after the read that a list started.
+    #[cfg(test)]
+    pub(crate) fn read_issues(&self, project: &str) -> Result<()> {
+        let github = self.github.as_ref().unwrap();
+        github.settle(project);
+        github.read(project)
     }
 
     /// Returns the path of the file of task `id` in `project`. The file may not exist.
@@ -244,7 +287,8 @@ impl Store {
     /// task under its new ID. Go names this `Move`; `move` is a Rust keyword.
     ///
     /// A task with a launch record does not move: its worktree, branch and agent state are filed
-    /// under its old ID. Nor does a task move to a project with another back-end.
+    /// under its old ID. Nor does a task move to another back-end: a task in a file moves to a
+    /// project whose new tasks are in files, and an issue to one whose new tasks are issues.
     pub fn move_task(&self, from: &str, id: &str, to: &Project) -> Result<Task> {
         check_record_key(from, id)?;
         if !valid_project_name(&to.name) {
@@ -267,7 +311,16 @@ impl Store {
             [Some(a), Some(b)] => Arc::ptr_eq(a, b),
             _ => false,
         };
-        if !same_backend {
+        // A project with another back-end may still have tasks in files.
+        let in_file = self.tasks_of(from).file(from, id).is_some();
+        let to_files = !self.task_backends.contains_key(&to.name);
+        if in_file && !to_files && same_backend {
+            return Err(Error::other(format!(
+                "{id} is in a file, and project {} keeps new tasks elsewhere",
+                to.name
+            )));
+        }
+        if !same_backend && !(in_file && to_files) {
             return Err(Error::other(format!(
                 "projects {from} and {} keep their tasks in different back-ends",
                 to.name
@@ -276,7 +329,22 @@ impl Store {
         if self.has_launch(from, id)? {
             return Err(launched_error(id));
         }
+        if in_file {
+            return self.files().move_task(from, id, to);
+        }
         self.tasks_of(from).move_task(from, id, to)
+    }
+
+    /// Deletes the todo or backlog task `id` of `project`. The user can undo it: see
+    /// [`DELETED_DIR`], and the closed issues of a GitHub repository.
+    ///
+    /// A task with a launch record stays: its worktree, branch and agent would have no task.
+    pub fn delete_task(&self, project: &str, id: &str) -> Result<()> {
+        check_record_key(project, id)?;
+        if self.has_launch(project, id)? {
+            return Err(launched_error(id));
+        }
+        self.tasks_of(project).delete(project, id)
     }
 }
 
@@ -300,8 +368,8 @@ fn check_status(status: &Status) -> Result<()> {
     )))
 }
 
-/// The order of task IDs within a project: by prefix, then by number. A number too large for Go's
-/// int reads as its maximum, as `strconv.Atoi` clamps it.
+/// The order of task IDs within a project: by prefix, then by number, whatever its suffix. A number
+/// too large for Go's int reads as its maximum, as `strconv.Atoi` clamps it.
 fn id_order(id: &str) -> (&str, i64) {
     let (prefix, number) = task::split_id(id).unwrap_or((id, "0"));
     (prefix, number.parse().unwrap_or(i64::MAX))

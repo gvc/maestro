@@ -6,6 +6,7 @@ mod backend;
 mod config;
 mod differential;
 mod draft;
+mod github;
 mod launch;
 mod look;
 mod moves;
@@ -22,8 +23,9 @@ use jiff::tz::{Offset, TimeZone};
 use jiff::{SignedDuration, ZonedDateTime};
 use tempfile::TempDir;
 
-use super::{AgentState, Clock, PROJECTS_DIR, Project, Store, TaskBackend};
+use super::{AgentState, Backend, Clock, Config, PROJECTS_DIR, Project, Store, TaskBackend};
 use crate::error::{Error, Result};
+use crate::testkit::github::Github;
 
 /// 2026-12-08 18:30 at -03:00, the clock of every store test.
 fn fixed_now() -> ZonedDateTime {
@@ -40,6 +42,30 @@ fn new_test_store() -> (TempDir, Store) {
     let mut s = Store::new(dir.path());
     s.now = Some(Arc::new(fixed_now));
     (dir, s)
+}
+
+/// Returns the projects of [`github_store`].
+fn github_projects() -> [Project; 2] {
+    [("maestro", "MAE"), ("workbench", "WOR")].map(|(name, prefix)| Project {
+        name: name.into(),
+        repo: "/repo".into(),
+        prefix: prefix.into(),
+        backend: Backend::Github,
+        issues_repo: format!("gvc/{name}"),
+        ..Project::default()
+    })
+}
+
+/// Returns a store whose projects `maestro` and `workbench` have their new tasks in the issues of a
+/// fake GitHub.
+fn github_store() -> (TempDir, Github, Store) {
+    let (home, mut s) = new_test_store();
+    let hub = Github::new(&["gvc/maestro", "gvc/workbench"]);
+    s.gh = hub.client();
+    s.open_backends(&Config {
+        projects: github_projects().into(),
+    });
+    (home, hub, s)
 }
 
 /// Copies a fixture file into the store as the task `id`.

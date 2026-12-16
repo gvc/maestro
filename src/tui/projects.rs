@@ -13,7 +13,7 @@ use super::theme::{Look, project_look, status_look};
 use super::view::{COL_GAP, ID_WIDTH, MARKER_WIDTH};
 use super::{Cmd, Msg, Wrote};
 use crate::launch::DEFAULT_MODEL;
-use crate::store::{Project, ProjectEdit, Status};
+use crate::store::{Config, Project, ProjectEdit, Status};
 
 // The column widths of a project row. The repo takes the rest of the line.
 const MIN_NAME: usize = 10;
@@ -328,6 +328,10 @@ impl Model {
     /// view selects the project. The other views filter by it: only a new project comes from there,
     /// it has no tasks yet, and n now preselects it.
     pub(super) fn take_config(&mut self, config: Vec<Project>, name: String, submit: bool) {
+        // The IDs of issues have the prefix of the project.
+        self.store.open_backends(&Config {
+            projects: config.clone(),
+        });
         self.config = config;
         self.stats.at = None;
         if !VIEWS[self.view].projects {

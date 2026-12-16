@@ -178,11 +178,16 @@ fn test_layout_drop_order() {
         (28, false, 0, 17, 0, 0),
     ] {
         let want = Columns {
+            issue: 0,
             agent,
             title,
             project,
             date,
         };
-        assert_eq!(columns(cells, agents), want, "columns({cells}, {agents})");
+        let got = columns(cells, agents, false);
+        assert_eq!(got, want, "columns({cells}, {agents})");
+        // The icon of an issue takes its cells from the title, at any width.
+        let got = columns(cells + 2, agents, true);
+        assert_eq!(got, Columns { issue: 2, ..want });
     }
 }

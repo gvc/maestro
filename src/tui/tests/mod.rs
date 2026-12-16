@@ -7,6 +7,7 @@ mod done;
 mod golden;
 mod help;
 mod input;
+mod issues;
 mod keys;
 mod launch;
 mod list;

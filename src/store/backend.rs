@@ -19,13 +19,16 @@ pub enum Backend {
     /// One Markdown file per task, under the maestro home.
     #[default]
     Files,
+    /// New tasks are GitHub issues. The project keeps the task files that it has.
+    Github,
 }
 
 /// Holds the tasks of projects. One back-end may hold several projects, and every method names the
 /// project it is about.
 ///
-/// - A task ID has the form `ABC-12` and starts with the project's prefix at the time of its
-///   creation. A back-end whose service has other IDs keeps the mapping.
+/// - A task ID has the form that [`valid_id`](super::valid_id) accepts. It starts with the prefix
+///   that the project has now, or had when the task was made. A back-end whose service has other
+///   IDs keeps the mapping.
 /// - `ids`, `list` and `get` return at once, from local data: the TUI lists every task each second,
 ///   and a command asks every project for an ID. A back-end of a service keeps a cache, and decides
 ///   when to refresh it.
@@ -72,6 +75,10 @@ pub trait TaskBackend: Send + Sync {
     /// Moves the task from project `from` to project `to`, which is in this back-end too, and
     /// returns it under its new ID. It fails when [`check_movable`] does.
     fn move_task(&self, from: &str, id: &str, to: &Project) -> Result<Task>;
+
+    /// Deletes the task, in a way that the user can undo outside maestro. It fails when
+    /// [`check_deletable`] does.
+    fn delete(&self, project: &str, id: &str) -> Result<()>;
 
     /// Returns the path of the task's own file, when an edit of that file is an edit of the task.
     /// Without one, the user edits a copy, and [`TaskBackend::edit`] gets the changes.
@@ -186,13 +193,19 @@ impl TaskEdit {
 /// Fails when task `t` may not change project. An agent works on a task in progress, in a worktree
 /// of the project's repo.
 pub fn check_movable(t: &Task) -> Result<()> {
+    check_not_started(t, "only todo and backlog tasks change project")
+}
+
+/// Fails when task `t` may not be deleted. A done task leaves the list by itself.
+pub fn check_deletable(t: &Task) -> Result<()> {
+    check_not_started(t, "only todo and backlog tasks are deleted")
+}
+
+fn check_not_started(t: &Task, why: &str) -> Result<()> {
     if t.status == Status::Todo || t.status == Status::Backlog {
         return Ok(());
     }
-    Err(Error::other(format!(
-        "{} is {}: only todo and backlog tasks change project",
-        t.id, t.status
-    )))
+    Err(Error::other(format!("{} is {}: {why}", t.id, t.status)))
 }
 
 /// Returns the ID of a new task: `prefix`, followed by one more than the highest number that `ids`

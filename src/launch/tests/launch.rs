@@ -771,3 +771,48 @@ Work rules:
         "{bare}"
     );
 }
+
+#[test]
+fn the_prompt_of_an_issue_says_who_reads_and_writes_there() {
+    let data = b"---\ntitle: Sort the list\nstatus: todo\n---\n\n## Comments\n\n\
+                 ### 2026-12-08T10:00:00-03:00\n\nAsk ana.\n\n\
+                 ### 2026-12-08T11:00:00-03:00\n\nBy date.\n";
+    let mut task = store::parse("MAE-57", data).unwrap();
+    task.comments[1].author = "ana".into();
+    let plain = prompt(&task, "b", "/bin/maestro");
+    assert!(
+        plain.contains("\n2026-12-08T11:00:00-03:00, by ana:\nBy date.\n"),
+        "{plain}"
+    );
+    assert!(plain.contains("\n2026-12-08T10:00:00-03:00:\nAsk ana.\n"));
+
+    let url = "https://github.com/gvc/maestro/issues/57";
+    let mut rules = |in_repo| {
+        task.issue = Some(store::IssueRef {
+            number: 57,
+            url: url.into(),
+            mine: true,
+            in_repo,
+        });
+        let got = prompt(&task, "b", "/bin/maestro");
+        got.strip_prefix(&plain)
+            .expect("only adds rules")
+            .to_owned()
+    };
+    let readers = "- Your comments on the task are comments on that issue, and other people read \
+                   them. Write them for teammates: name neither maestro nor its commands.\n";
+    assert_eq!(
+        rules(true),
+        format!(
+            "- This task is the GitHub issue {url}. Put \"Fixes #57\" in the description of the \
+             pull request, so that its merge closes the issue.\n{readers}"
+        )
+    );
+    assert_eq!(
+        rules(false),
+        format!(
+            "- This task is the GitHub issue {url}. It is in another repository, so do not name \
+             it in commits or in the pull request.\n{readers}"
+        )
+    );
+}

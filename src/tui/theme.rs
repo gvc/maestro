@@ -249,6 +249,12 @@ pub(crate) enum Role {
     Spinner,
 }
 
+/// The icon of an issue in a terminal whose font is not known: GitHub's icon of an open issue looks
+/// like it.
+pub(crate) const ISSUE_ICON: &str = "⊙";
+/// The icon of an issue in Rex: the GitHub mark of Nerd Fonts, `nf-oct-mark_github`.
+pub(crate) const GITHUB_ICON: &str = "\u{f408}";
+
 /// How a status shows on screen: always a glyph and a word, never color alone.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Look {

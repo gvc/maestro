@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
-use super::backend::{TaskBackend, TaskEdit, next_id};
+use super::backend::{TaskBackend, TaskEdit, check_deletable, next_id};
 use super::{
     Clock, DirLock, Project, Status, Task, config, create_dir_all, edit, id_order, parse, read_dir,
     task, valid_id, write_atomic, yaml,
@@ -15,6 +15,10 @@ use crate::error::{Error, ErrorKind, Result};
 
 /// The directory, inside the maestro home, that holds one directory of task files per project.
 pub const PROJECTS_DIR: &str = "projects";
+
+/// The directory, inside the maestro home, that holds the files of deleted tasks, one directory
+/// per project as in [`PROJECTS_DIR`]. maestro only writes to it: the user can put a file back.
+pub const DELETED_DIR: &str = "deleted";
 
 /// The task files under a maestro home. The project of a task is the name of the directory that
 /// holds its file, and its ID is the name of the file.
@@ -27,6 +31,18 @@ pub(super) struct Files {
 impl Files {
     pub fn dir(&self, project: &str) -> PathBuf {
         self.home.join(PROJECTS_DIR).join(project)
+    }
+
+    fn deleted_dir(&self, project: &str) -> PathBuf {
+        self.home.join(DELETED_DIR).join(project)
+    }
+
+    /// Returns the ID of every task file that `project` has or had: an ID is not used again after
+    /// its task is deleted, because other text may still name it.
+    pub fn used_ids(&self, project: &str) -> Result<Vec<String>> {
+        let mut ids = ids_in(&self.dir(project))?;
+        ids.extend(ids_in(&self.deleted_dir(project))?);
+        Ok(ids)
     }
 
     /// Returns the path of the file of task `id` in `project`. The file may not exist.
@@ -106,7 +122,7 @@ impl TaskBackend for Files {
         create_dir_all(&dir)?;
         let _lock = DirLock::new(&dir)?;
 
-        let id = next_id(&ids_in(&dir)?, &p.prefix);
+        let id = next_id(&self.used_ids(&p.name)?, &p.prefix);
         let content = render_task(title, status, &p.name, &super::now(&self.now), description);
         let path = new_file(&dir, &id)?;
         write_atomic(&path, &content, 0o644)?;
@@ -165,6 +181,18 @@ impl TaskBackend for Files {
     /// The file keeps every byte but its project line.
     fn move_task(&self, from: &str, id: &str, to: &Project) -> Result<Task> {
         self.move_file(from, id, to)
+    }
+
+    /// The file moves to [`DELETED_DIR`] as it is.
+    fn delete(&self, project: &str, id: &str) -> Result<()> {
+        let path = self.path(project, id);
+        let dst = self.deleted_dir(project);
+        create_dir_all(&dst)?;
+        let _lock = DirLock::new(&self.dir(project))?;
+
+        check_deletable(&read_task(&path, id, project)?)?;
+        let to = new_file(&dst, id)?;
+        fs::rename(&path, &to).map_err(|e| Error::rename(&path, &to, &e))
     }
 
     fn file(&self, project: &str, id: &str) -> Option<PathBuf> {

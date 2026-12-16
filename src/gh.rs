@@ -1,4 +1,6 @@
-//! Reads and merges a task's pull request through the GitHub CLI.
+//! Reads and merges a task's pull request, and reads and changes issues, through the GitHub CLI.
+
+pub mod issue;
 
 use std::path::Path;
 use std::process::Command;

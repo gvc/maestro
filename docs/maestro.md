@@ -4,8 +4,8 @@
 
 maestro is a terminal command center for coding agents, written in Rust with
 [ratatui](https://ratatui.rs). It follows the main loop of [alto](https://www.usealto.dev/), but
-keeps tasks in Markdown files under `~/.maestro/` instead of Linear. You manage tasks. maestro
-manages the worktrees, branches, terminal tabs and agents.
+keeps tasks in Markdown files under `~/.maestro/`, or in GitHub issues, instead of Linear. You manage
+tasks. maestro manages the worktrees, branches, terminal tabs and agents.
 
 The loop:
 
@@ -73,7 +73,8 @@ projects:
     model: sonnet                      # optional; passed to claude as --model; default: opus
     keep_done_days: 14                 # optional; days done tasks stay in the Done view; default: 7
     archived: true                     # optional; hides the project and its tasks; default: false
-    backend: files                     # optional; where the project's tasks live; default: files
+    backend: github                    # optional; where new tasks go: files (default) or github
+    issues_repo: gvc/tasks             # optional; only with github; default: the GitHub repo of `repo`
 ```
 
 - Unknown keys are an error. Prefixes must be unique.
@@ -84,8 +85,9 @@ projects:
   `--model`. `/model` inside the agent still switches the model for that session.
 - Without `keep_done_days`, or with `0`, a done task stays in the Done view for 7 days. Tasks of a
   project that is not in `config.yml` get 7 days too. A negative value is an error.
-- `files` is the only `backend` so far, and any other value is an error (see Back-ends). The forms
-  do not show the key.
+- `backend` is `files` or `github`, and any other value is an error. With `github`, new tasks are
+  GitHub issues (see Tasks in GitHub issues). `issues_repo` has the form `OWNER/REPO`. The forms do
+  not show the two keys: set them by hand.
 - `MAESTRO_HOME` moves the whole home away from `~/.maestro`.
 - `N` in the TUI adds a project. maestro appends the entry at the end of `projects:`, indented like
   the entries above it, and keeps the rest of the file as it is. It creates the file when missing
@@ -129,6 +131,57 @@ and the checklist boxes, and appends comments at the end, so hand edits survive.
 matter keys are kept. A move to another project (`P`) also rewrites the `project:` line and gives
 the file a new name.
 
+`D` moves the file to `~/.maestro/deleted/<project>/`. To undo it, move the file back. No other task
+gets the ID in the meantime.
+
+### Tasks in GitHub issues
+
+With `backend: github`, the new tasks of a project are issues. The project keeps the task files that
+it has: they stay on disk, show beside the issues and work as before. In a list with both, each
+issue has an icon in a column of its own.
+
+```
+  MAE-41     Write the README                                maestro       Dec 08
+  MAE-41G  ⊙ Sort the list by date                           maestro       Dec 16
+  MAE-57   ⊙ Show the author of a comment                    maestro       Dec 16
+```
+
+The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙` in other terminals.
+
+| In maestro | On GitHub |
+|---|---|
+| a task of the project | an issue assigned to you, whoever wrote it |
+| ID `MAE-57` | issue #57 |
+| ID `MAE-41G` | issue #41, when a task file has the ID `MAE-41` |
+| backlog | open, with the label `backlog` |
+| todo | open, without either label |
+| in progress | open, with the label `in-progress` |
+| done | closed, for any reason |
+| description | the text of the issue, less its checklist |
+| checklist | the `## Checklist` section of the text |
+| comments | the comments of the issue |
+
+- maestro reads the issues every 30 seconds while the TUI is open. A change that you or an agent
+  makes through maestro shows at once.
+- Without a connection, the last known tasks stay on screen and the error line says why. A change
+  then fails and has no effect.
+- maestro assigns the issues it makes to you, and makes the two labels when it first needs them. It
+  leaves other labels alone.
+- An issue with a `G` in its ID keeps it, also when the task file goes away. Pull requests take
+  numbers too, so there are gaps between the IDs.
+- A task has the comments of you and of the repository's owner, members and collaborators, with
+  their names. maestro leaves out bots and everybody else, because an agent reads these comments.
+- Agents comment on the issue, where everybody with access to the repository can read it. Their
+  prompt says so, and tells them not to name maestro.
+- An issue in the project's own repository is closed by the merge of its pull request: the prompt
+  tells the agent to write `Fixes #57` in the description. With `issues_repo`, the prompt tells it
+  not to name the issue.
+- `D` on a todo or backlog task never deletes an issue. It closes yours as not planned and removes
+  you as assignee. An issue of another person stays open, and you are no longer its assignee.
+- Two projects cannot have their issues in one repository.
+- The prefix of the project cannot change while it has a launched task, because worktrees and
+  records have the ID in their names.
+
 ### Keys
 
 | Key | Where | Action |
@@ -151,21 +204,22 @@ the file a new name.
 | `s` | launched in-progress task | put its agent to sleep (see Sleep); asks first when the agent is not ready |
 | `d`, then `y` | in-progress task | mark done and close its tab |
 | `d` | done task with a launch record | run its cleanup again |
+| `D`, then `y` | todo or backlog task, not launched | delete the task (see Task files and Tasks in GitHub issues) |
 | `D`, then `y` | done task whose worktree was kept | delete the worktree and its uncommitted changes (see Done and cleanup) |
 | `b` | todo task, Tasks view | move to backlog |
 | `t` | backlog task, Backlog view | move to todo |
-| `P` | todo or backlog task, not launched | move to another project (form: type to filter, `←` `→` pick, `enter` move, `esc` cancel) |
-| `e` | any task | open the task in `$EDITOR` (`vi` when unset): its file, or a copy when its back-end has no files (see Back-ends) |
+| `P` | todo or backlog task, not launched | move to another project whose tasks live in the same place, files or issues (form: type to filter, `←` `→` pick, `enter` move, `esc` cancel) |
+| `e` | any task | open the task in `$EDITOR` (`vi` when unset): its file, or a copy when it has none (see Back-ends) |
 | `?` | anywhere | show every key; `?`, `esc` or `q` closes the list |
 | `c` | anywhere | turn the cyber look on or off (see Cyber look) |
 | `q`, `ctrl+c` | anywhere | quit |
 
 The hints row lists only the keys that apply to the selected task or project. When the row is too
-narrow, `↑↓ select` drops out first, then `q quit`, then `/ project`. At 80 columns a todo task's
-row has no `↑↓ select`, and with both `g` and `J` it has no `q quit` either. `N` and `?` show at the
-right end of the tabs row. When that row is too narrow, `N` drops out first, then `?`, then the
-names of the views that are not open. At 80 columns there is no `N`, and at 60 columns the other
-views show only their numbers.
+narrow, `↑↓ select` drops out first, then `q quit`, then `D delete`, then `/ project`. At 80 columns
+a todo task's row has neither `↑↓ select` nor `q quit`, and with both `g` and `J` it has no
+`D delete` either. `N` and `?` show at the right end of the tabs row. When that row is too narrow,
+`N` drops out first, then `?`, then the names of the views that are not open. At 80 columns there is
+no `N`, and at 60 columns the other views show only their numbers.
 
 In the task views and the Projects view, each group has a blank line above and below its rows. On a
 screen of fewer than 20 rows the tasks and projects get these lines.
@@ -350,6 +404,9 @@ maestro comment "$id" "Found while testing the signup page."
 ~/.maestro/
   config.yml
   projects/<project>/<ID>.md      task files
+  deleted/<project>/<ID>.md       task files that `D` deleted
+  issues/<project>/cache.json     the last known issues of a project with `backend: github`
+  issues/<project>/suffixed.json  the issues that have a `G` in their ID
   launches/<project>/<ID>.json    one launch record per launched task
   reviews/<project>/<ID>.html     the page that `p` shows, until cleanup
   agents/<project>/<ID>.json      agent state, written by the hook
@@ -359,7 +416,8 @@ maestro comment "$id" "Found while testing the signup page."
 
 - Every write takes `flock` on the folder's `.lock`, re-reads the file, edits bytes, writes a temp
   file in the same folder and renames it. Parallel agents writing to one task lose nothing.
-- New IDs: the project prefix plus the highest number in use plus one.
+- New IDs: the project prefix plus the highest number in use plus one. Deleted files count. The
+  number of an issue comes from GitHub.
 - The TUI reads the store every second. A read that started before a write is dropped, so it
   cannot undo the write.
 
@@ -372,19 +430,21 @@ back-end implements one of two traits in `src/store/backend.rs`:
  TUI, CLI, launcher ──> Store ──┬──> ProjectBackend ──> config.yml
                                 │         │ `backend` of each project
                                 │         v
-                                ├──> TaskBackend ─────> files
+                                ├──> TaskBackend ──┬──> files
+                                │                  └──> GitHub issues
                                 └──> launches, agents, reviews, look
 ```
 
 - `ProjectBackend` loads, adds and edits the projects. maestro has one, and it is `config.yml`.
-- `TaskBackend` lists, creates, changes and moves tasks. Each project names its own with `backend`.
+- `TaskBackend` lists, creates, changes, moves and deletes tasks. Each project names its own with
+  `backend`.
 - Launch records, agent states, review pages and the look have no back-end. They describe this
   computer, so they stay in the maestro home.
 
 A task back-end has to follow these rules:
 
-- IDs have the form `ABC-12`, with the project's prefix. They name worktrees, records and links. A
-  service with other IDs needs a mapping in its back-end.
+- IDs have the form `ABC-12`, with the project's prefix, or `ABC-12G`. They name worktrees, records
+  and links. A service with other IDs needs a mapping in its back-end.
 - Reads return at once, from local data, because the TUI lists all tasks every second. The back-end
   of a service keeps a cache and decides when to refresh it. A write reaches the service before it
   returns.
@@ -394,8 +454,8 @@ A task back-end has to follow these rules:
 `maestro hook` and `maestro waiting` run during the turn of an agent. They take the project of a
 launched task from its launch record and ask no back-end, so the agent does not wait for a service.
 
-`e` opens a task file directly. For a back-end without files, it opens a Markdown copy from
-`edits/`, and maestro saves the copy when the editor exits:
+`e` opens a task file directly. For a task without a file, it opens a Markdown copy from `edits/`,
+and maestro saves the copy when the editor exits:
 
 - You can change the title, the status, the description and the checklist. Comments are read-only.
 - Only changed fields are saved. When an agent changed the same field in the meantime, maestro saves
@@ -403,14 +463,26 @@ launched task from its launch record and ask no back-end, so the agent does not 
 - When maestro cannot save the copy, the copy stays, and the error line shows its path. A saved or
   unchanged copy is deleted.
 
+The GitHub back-end (`src/store/github.rs`) runs `gh api graphql` for every call:
+
+- A read gets the open issues assigned to you, and of the closed ones the 100 that changed last. The
+  other closed issues stay in the cache as they were.
+- A write takes the lock of the project's `issues/` folder, reads the issue from GitHub, changes it
+  in one call and puts the answer in the cache. So the agents on this computer do not undo each
+  other's changes, and a read that started before a write does not replace its result.
+- `list` starts a read on a thread when the last one is 30 seconds old, and returns the cache. The
+  CLI does not call `list`, so it never waits for a read of all issues.
+- The task files go through the `files` back-end. An ID with a file is that file's task.
+
 To add a back-end:
 
 1. Implement `TaskBackend` in a new file under `src/store/`.
 2. Add it to the `Backend` enum, and open it in `Store::open_backends`. The compiler points to the
    second place.
 3. Add the keys that link a project to the service to `Project` in `src/store/config.rs`.
-4. Run the tests of `src/store/tests/backend.rs` on it. They already run on the files and on a
-   back-end in memory.
+4. Run the tests of `src/store/tests/backend.rs` on it. They already run on the files, on a
+   back-end in memory and on GitHub issues, with a script in place of `gh` that remembers its
+   issues (`src/testkit/github.rs`).
 
 ### Launch
 
@@ -459,7 +531,8 @@ without a PR as an HTML page, show pages for review with scena (a Claude artifac
 open web pages with terminal-browser (the default browser without it), keep the task ID and maestro
 out of commits and the PR, run `maestro waiting` before ending a turn with a question for the user,
 tick items with `maestro check`, comment the PR link and a short summary with `maestro comment`, and
-then make the PR's page with `maestro review`.
+then make the PR's page with `maestro review`. For an issue, the prompt also gives its link and the
+rules above (see Tasks in GitHub issues), and names the author of each comment that is not yours.
 A launch with `g` adds the grilling rules and a launch with `J` the junji rules (below).
 
 ### Grilling
@@ -619,9 +692,9 @@ The page is current when the last PR check found the head commit, base, title an
 page shows, and the task's comments on the PR and the look are the same. The page holds a hash of
 these in its `review-of` tag. A page without its diff is never current.
 
-- "In short" holds the task's comments that name the PR's URL, oldest first. The launch prompt asks
-  the agent for such a comment when it opens the PR and after each later push. Without one, the
-  page opens the PR's description instead.
+- "In short" holds the task's comments that name the PR's URL, oldest first. On an issue, the
+  comments of other people do not count. The launch prompt asks the agent for such a comment when it
+  opens the PR and after each later push. Without one, the page opens the PR's description instead.
 - Each file folds. Lock files and files with more than 500 changed lines start folded.
 - `p` on the same PR focuses its pane, makes a new page and shows it in place. `p` on another PR
   replaces the pane. maestro knows the pane by its label, `PR #<number> · <ID>`, so it finds it
@@ -636,7 +709,8 @@ these in its `review-of` tag. A page without its diff is never current.
 ### Moving a task to another project
 
 `P` opens a one-field form on a todo or backlog task that has no launch record. The field works
-like the project field of the new-task form, but it leaves out the task's own project.
+like the project field of the new-task form, but it leaves out the task's own project. For an issue,
+it offers only projects with `backend: github`, and for a task file only the others.
 
 1. maestro locks both project folders, in path order, so two moves in opposite directions cannot
    wait on each other.
@@ -646,6 +720,9 @@ like the project field of the new-task form, but it leaves out the task's own pr
    description, checklist, comments and unknown keys stay.
 4. maestro writes the new file before it removes the old one. A crash between the two leaves the
    task in both projects, not in neither.
+
+For an issue, GitHub does the move. The issue keeps its comments, gets a new number and with it a new
+ID, and its old address leads to the new one.
 
 The TUI then selects the moved task. With a project filter on, the filter follows the task.
 
@@ -956,7 +1033,17 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   it, then delete it.
 - Without a readable `config.yml`, the CLI looks for every task in files, so that agents can still
   write to those. A task of another back-end is then an unknown task.
-- A task cannot move between projects with different back-ends.
+- A task cannot move from a file to an issue, or back.
+- Two computers that change one issue at the same moment can undo each other: GitHub has no call that
+  changes an issue only when nobody else did. The lock covers one computer.
+- You need write access to the repository of the issues, to make the labels and to be assigned.
+  maestro does not check it.
+- A task has only the last 100 comments of its issue.
+- No agent has worked on an issue yet. Tasks were made, edited, commented, finished and deleted on
+  GitHub on 2026-12-16, but none was launched.
+- A move of an issue to another repository has been tested only with the script in place of `gh`, not
+  on GitHub. GitHub moves issues only between repositories of one owner, and not from a private
+  repository to a public one.
 - Moving a project's newest task away frees its ID, and the next new task in that project takes
   it. Text that names the old ID, such as another task's comment, still names it.
 
@@ -1013,6 +1100,11 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - Each task is one Markdown file under `~/.maestro/`. Tasks stay editable by hand, and parallel
   agents write to separate files. One shared file would mean write conflicts.
 - Agents write through the CLI (`new`, `comment`, `check`, `done`) and never edit task files.
+- A task has the number of its issue, so #57 and MAE-57 are the same thing. The `G` is for the
+  numbers that task files already had.
+- The status of an issue is a label. A field of a GitHub project would need one more permission for
+  `gh`, and the list of issues does not show it.
+- Old task files are not copied to GitHub. Their IDs are in branches, records and other tasks.
 - The back-ends are traits inside the binary. An HTTP server or plugins would each add a process to
   manage, and maestro has no daemon.
 - Projects and tasks have separate traits, because maestro must read the entry of a project to know

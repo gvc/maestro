@@ -14,7 +14,7 @@ List                                    Forms
   m          merge the PR                 esc            cancel
   s          put the agent to sleep
   d          mark done, or clean up     Project field
-  D          delete a kept worktree       type           filter the projects
+  D          delete task or worktree      type           filter the projects
   b, t       to backlog, to todo          ← →            pick a project
   P          move to another project
   e          edit the task or project   Yes or no question

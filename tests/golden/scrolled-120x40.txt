@@ -1,5 +1,5 @@
  1 Tasks   2 Backlog   3 Done   4 Stats   5 Projects   / all projects                              N new project  ? keys
-/ project  ↑↓ select  n new  enter launch  g grill  b backlog  P move  e edit  q quit
+/ project  ↑↓ select  n new  enter launch  g grill  b backlog  P move  D delete  e edit  q quit
   WOR-10   Scroll task 09                                                                           workbench     Dec 08
   WOR-11   Scroll task 10                                                                           workbench     Dec 08
   WOR-12   Scroll task 11                                                                           workbench     Dec 08
