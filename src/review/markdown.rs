@@ -1,19 +1,50 @@
-//! Turns the Markdown of a pull request or a comment into HTML that scena accepts: no HTML of the
-//! text itself, and no address in a link or an image, because scena refuses a page that names
-//! anything outside it. An address shows as text.
+//! Turns the Markdown of a pull request, a task or a comment into HTML, without the HTML of the text
+//! itself.
 
-use pulldown_cmark::{Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd, html};
+use pulldown_cmark::{
+    Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd, TextMergeStream, html,
+};
 
-/// Returns `text` as HTML.
+use super::escape;
+
+/// Returns `text` as HTML that scena accepts: without an address in a link or an image, because
+/// scena refuses a page that names anything outside it. An address shows as text.
 pub fn to_html(text: &str) -> String {
+    render(text, false)
+}
+
+/// Returns `text` as HTML whose web addresses are links that open in a new tab. An image is a link
+/// too, so that the page loads nothing from another site.
+pub fn to_html_with_links(text: &str) -> String {
+    render(text, true)
+}
+
+/// What follows the text of a link or an image.
+enum LinkEnd {
+    /// The end tag of a link.
+    Tag,
+    /// The address, as text.
+    Address(String),
+    Nothing,
+}
+
+fn render(text: &str, links: bool) -> String {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut events = Vec::new();
-    // The addresses of the links and images around the current event. `None` shows none.
-    let mut addresses: Vec<Option<String>> = Vec::new();
+    // The ends of the links and images around the current event.
+    let mut ends: Vec<LinkEnd> = Vec::new();
     let mut raw: Option<String> = None;
-    for event in Parser::new_ext(text, options) {
+    let mut code = false;
+    for event in TextMergeStream::new(Parser::new_ext(text, options)) {
         match event {
+            // HTML has no link inside a link, as an image in a link would be.
+            Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. })
+                if links && is_web(&dest_url) && ends.is_empty() =>
+            {
+                events.push(Event::InlineHtml(link_start(&dest_url).into()));
+                ends.push(LinkEnd::Tag);
+            }
             Event::Start(Tag::Link {
                 link_type,
                 dest_url,
@@ -21,16 +52,33 @@ pub fn to_html(text: &str) -> String {
             }) => {
                 let shown = !matches!(link_type, LinkType::Autolink | LinkType::Email)
                     && !dest_url.starts_with('#');
-                addresses.push(shown.then(|| dest_url.into_string()));
+                ends.push(if shown {
+                    LinkEnd::Address(dest_url.into_string())
+                } else {
+                    LinkEnd::Nothing
+                });
             }
             Event::Start(Tag::Image { dest_url, .. }) => {
-                addresses.push(Some(dest_url.into_string()));
+                ends.push(LinkEnd::Address(dest_url.into_string()));
                 events.push(Event::Text("image: ".into()));
             }
-            Event::End(TagEnd::Link | TagEnd::Image) => {
-                if let Some(Some(address)) = addresses.pop() {
+            Event::End(TagEnd::Link | TagEnd::Image) => match ends.pop() {
+                Some(LinkEnd::Tag) => events.push(Event::InlineHtml("</a>".into())),
+                Some(LinkEnd::Address(address)) => {
                     events.push(Event::Text(format!(" ({address})").into()));
                 }
+                Some(LinkEnd::Nothing) | None => {}
+            },
+            Event::Text(text) if links && !code && ends.is_empty() && raw.is_none() => {
+                events.push(Event::InlineHtml(link_addresses(&text).into()));
+            }
+            Event::Start(Tag::CodeBlock(kind)) => {
+                code = true;
+                events.push(Event::Start(Tag::CodeBlock(kind)));
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                code = false;
+                events.push(Event::End(TagEnd::CodeBlock));
             }
             Event::Start(Tag::HtmlBlock) => raw = Some(String::new()),
             Event::End(TagEnd::HtmlBlock) => {
@@ -69,6 +117,44 @@ pub fn to_html(text: &str) -> String {
     }
     let mut out = String::new();
     html::push_html(&mut out, events.into_iter());
+    out
+}
+
+fn is_web(address: &str) -> bool {
+    address.starts_with("https://") || address.starts_with("http://")
+}
+
+fn link_start(address: &str) -> String {
+    format!(
+        "<a href=\"{}\" target=\"_blank\" rel=\"noreferrer\">",
+        escape(address)
+    )
+}
+
+/// Returns `text` as HTML, with a link for each web address in it.
+fn link_addresses(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = ["https://", "http://"]
+        .iter()
+        .filter_map(|scheme| rest.find(scheme))
+        .min()
+    {
+        let (before, from) = rest.split_at(start);
+        let end = from
+            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`'))
+            .unwrap_or(from.len());
+        // What ends the sentence is not part of the address.
+        let address = from[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\'', '*']);
+        out.push_str(&escape(before));
+        if matches!(address, "https://" | "http://") {
+            out.push_str(address);
+        } else {
+            out.push_str(&format!("{}{}</a>", link_start(address), escape(address)));
+        }
+        rest = &from[address.len()..];
+    }
+    out.push_str(&escape(rest));
     out
 }
 

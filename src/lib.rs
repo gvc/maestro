@@ -22,3 +22,4 @@ mod testkit;
 pub mod tui;
 pub mod usage;
 mod watch;
+pub mod web;

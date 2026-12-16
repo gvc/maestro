@@ -629,3 +629,29 @@ fn agents_write_to_their_tasks_without_a_readable_config() {
     }
     assert_eq!(e.store.get(&task.id).unwrap().comments.len(), 3);
 }
+
+#[test]
+fn web_takes_only_a_port() {
+    let e = new_env();
+    for (args, why) in [
+        (
+            vec!["web", "--port", "x"],
+            "port \"x\" is not a number to 65535",
+        ),
+        (
+            vec!["web", "--port", "70000"],
+            "port \"70000\" is not a number to 65535",
+        ),
+        (vec!["web", "8080"], "web takes only --port <N>"),
+    ] {
+        let (code, out, err_out) = e.run("", &args);
+        assert!(
+            code == EXIT_USAGE && out.is_empty(),
+            "{args:?}: exit {code}"
+        );
+        assert!(
+            err_out.starts_with(&format!("maestro: {why}\n")),
+            "{err_out}"
+        );
+    }
+}

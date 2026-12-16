@@ -4,7 +4,7 @@ use jiff::civil::date;
 use jiff::tz::TimeZone;
 
 use super::diff::Hunk;
-use super::markdown::to_html;
+use super::markdown::{to_html, to_html_with_links};
 use super::*;
 
 const URL: &str = "https://github.com/o/r/pull/2";
@@ -371,4 +371,51 @@ fn only_the_agent_explains_the_pull_request() {
     assert!(alone.contains("In short") && alone.contains("Adds the key."));
     let both = page(&pr, &[mine, theirs], Ok(DIFF), Look::Plain);
     assert_eq!(both, alone, "a comment of another person changes the page");
+}
+
+#[test]
+fn markdown_with_links_opens_web_addresses_only() {
+    let link = |address: &str, text: &str| {
+        format!("<a href=\"{address}\" target=\"_blank\" rel=\"noreferrer\">{text}</a>")
+    };
+    let cases = [
+        (
+            "[a *b*](https://x.y/?a=1&b=2)",
+            link("https://x.y/?a=1&amp;b=2", "a <em>b</em>"),
+        ),
+        ("<https://x.y>", link("https://x.y", "https://x.y")),
+        (
+            "(https://x.y/a_b_c).",
+            format!("({}).", link("https://x.y/a_b_c", "https://x.y/a_b_c")),
+        ),
+        (
+            "![shot](https://x.y/a.png)",
+            link("https://x.y/a.png", "shot"),
+        ),
+        ("[a](javascript:alert(1))", "a (javascript:alert(1))".into()),
+        ("`https://x.y`", "<code>https://x.y</code>".into()),
+        ("a <b & https://", "a &lt;b &amp; https://".into()),
+    ];
+    for (text, want) in cases {
+        assert_eq!(
+            to_html_with_links(text),
+            format!("<p>{want}</p>\n"),
+            "{text}"
+        );
+    }
+    let quoted = to_html_with_links("https://x.y/\" onclick=\"a");
+    assert!(!quoted.contains("\" onclick=\"a"), "{quoted}");
+}
+
+#[test]
+fn a_page_takes_the_mode_it_is_given() {
+    let pr = gh::Detail {
+        body: "@media (prefers-color-scheme: light)".into(),
+        ..gh::Detail::default()
+    };
+    let page = page(&pr, &[], Ok(""), Look::Plain);
+    let dark = in_mode(&page, true);
+    assert!(dark.contains("@media not all {") && !dark.contains("@media all {"));
+    assert!(in_mode(&page, false).contains("@media all {"));
+    assert!(dark.contains("<p>@media (prefers-color-scheme: light)</p>"));
 }

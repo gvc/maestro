@@ -285,6 +285,22 @@ impl Store {
         self.tasks_of(&project).add_comment(&project, id, text)
     }
 
+    /// Makes the changes of `edit` to the task. It fails when a field to change is no longer what the
+    /// user saw (see [`TaskEdit::check`]).
+    pub fn edit_task(&self, id: &str, edit: &TaskEdit) -> Result<()> {
+        if let Some(title) = &edit.title {
+            check_title(&title.to)?;
+        }
+        if let Some(status) = &edit.status {
+            check_status(&status.to)?;
+        }
+        if edit.is_empty() {
+            return Ok(());
+        }
+        let project = self.find(id)?;
+        self.tasks_of(&project).edit(&project, id, edit)
+    }
+
     /// Moves the todo or backlog task `id` from project `from` to project `to`, and returns the
     /// task under its new ID. Go names this `Move`; `move` is a Rust keyword.
     ///
