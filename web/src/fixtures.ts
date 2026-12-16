@@ -1,0 +1,67 @@
+// Data for the tests.
+
+import type { Can, Launch, Page, Task } from './types';
+
+const NOTHING: Can = {
+  start: null,
+  grill: false,
+  junji: false,
+  sleep: null,
+  pr: false,
+  merge: false,
+  done: null,
+  delete: null,
+  move: [],
+};
+
+export function aTask(id: string, change: Partial<Omit<Task, 'can'>> & { can?: Partial<Can> }): Task {
+  const cannot = Object.fromEntries(Object.keys(NOTHING).map((name) => [name, `no ${name}`]));
+  return {
+    id,
+    project: 'a',
+    title: `Title of ${id}`,
+    status: 'todo',
+    created: null,
+    done: null,
+    description: '',
+    descriptionHtml: '',
+    checklist: [],
+    comments: [],
+    issue: null,
+    kept: false,
+    agent: null,
+    launch: null,
+    cannot,
+    ...change,
+    can: { ...NOTHING, ...change.can },
+  };
+}
+
+export function anAgent(): Launch {
+  return {
+    branch: 'dev/a',
+    worktree: '/w',
+    agentError: null,
+    stopped: null,
+    pr: null,
+    prError: null,
+    prChecked: false,
+    cleanup: null,
+  };
+}
+
+export function page(tasks: Task[]): Page {
+  const project = (name: string) => ({
+    name,
+    prefix: name.toUpperCase(),
+    repo: `~/${name}`,
+    claudeConfigDir: '',
+    permissionMode: '',
+    model: '',
+    keepDoneDays: 0,
+    archived: false,
+    issues: false,
+    counts: {},
+  });
+  return { error: null, projects: [project('a'), project('b')], tasks };
+}

@@ -218,7 +218,7 @@ fn the_page_leaves_out_archived_projects_and_old_done_tasks() {
     assert!(ids(&board).is_empty());
     assert_eq!(page(&board)["projects"][1]["archived"], true);
     assert_eq!(
-        refusal(board.create("notes", "More", "", Status::Todo)),
+        refusal(board.create("notes", "More", "", &[], Status::Todo)),
         "project notes is archived"
     );
 }
@@ -451,8 +451,18 @@ fn an_edit_does_not_undo_the_change_of_an_agent() {
 fn tasks_move_between_lists_and_projects() {
     let e = Env::new();
     let board = e.board();
-    let id = board.create("maestro", " Sort ", "", Status::Todo).unwrap();
-    assert_eq!(task(&board, &id)["title"], "Sort");
+    let items = ["One".to_owned(), "Two".to_owned()];
+    let made = board.create("maestro", " Sort ", "All.", &items, Status::Todo);
+    let id = made.unwrap();
+    let t = task(&board, &id);
+    assert_eq!(
+        (&t["title"], &t["description"]),
+        (&json!("Sort"), &json!("All."))
+    );
+    assert_eq!(
+        t["checklist"],
+        json!([{"text": "One", "done": false}, {"text": "Two", "done": false}])
+    );
     assert_eq!(
         refusal(board.set_status(&id, Status::Todo)),
         "MAE-1 is todo: only backlog tasks move to todo"

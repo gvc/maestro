@@ -104,13 +104,22 @@ struct NewTask {
     title: String,
     #[serde(default)]
     description: String,
+    /// The texts of the items.
+    #[serde(default)]
+    checklist: Vec<String>,
     status: String,
 }
 
 async fn create(State(board): Shared, Json(new): Json<NewTask>) -> Response {
     run(board, move |board| {
         let status = Status::parse(&new.status);
-        board.create(&new.project, &new.title, &new.description, status)
+        board.create(
+            &new.project,
+            &new.title,
+            &new.description,
+            &new.checklist,
+            status,
+        )
     })
     .await
 }

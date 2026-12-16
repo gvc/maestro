@@ -21,7 +21,8 @@ use crate::launch::{Launcher, Skill};
 use crate::review;
 use crate::rules::{self, Busy, Delete, Done, Facts, Start};
 use crate::store::{
-    Agent, Config, Launch, Look, Project, ProjectEdit, Status, Store, Task, TaskEdit,
+    Agent, CHECKLIST_HEADING, Config, Launch, Look, Project, ProjectEdit, Status, Store, Task,
+    TaskEdit,
 };
 use crate::watch::{
     AgentCheck, CHECK_TIMEOUT, CLEANUP_TIMEOUT, FOCUS_TIMEOUT, LAUNCH_TIMEOUT, MERGE_TIMEOUT,
@@ -708,12 +709,13 @@ impl Board {
         deleted.map_err(failed("delete", id))
     }
 
-    /// Makes a task and returns its ID.
+    /// Makes a task with the open items `checklist` and returns its ID.
     pub fn create(
         &self,
         project: &str,
         title: &str,
         description: &str,
+        checklist: &[String],
         status: Status,
     ) -> Outcome<String> {
         let (store, project) = {
@@ -728,7 +730,16 @@ impl Board {
             let word = rules::status_word(&status);
             return Err(Failure::Refused(format!("a new task cannot be {word}")));
         }
-        let task = store.create(&project, title, description, status)?;
+        // A task file and an issue have the checklist in their text.
+        let mut text = description.trim().to_owned();
+        if !checklist.is_empty() {
+            text += &format!("\n\n{CHECKLIST_HEADING}\n\n");
+            for item in checklist {
+                let words: Vec<&str> = item.split_whitespace().collect();
+                text += &format!("- [ ] {}\n", words.join(" "));
+            }
+        }
+        let task = store.create(&project, title, &text, status)?;
         self.refresh();
         Ok(task.id)
     }

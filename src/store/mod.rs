@@ -51,6 +51,7 @@ pub use lock::HomeLock;
 pub use look::{LOOK_FILE, Look};
 pub use project::ProjectEdit;
 pub use review::REVIEWS_DIR;
+pub(crate) use task::CHECKLIST_HEADING;
 pub use task::{ChecklistItem, Comment, IssueRef, Status, Task, parse, valid_id};
 
 use crate::error::{Error, ErrorKind, Result, quote};
