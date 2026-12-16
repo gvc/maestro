@@ -88,15 +88,26 @@ impl Model {
             Start::Resume => return self.resume(&t),
             Start::Launch => {}
         }
-        let Some(project) = self.project(&t.project).cloned() else {
+        let Some(project) = self.project(&t.project) else {
             return Vec::new();
         };
-        if let Some(skill) = skill.filter(|s| !self.has_skill(&project, *s)) {
+        if let Some(skill) = skill.filter(|s| !self.has_skill(project, *s)) {
             let check = self.skills.get(&project.name);
-            self.action_err = rules::skill_problem(check, &project, skill)
+            self.action_err = rules::skill_problem(check, project, skill)
                 .map(|problem| format!("{}: {problem}", t.id));
             return Vec::new();
         }
+        self.launch(k, skill)
+    }
+
+    /// Launches task `k` in a command, with an agent that uses `skill` before it builds when one is
+    /// given. The list may not show the task yet.
+    pub(super) fn launch(&mut self, k: TaskKey, skill: Option<Skill>) -> Vec<Cmd> {
+        let (Some(project), Some(launcher)) =
+            (self.project(&k.project).cloned(), self.launcher.clone())
+        else {
+            return Vec::new();
+        };
         self.launching.push(k.clone());
         self.show_launch(&k);
         vec![Cmd::run(move || {

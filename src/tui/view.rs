@@ -46,10 +46,20 @@ pub(super) const FILTER_GAP: &str = "  ";
 pub(super) const CHOICE_GAP: &str = "  ";
 pub(super) const HINT_GAP: &str = "  ";
 
-/// The task list keys that the hints row leaves out, in this order, when it is too narrow for
-/// every key. They are the keys a user knows best and one that is seldom needed, and the key help
-/// still lists them.
-const HINT_DROPS: [&str; 4] = ["↑↓ select", "q quit", "D delete", "/ project"];
+/// The keys of the task list, then those of the forms, that the hints row leaves out, in this
+/// order, when it is too narrow for every key. They are the keys a user knows best and one that is
+/// seldom needed, and the key help still lists them.
+const HINT_DROPS: [&str; 7] = [
+    "↑↓ select",
+    "q quit",
+    "D delete",
+    "/ project",
+    "←/→ cursor",
+    "tab field",
+    "type filter",
+];
+/// Sets what the hints row is about apart from its keys.
+pub(super) const ABOUT_GAP: &str = " · ";
 
 /// The layout of a task row at one terminal width. A zero width drops the column.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -338,13 +348,13 @@ impl Model {
         if self.confirm.is_some() {
             return Line::from(vec![
                 span(about, th.text),
-                span(format!(" · {keys}"), th.muted),
+                span(format!("{ABOUT_GAP}{keys}"), th.muted),
             ]);
         }
         let row = if about.is_empty() {
             keys
         } else {
-            format!("{about} · {keys}")
+            format!("{about}{ABOUT_GAP}{keys}")
         };
         Line::from(span(row, th.muted))
     }
@@ -411,10 +421,18 @@ impl Model {
             } else {
                 keys.push("←/→ cursor");
             }
-            keys.extend([submit, "esc cancel"]);
+            keys.push(submit);
+            if form.kind == Kind::Task {
+                keys.push("ctrl+enter launch");
+            }
+            keys.push("esc cancel");
+            let keys = keys.into_iter().map(String::from).collect();
+            let about = clean(&name);
+            let (cells, _) = self.size();
+            let room = cells.saturating_sub(width(&about) + width(ABOUT_GAP));
             return Hints {
-                about: clean(&name),
-                keys: keys.into_iter().map(String::from).collect(),
+                about,
+                keys: fit_hints(keys, room),
             };
         }
         if self.help {

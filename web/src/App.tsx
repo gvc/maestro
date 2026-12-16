@@ -138,6 +138,14 @@ function Main({ page, online }: { page: Page; online: boolean }) {
     setBusy((old) => new Set([...old].filter((other) => other !== id)));
   };
 
+  /** Launches task `id`, or resumes its agent. */
+  const start = (id: string, body: object) =>
+    void attempt(id, async () => {
+      showLaunch(id);
+      await post(taskPath(id, 'start'), body);
+      showStarted(id);
+    });
+
   const run = ({ does, ask }: Action, t: Task) => {
     setNotice('');
     if ('open' in does) {
@@ -146,14 +154,9 @@ function Main({ page, online }: { page: Page; online: boolean }) {
       else setReading(open ? null : { id: t.id, head: t.launch?.pr?.head ?? '' });
       return;
     }
-    const starts = does.post === 'start' && t.can.start !== 'focus';
-    const send = () =>
-      void attempt(t.id, async () => {
-        if (starts) showLaunch(t.id);
-        await post(taskPath(t.id, does.post), does.body);
-        if (starts) showStarted(t.id);
-      });
+    const send = () => void attempt(t.id, () => post(taskPath(t.id, does.post), does.body));
     if (ask) setDialog({ kind: 'ask', ...ask, onYes: send });
+    else if (does.post === 'start' && t.can.start !== 'focus') start(t.id, does.body ?? {});
     else send();
   };
 
@@ -360,7 +363,10 @@ function Main({ page, online }: { page: Page; online: boolean }) {
           projects={active}
           project={project || task?.project || ''}
           status={view === 'backlog' ? 'backlog' : 'todo'}
-          onMade={follow}
+          onMade={(id, to, status, launch) => {
+            follow(id, to, status);
+            if (launch) start(id, {});
+          }}
           onClose={close}
         />
       )}

@@ -1,5 +1,5 @@
  1 Tasks   2   3   4   5   / workbench                ? keys
-filter by project · type filter  ←/→ project  enter apply  …
+filter by project · ←/→ project  enter apply  esc cancel
 ○ Todo 1
 
 › WOR-1    Clean the inbox              workbench     Dec 08

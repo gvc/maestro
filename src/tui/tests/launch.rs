@@ -408,6 +408,114 @@ fn test_enter_launches_from_backlog() {
     assert_eq!(screen(&m)[2], "No tasks");
 }
 
+/// Opens the new-task form of view `view` and types a title.
+fn fill_task_form(m: &mut Model, view: &str) {
+    press(m, &[view, "n"]);
+    type_text(m, "Start me now");
+}
+
+#[test]
+fn test_ctrl_enter_creates_and_launches() {
+    for view in ["1", "2"] {
+        let (_dir, s, cfg) = fixture();
+        let f = Arc::new(Fake::new(&s));
+        let mut m = open_with_launcher(&s, &cfg, f.clone());
+        fill_task_form(&mut m, view);
+        press_run(&mut m, "ctrl+enter");
+
+        assert!(!m.form.open(), "view {view}: form still open");
+        assert_eq!(f.calls().launched, ["maestro/MAE-5"], "view {view}");
+        let task = s.get("MAE-5").unwrap();
+        assert_eq!(
+            (task.title.as_str(), task.status),
+            ("Start me now", Status::InProgress)
+        );
+        assert_eq!(err_line(&m), "");
+        press(&mut m, &["1"]);
+        index_of(&screen(&m), "◐ In progress 2");
+    }
+}
+
+#[test]
+fn test_a_task_that_launches_from_the_form_spins() {
+    let (_dir, s, cfg) = fixture();
+    let f = Arc::new(Fake::new(&s));
+    let mut m = open_with_launcher(&s, &cfg, f.clone());
+    fill_task_form(&mut m, "1");
+    let mut create = m.update(key("ctrl+enter"));
+    let Some(Cmd::Run(create)) = create.pop() else {
+        panic!("ctrl+enter ran no command");
+    };
+    let mut launch = m.update(create());
+    let Cmd::Run(read) = launch.remove(0) else {
+        panic!("no read after the write");
+    };
+    m.update(read()); // the launch has not returned
+    assert!(f.calls().launched.is_empty());
+    let row = selected_line(&m);
+    assert!(
+        row.contains("MAE-5") && row.contains("⠋ launching"),
+        "{row}"
+    );
+
+    run(&mut m, launch, false);
+    assert_eq!(f.calls().launched, ["maestro/MAE-5"]);
+    let row = selected_line(&m);
+    assert!(row.contains("MAE-5") && !row.contains("launching"), "{row}");
+}
+
+#[test]
+fn test_a_failed_launch_from_the_form_keeps_the_task() {
+    let (_dir, s, cfg) = fixture();
+    let f = Arc::new(Fake::new(&s));
+    f.calls().err = Some("rex new: server not running".into());
+    let mut m = open_with_launcher(&s, &cfg, f.clone());
+    fill_task_form(&mut m, "1");
+    press_run(&mut m, "ctrl+enter");
+    assert_eq!(
+        err_line(&m),
+        "error: launch MAE-5: rex new: server not running"
+    );
+    assert!(!m.form.open(), "the task is there: the form must close");
+    assert_eq!(s.get("MAE-5").unwrap().status, Status::Todo);
+
+    f.calls().err = None;
+    press_run(&mut m, "enter"); // the new task is selected
+    assert_eq!(f.calls().launched, ["maestro/MAE-5", "maestro/MAE-5"]);
+    assert_eq!(s.get("MAE-5").unwrap().status, Status::InProgress);
+}
+
+#[test]
+fn test_ctrl_enter_launches_only_a_created_task() {
+    let (_dir, s, cfg) = fixture();
+    let f = Arc::new(Fake::new(&s));
+    let mut m = open_with_launcher(&s, &cfg, f.clone());
+    press(&mut m, &["n"]);
+    press_run(&mut m, "ctrl+enter");
+    assert_eq!(err_line(&m), "error: title is required");
+    press(&mut m, &["esc", "N"]);
+    press_run(&mut m, "ctrl+enter"); // no key of the other forms
+    assert!(m.form.open() && err_line(&m).is_empty());
+
+    // The write fails: the form stays and nothing launches.
+    press(&mut m, &["esc"]);
+    fill_task_form(&mut m, "1");
+    let dir = s.home.join("projects/maestro");
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::write(&dir, "").unwrap();
+    press_run(&mut m, "ctrl+enter");
+    assert!(m.form.open() && !err_line(&m).is_empty());
+    assert!(f.calls().launched.is_empty());
+
+    // Without a launcher, the form stays and makes no task.
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    fill_task_form(&mut m, "1");
+    press_run(&mut m, "ctrl+enter");
+    assert_eq!(err_line(&m), "error: launching is not set up");
+    assert!(m.form.open() && s.get("MAE-5").is_err());
+}
+
 // go: internal/tui TestGLaunchesWithGrilling
 #[test]
 fn test_g_launches_with_grilling() {

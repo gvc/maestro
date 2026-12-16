@@ -34,6 +34,7 @@ const SECTIONS: [string, [string, string][]][] = [
     'Forms and questions',
     [
       ['⌘ enter', 'save the form'],
+      ['ctrl enter', 'create the task and launch it'],
       ['esc', 'cancel'],
       ['y', 'yes'],
       ['any other key', 'cancel the question'],

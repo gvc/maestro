@@ -36,6 +36,7 @@ fn test_key_names() {
         (BackTab, shift, "shift+tab", ""),
         (Enter, none, "enter", ""),
         (Enter, shift, "shift+enter", ""),
+        (Enter, ctrl, "ctrl+enter", ""),
         (Esc, none, "esc", ""),
         (Up, none, "up", ""),
     ];

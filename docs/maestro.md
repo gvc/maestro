@@ -198,9 +198,9 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
 | `/` | anywhere | filter by project (form: type to filter, `←` `→` pick, `enter` apply, `esc` cancel) |
 | `esc` | anywhere | show all projects |
 | `↑` `↓`, `k` `j` | anywhere | select a task or a project; in the Stats view, scroll the table |
-| `n` | Tasks or Backlog view | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `ctrl+a` `ctrl+e` jump to the start and the end, `alt+backspace` `alt+delete` delete the word before and after the cursor, `enter` create, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
+| `n` | Tasks or Backlog view | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `ctrl+a` `ctrl+e` jump to the start and the end, `alt+backspace` `alt+delete` delete the word before and after the cursor, `enter` create, `ctrl+enter` create and launch, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
 | `n` | Projects view | new project, as `N` |
-| `N` | anywhere | new project in `config.yml` (form: name, repo, prefix, Claude config dir, permission mode; keys as in the task form) |
+| `N` | anywhere | new project in `config.yml` (form: name, repo, prefix, Claude config dir, permission mode; keys as in the task form, less `ctrl+enter`) |
 | `e` | Projects view | edit the project (form: repo, prefix, Claude config dir, permission mode, model, days to keep done tasks; `enter` save, `esc` cancel) |
 | `a` | Projects view | archive the project, or restore an archived one |
 | `enter` | todo or backlog task | launch |
@@ -227,7 +227,8 @@ narrow, `↑↓ select` drops out first, then `q quit`, then `D delete`, then `/
 a todo task's row has neither `↑↓ select` nor `q quit`, and with both `g` and `J` it has no
 `D delete` either. `N` and `?` show at the right end of the tabs row. When that row is too narrow,
 `N` drops out first, then `?`, then the names of the views that are not open. At 80 columns there is
-no `N`, and at 60 columns the other views show only their numbers.
+no `N`, and at 60 columns the other views show only their numbers. In a form, `←/→ cursor` drops out
+first, then `tab field`, then `type filter`.
 
 In the task views and the Projects view, each group has a blank line above and below its rows. On a
 screen of fewer than 20 rows the tasks and projects get these lines.
@@ -238,6 +239,11 @@ as at 80 columns, and in one column on a narrower screen. When they are taller t
 `↓` or `k` `j` scroll them. While the list is open, other keys do nothing, except `ctrl+c`, which
 quits. In a form, `?` types a question mark. `src/tui/help.rs` holds the list: a new or changed key
 goes there and in the table above.
+
+`ctrl+enter` in the new-task form creates the task and launches it, so you do not press `enter` twice.
+If the launch fails, the task stays in the list, the error line says why, and `enter` on the task
+tries again. The key needs a terminal with the kitty keyboard protocol, such as Rex. Other terminals
+send a plain `enter`, which only creates the task.
 
 The project field of the new-task form filters the configured projects, less the archived ones, by
 code (prefix) or name, ignoring case and spaces. A whole code or name ranks first, then a name or
@@ -395,6 +401,8 @@ can: then Show in Rex goes to the Rex app that shows that pane, as `enter` does 
   item ticks it, and the field under the comments adds one. When an agent changed a field that you
   edited, the save fails and the form keeps your text. You can then read the new text and replace
   it with yours.
+- In the new-task form, Create or `⌘ enter` makes the task. Create and launch, or `ctrl+enter`, also
+  launches it.
 - The page follows the dark or light mode of the system. The button at the top right switches it,
   and the browser remembers the choice.
 - `c`, or the Cyber button, turns the cyber look on and off (see Cyber look).
@@ -537,7 +545,7 @@ To add a back-end:
 
 ### Launch
 
-`enter` on a todo or backlog task:
+`enter` on a todo or backlog task, or `ctrl+enter` in the new-task form once the task is there:
 
 1. Gets the worktree `<repo>/.claude/worktrees/<ID>` and its branch, the first that applies:
    - An existing worktree at that path is kept with its branch.
@@ -843,7 +851,8 @@ selected row. A task file written outside the TUI shows up at the next refresh w
 A launch takes a few seconds while git fetches `origin` and adds the worktree and Rex opens the tab.
 From the press of `enter`, `g` or `J` until the launcher returns, the task's row and its details show a
 spinner where the agent state goes: a green braille glyph at 12 frames a second, then `launching`,
-or `resuming` for a stopped agent. The spinner stops when the launcher returns, and the agent's
+or `resuming` for a stopped agent. A task launched with `ctrl+enter` spins from the moment its row
+shows. The spinner stops when the launcher returns, and the agent's
 first state, usually `● working`, shows when its first hook fires. A failed launch shows its error
 instead. A merge shows the same spinner with `merging` (see Pull requests). Tasks that spin at the
 same time spin in step.
@@ -1342,6 +1351,8 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - Grilling is the first phase of the task's one agent session, not a step of its own. The build
   keeps what the agent learned about the code while grilling, and the record comment keeps the
   result on disk for a later launch.
+- `enter` in the new-task form only creates the task, and `ctrl+enter` also launches it. Many tasks
+  are notes for later, and an agent started by mistake costs a worktree, a tab and tokens.
 - `g` chooses grilling at launch, when you can see how unclear the task is. Nothing is stored, so
   hand edits stay safe.
 - The agent grills in its Rex tab, in plain text. A grilling pane in the TUI would need the agent

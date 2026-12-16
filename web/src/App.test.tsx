@@ -153,6 +153,41 @@ test('a new task gets the selection when the server sends it', async () => {
   expect(selected()).toContain('A-2');
 });
 
+test('a new task launches at once with ctrl+enter or its button, and not with ⌘ enter', async () => {
+  const title = () => screen.getByLabelText('Title');
+  const ways: [() => void, boolean][] = [
+    [() => fireEvent.keyDown(title(), { key: 'Enter', ctrlKey: true }), true],
+    [() => fireEvent.click(screen.getByText('Create and launch')), true],
+    [() => fireEvent.keyDown(title(), { key: 'Enter', metaKey: true }), false],
+  ];
+  send([todo('A-1')]);
+  answer = () => Response.json('A-2');
+  for (const [submit, launches] of ways) {
+    posts = [];
+    press('n');
+    fireEvent.change(title(), { target: { value: 'Sort' } });
+    submit();
+    await settle();
+    const paths = posts.map(([path]) => path);
+    expect(paths).toEqual(['/api/tasks', ...(launches ? ['/api/tasks/A-2/start'] : [])]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  }
+});
+
+test('a launch that fails after the create says why, and the form closes', async () => {
+  send([todo('A-1')]);
+  press('n');
+  fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Sort' } });
+  answer = () =>
+    posts.length === 1
+      ? Response.json('A-2')
+      : Response.json({ error: 'launch A-2: no rex' }, { status: 500 });
+  fireEvent.click(screen.getByText('Create and launch'));
+  await settle();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('status').textContent).toBe('launch A-2: no rex');
+});
+
 test('the open PR merges at the commit that the user reads', async () => {
   const withHead = (head: string) => {
     const pr = { number: 7, title: 'Fix', url: 'u', state: 'open', head };

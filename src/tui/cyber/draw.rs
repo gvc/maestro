@@ -30,8 +30,8 @@ use crate::tui::stats::{StatsLine, StatsTable, StatsView, fit_right};
 use crate::tui::text::{clean, fit, line_width, span, truncate, truncate_line, width};
 use crate::tui::theme::{Palette, Role, Theme, mix};
 use crate::tui::view::{
-    ADD_PROJECT_HINT, ALL_PROJECTS, CHOICE_GAP, COL_GAP, Columns, DATE_SHORT, FILTER_GAP,
-    HELP_HINT, HINT_GAP, Hints, ID_WIDTH, MARKER_WIDTH, TAB_GAP, columns, format_time,
+    ABOUT_GAP, ADD_PROJECT_HINT, ALL_PROJECTS, CHOICE_GAP, COL_GAP, Columns, DATE_SHORT,
+    FILTER_GAP, HELP_HINT, HINT_GAP, Hints, ID_WIDTH, MARKER_WIDTH, TAB_GAP, columns, format_time,
     lists_issues, tab_label,
 };
 
@@ -315,7 +315,7 @@ impl Model {
             } else {
                 th.muted
             };
-            spans.extend([span(about, style), span(" · ", th.muted)]);
+            spans.extend([span(about, style), span(ABOUT_GAP, th.muted)]);
         }
         spans.extend(self.key_spans(&keys));
         Line::from(spans)
