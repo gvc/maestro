@@ -9,3 +9,7 @@
 .koi/run/session-reuse/**/live.json*
 # Rust build output.
 target/
+# The web app: its packages and its build, less the file that keeps the folder.
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep

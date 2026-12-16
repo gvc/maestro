@@ -4,10 +4,11 @@
 use super::fuzzy::match_projects;
 use super::input::{Input, graphemes, wrap};
 use super::key::Key;
-use super::model::{MIN_LIST_ROWS, Model, TaskKey, VIEWS, key_of, takes};
+use super::model::{MIN_LIST_ROWS, Model, TaskKey, VIEWS, key_of};
 use super::text::clean;
 use super::{Cmd, Msg, Wrote};
 use crate::error::quote;
+use crate::rules::takes;
 use crate::store::{Project, Status};
 
 /// Which form is open.

@@ -30,15 +30,16 @@ use std::io::{self, Read};
 use std::process::Command;
 use std::time::Duration;
 
-pub use actions::{AgentCheck, PrState, SkillCheck};
 pub use key::Key;
 pub use model::Model;
 pub use run::run;
 
+pub use crate::watch::{AgentCheck, PrState, SkillCheck};
+
 use crate::error::{Error, Result};
 use crate::exec::Deadline;
 use crate::launch::{self, Check, Skill};
-use crate::store::{Agent, Draft, Launch, Project, Task};
+use crate::store::{Agent, Config, Draft, Launch, Project, Task};
 use crate::{gh, usage};
 
 /// The input the TUI reads keys from. A terminal is read through its events; anything else, such
@@ -177,6 +178,8 @@ pub struct Loaded {
     pub(crate) tasks: Vec<Task>,
     pub(crate) agents: Vec<Agent>,
     pub(crate) launches: Vec<Launch>,
+    /// The projects, as `config.yml` has them now. `None` without a file that can be read.
+    pub(crate) config: Option<Config>,
     pub(crate) err: Option<String>,
     /// The write generation when the read was requested.
     pub(crate) generation: u64,

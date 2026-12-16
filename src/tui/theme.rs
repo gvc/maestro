@@ -3,6 +3,7 @@
 use ratatui::style::{Color, Modifier, Style};
 
 use crate::gh;
+use crate::rules::{pr_word, status_word};
 use crate::store::{AgentState, Status};
 
 /// The Midori colors the TUI uses. Midori is the theme in `~/code/dotfiles`
@@ -279,17 +280,17 @@ fn look(glyph: &'static str, word: impl Into<String>, role: Role) -> Look {
 }
 
 pub(crate) fn status_look(s: &Status) -> Look {
-    let (glyph, word, heading, japanese, role) = match s {
-        Status::Backlog => ("◌", "backlog", "Backlog", "保留", Role::Text),
-        Status::Todo => ("○", "todo", "Todo", "未着手", Role::Text),
-        Status::InProgress => ("◐", "in progress", "In progress", "進行中", Role::Text),
-        Status::Done => ("✓", "done", "Done", "完了", Role::Done),
-        other => ("?", other.as_str(), other.as_str(), "", Role::Text),
+    let (glyph, heading, japanese, role) = match s {
+        Status::Backlog => ("◌", "Backlog", "保留", Role::Text),
+        Status::Todo => ("○", "Todo", "未着手", Role::Text),
+        Status::InProgress => ("◐", "In progress", "進行中", Role::Text),
+        Status::Done => ("✓", "Done", "完了", Role::Done),
+        other => ("?", other.as_str(), "", Role::Text),
     };
     Look {
         heading: heading.into(),
         japanese,
-        ..look(glyph, word, role)
+        ..look(glyph, status_word(s), role)
     }
 }
 
@@ -334,11 +335,12 @@ pub(crate) fn agent_look(a: &AgentState) -> Look {
 
 /// How a pull request state shows on screen.
 pub(crate) fn pr_look(pr: &gh::Pr) -> Look {
-    match pr.state.as_str() {
-        gh::STATE_OPEN if pr.is_draft => look("◌", "draft", Role::Text),
-        gh::STATE_OPEN => look("○", "open", Role::Text),
-        gh::STATE_MERGED => look("✓", "merged", Role::Done),
-        gh::STATE_CLOSED => look("✕", "closed", Role::Text),
-        other => look("?", other.to_lowercase(), Role::Text),
-    }
+    let (glyph, role) = match pr.state.as_str() {
+        gh::STATE_OPEN if pr.is_draft => ("◌", Role::Text),
+        gh::STATE_OPEN => ("○", Role::Text),
+        gh::STATE_MERGED => ("✓", Role::Done),
+        gh::STATE_CLOSED => ("✕", Role::Text),
+        _ => ("?", Role::Text),
+    };
+    look(glyph, pr_word(pr), role)
 }

@@ -6,7 +6,7 @@ use std::time::Duration;
 use super::launch::*;
 use super::moves::err_line;
 use super::*;
-use crate::tui::actions::SKILL_INTERVAL;
+use crate::watch::SKILL_INTERVAL;
 
 fn hints(m: &Model) -> String {
     screen(m)[1].clone()

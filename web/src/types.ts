@@ -1,0 +1,89 @@
+// What the server sends. `src/web/page.rs` has the same types.
+
+export interface Page {
+  error: string | null;
+  projects: Project[];
+  tasks: Task[];
+}
+
+export interface Project {
+  name: string;
+  prefix: string;
+  repo: string;
+  claudeConfigDir: string;
+  permissionMode: string;
+  model: string;
+  /** Zero means the default. */
+  keepDoneDays: number;
+  archived: boolean;
+  /** New tasks are GitHub issues. */
+  issues: boolean;
+  /** How many tasks have each status. */
+  counts: Partial<Record<string, number>>;
+}
+
+export interface Task {
+  id: string;
+  project: string;
+  title: string;
+  status: string;
+  created: string | null;
+  done: string | null;
+  description: string;
+  descriptionHtml: string;
+  checklist: Item[];
+  comments: Comment[];
+  issue: { number: number; url: string; mine: boolean } | null;
+  /** The done task is inside its keep period. */
+  kept: boolean;
+  agent: string | null;
+  launch: Launch | null;
+  can: Can;
+  /** Why the actions that are not in `can` do not apply now. */
+  cannot: Partial<Record<keyof Can, string>>;
+}
+
+export interface Item {
+  text: string;
+  done: boolean;
+}
+
+export interface Comment {
+  time: string;
+  author: string;
+  html: string;
+}
+
+export interface Launch {
+  branch: string;
+  worktree: string;
+  agentError: string | null;
+  stopped: { worktreeMissing: boolean; changes: number } | null;
+  pr: Pr | null;
+  prError: string | null;
+  prChecked: boolean;
+  cleanup: { running: boolean; error: string | null; kept: string } | null;
+}
+
+export interface Pr {
+  number: number;
+  title: string;
+  url: string;
+  state: string;
+  /** The last commit. */
+  head: string;
+}
+
+export interface Can {
+  start: 'launch' | 'focus' | 'resume' | null;
+  grill: boolean;
+  junji: boolean;
+  /** `ask` when the agent may be in the middle of a turn. */
+  sleep: 'now' | 'ask' | null;
+  pr: boolean;
+  merge: boolean;
+  done: 'mark' | 'cleanUp' | null;
+  delete: 'task' | 'worktree' | null;
+  /** The projects that the task can move to. */
+  move: string[];
+}

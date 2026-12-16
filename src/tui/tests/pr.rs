@@ -12,8 +12,8 @@ use crate::gh;
 use crate::launch::worktree_path;
 use crate::store::{Launch, RexPane};
 use crate::testkit::{self, GhCall};
-use crate::tui::actions::PR_INTERVAL;
 use crate::tui::theme::{MIDORI_DARK, Role, pr_look};
+use crate::watch::PR_INTERVAL;
 
 fn draft() -> gh::Pr {
     gh::Pr {

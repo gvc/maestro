@@ -8,6 +8,7 @@ mod differential;
 mod draft;
 mod github;
 mod launch;
+mod lock;
 mod look;
 mod moves;
 mod project;

@@ -324,16 +324,21 @@ impl Model {
         })
     }
 
-    /// Takes the config of a write that added or changed project `name`. After a form, the Projects
-    /// view selects the project. The other views filter by it: only a new project comes from there,
-    /// it has no tasks yet, and n now preselects it.
-    pub(super) fn take_config(&mut self, config: Vec<Project>, name: String, submit: bool) {
+    /// Takes the projects that `config.yml` has now.
+    pub(super) fn set_config(&mut self, config: Vec<Project>) {
         // The IDs of issues have the prefix of the project.
         self.store.open_backends(&Config {
             projects: config.clone(),
         });
         self.config = config;
         self.stats.at = None;
+    }
+
+    /// Takes the config of a write that added or changed project `name`. After a form, the Projects
+    /// view selects the project. The other views filter by it: only a new project comes from there,
+    /// it has no tasks yet, and n now preselects it.
+    pub(super) fn take_config(&mut self, config: Vec<Project>, name: String, submit: bool) {
+        self.set_config(config);
         if !VIEWS[self.view].projects {
             if submit {
                 self.filter = name;

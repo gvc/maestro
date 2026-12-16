@@ -1,11 +1,11 @@
-//! Renders a pull request as one HTML page to read beside the task list: the agent's explainer,
+//! Renders a pull request as one HTML page to read beside the task list, or inside the web page: the agent's explainer,
 //! the description and the diff.
 //!
 //! scena shows the page, so it names nothing outside itself: scena refuses a page with an address
 //! in a link. An `id` with `data-scena-anchor` is a place that a scena comment can name.
 
 mod diff;
-mod markdown;
+pub(crate) mod markdown;
 
 #[cfg(test)]
 mod tests;
@@ -120,6 +120,19 @@ pub fn page(pr: &gh::Detail, comments: &[Comment], diff: Result<&str, &str>, loo
     }
     b.push_str("</body>\n</html>\n");
     b
+}
+
+/// Where the page takes its light colors: when the system is light.
+const LIGHT_QUERY: &str = "@media (prefers-color-scheme: light)";
+
+/// Returns `page`, in the plain look, with its dark or its light colors, whatever the system has.
+pub fn in_mode(page: &str, dark: bool) -> String {
+    let query = if dark { "@media not all" } else { "@media all" };
+    // The style comes before any text of the pull request but the title, which holds no tag.
+    match page.split_once("<style>") {
+        Some((head, rest)) => format!("{head}<style>{}", rest.replacen(LIGHT_QUERY, query, 1)),
+        None => page.into(),
+    }
 }
 
 /// Reports whether `page` still shows pull request `pr` as it is: it holds the diff, and neither

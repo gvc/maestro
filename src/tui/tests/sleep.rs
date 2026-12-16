@@ -10,8 +10,8 @@ use crate::gh;
 use crate::launch::Check;
 use crate::store::{Cleanup, Launch};
 use crate::testkit;
-use crate::tui::actions::AGENT_INTERVAL;
 use crate::tui::model::key_of;
+use crate::watch::AGENT_INTERVAL;
 
 fn hints(m: &Model) -> String {
     screen(m)[1].clone()
@@ -206,7 +206,7 @@ fn test_a_check_from_before_the_sleep_does_not_wake_the_task() {
         let cmds = p.m.update(msg);
         run(&mut p.m, cmds, true);
     }
-    p.advance(crate::tui::actions::PR_INTERVAL);
+    p.advance(crate::watch::PR_INTERVAL);
     p.poll();
     assert!(selected_line(&p.m).contains("☾ sleeping"));
     assert!(f.calls().opened.is_empty(), "opened a pane in a closed tab");
@@ -224,7 +224,7 @@ fn test_a_merged_pr_finishes_a_sleeping_task() {
     };
     f.calls().prs.insert("maestro/MAE-2".into(), merged);
     f.calls().kept = "uncommitted changes in 1 file".into();
-    p.advance(crate::tui::actions::PR_INTERVAL);
+    p.advance(crate::watch::PR_INTERVAL);
     p.poll();
     assert_eq!(f.store.get("MAE-2").unwrap().status, Status::Done);
     assert_eq!(f.calls().cleaned, ["maestro/MAE-2"]);

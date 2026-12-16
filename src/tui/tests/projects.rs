@@ -386,3 +386,58 @@ fn projects_view_fits_every_size() {
     assert_eq!(project_columns(40, 12), cols(19, 0, 8));
     assert_eq!(project_columns(24, 12), cols(13, 0, 0));
 }
+
+/// Changes `config.yml` as an editor, or another maestro, does.
+fn change_config(s: &Store, from: &str, to: &str) {
+    let config = read_config(s);
+    assert!(config.contains(from), "no {from:?} in:\n{config}");
+    fs::write(s.home.join(CONFIG_FILE), config.replace(from, to)).unwrap();
+}
+
+#[test]
+fn a_change_of_config_yml_shows_without_a_restart() {
+    let (_dir, _home, s, cfg) = projects_fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["5"]);
+    change_config(
+        &s,
+        "  workbench:\n",
+        "  new-app:\n    repo: ~/code/new-app\n  workbench:\n",
+    );
+    refresh(&mut m);
+    let lines = screen(&m);
+    index_of(&lines, "● Active 4");
+    index_of(&lines, "NEW      new-app ");
+}
+
+#[test]
+fn a_change_of_config_yml_waits_for_the_open_form() {
+    let (_dir, _home, s, cfg) = projects_fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    filter_to(&mut m, "workbench");
+    press(&mut m, &["n"]);
+    type_text(&mut m, "Sort the inbox");
+    // It comes before workbench, so the place of workbench in the config changes.
+    change_config(
+        &s,
+        "  old-app:\n",
+        "  new-app:\n    repo: ~/code/new-app\n  old-app:\n",
+    );
+    refresh(&mut m);
+    press_run(&mut m, "enter");
+    assert!(selected_line(&m).contains("WOR-2"), "{}", selected_line(&m));
+    refresh(&mut m);
+    assert!(m.config.iter().any(|p| p.name == "new-app"));
+}
+
+#[test]
+fn a_config_yml_with_an_error_keeps_the_projects() {
+    let (_dir, _home, s, cfg) = projects_fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["5"]);
+    change_config(&s, "    prefix: MAE\n", "    prefix: mae\n");
+    refresh(&mut m);
+    let lines = screen(&m);
+    index_of(&lines, "error: ");
+    index_of(&lines, "MAE      maestro ");
+}

@@ -12,6 +12,7 @@ mod github;
 mod home;
 mod issue;
 mod launch;
+mod lock;
 mod look;
 #[cfg(test)]
 pub(crate) mod memory;
@@ -46,9 +47,11 @@ pub use github::ISSUES_DIR;
 pub use home::{HOME_ENV, home};
 pub(crate) use launch::launched_error;
 pub use launch::{Cleanup, LAUNCHES_DIR, Launch, PrPane, RexPane};
+pub use lock::HomeLock;
 pub use look::{LOOK_FILE, Look};
 pub use project::ProjectEdit;
 pub use review::REVIEWS_DIR;
+pub(crate) use task::CHECKLIST_HEADING;
 pub use task::{ChecklistItem, Comment, IssueRef, Status, Task, parse, valid_id};
 
 use crate::error::{Error, ErrorKind, Result, quote};
@@ -281,6 +284,22 @@ impl Store {
     pub fn add_comment(&self, id: &str, text: &str) -> Result<()> {
         let project = self.find(id)?;
         self.tasks_of(&project).add_comment(&project, id, text)
+    }
+
+    /// Makes the changes of `edit` to the task. It fails when a field to change is no longer what the
+    /// user saw (see [`TaskEdit::check`]).
+    pub fn edit_task(&self, id: &str, edit: &TaskEdit) -> Result<()> {
+        if let Some(title) = &edit.title {
+            check_title(&title.to)?;
+        }
+        if let Some(status) = &edit.status {
+            check_status(&status.to)?;
+        }
+        if edit.is_empty() {
+            return Ok(());
+        }
+        let project = self.find(id)?;
+        self.tasks_of(&project).edit(&project, id, edit)
     }
 
     /// Moves the todo or backlog task `id` from project `from` to project `to`, and returns the

@@ -4,7 +4,7 @@ APPDIR ?= $(HOME)/Applications
 LINK_APP := $(APPDIR)/Maestro Link.app
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
-.PHONY: install build install-link
+.PHONY: install build web install-link
 
 # Agents call the installed binary from their hooks at any moment, so a rename puts the new one in
 # place in one step.
@@ -14,8 +14,12 @@ install: build
 	mv -f $(BINDIR)/.maestro.new $(BINDIR)/maestro
 	@if [ "$$(uname)" = Darwin ]; then $(MAKE) install-link; fi
 
-build:
+# The binary holds the web app of `maestro web`, so the app is built first.
+build: web
 	cargo build --release --locked
+
+web:
+	cd web && pnpm install --frozen-lockfile && pnpm build
 
 # Registers the maestro:// URL scheme (macOS only). macOS hands a URL to an app as an Apple Event,
 # so the handler is an AppleScript app. It runs `maestro open <URL>` in a login shell, which sets

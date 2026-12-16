@@ -12,7 +12,7 @@ use crate::error::{Error, ErrorKind, Result, quote};
 use crate::exec::{self, Deadline};
 use crate::launch::Launcher;
 use crate::store::{self, Config, Status, Store, valid_id};
-use crate::{gh, rex, tui, usage};
+use crate::{gh, rex, tui, usage, web};
 
 /// The usage text, printed by `maestro help` and after a usage error.
 pub const USAGE_TEXT: &str = "usage:
@@ -25,6 +25,7 @@ pub const USAGE_TEXT: &str = "usage:
   maestro review <ID>              make the review page of the task's PR, so that it is ready to show
   maestro open <URL>               show the agent tab of the task in a maestro://task/<ID> link
   maestro waiting <ID>             show the task's agent as waiting for the user when its turn ends
+  maestro web [--port <N>]         serve a web page with the tasks on this computer, until ctrl+c
   maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
 ";
 
@@ -41,6 +42,12 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The URL scheme that the maestro app bundle registers (see the Makefile).
 const URL_SCHEME: &str = "maestro";
+
+/// Brings the Rex app to the front, as the maestro app bundle does.
+#[cfg(target_os = "macos")]
+const SHOW_REX: [&str; 3] = ["/usr/bin/open", "-b", "com.superlogical.rex"];
+#[cfg(not(target_os = "macos"))]
+const SHOW_REX: [&str; 0] = [];
 
 /// Why a command failed.
 enum Failure {
@@ -207,6 +214,29 @@ fn run(
             };
             Ok(open_store(getenv)?.ask(id)?)
         }
+        "web" => {
+            let port = match rest {
+                [] => web::DEFAULT_PORT,
+                ["--port", port] => port.parse().map_err(|_| {
+                    Failure::Usage(format!("port {} is not a number to 65535", quote(port)))
+                })?,
+                _ => return Err(Failure::Usage("web takes only --port <N>".into())),
+            };
+            let store = open_store(getenv)?;
+            // In a Rex pane, focus goes to the app that shows the pane. Elsewhere PATH may have no
+            // rex.
+            let client = rex::Client {
+                path: rex::find(&getenv("PATH"), &getenv("HOME")),
+                caller: getenv(rex::PANE_ENV),
+                ..rex::Client::default()
+            };
+            let options = web::Options {
+                port,
+                launcher: new_launcher(store, client, getenv)?,
+                show_rex: SHOW_REX.map(String::from).to_vec(),
+            };
+            Ok(web::serve(options, &mut stdout)?)
+        }
         "hook" => Ok(run_hook(rest, stdin, getenv)?),
         _ => Err(Failure::Usage(format!("unknown command {}", quote(cmd)))),
     }
@@ -320,6 +350,9 @@ fn run_tui(
         Err(err) if err.kind() == ErrorKind::NotExist => Config::default(),
         Err(err) => return Err(err),
     };
+    // While it holds, a web server leaves the merged and done tasks to this TUI. A home where files
+    // cannot be locked is no reason not to open.
+    let _open = store.lock_tui();
     let pane = getenv(rex::PANE_ENV);
     // Inside Rex, focus goes to the app that shows the TUI.
     let client = rex::Client {

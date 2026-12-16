@@ -24,7 +24,8 @@ impl Launcher {
     ///    commit. Else, or when gh fails, it stays;
     /// 4. the launch record.
     ///
-    /// Only done tasks are cleaned up. Calls run one at a time.
+    /// Only done tasks are cleaned up. Calls run one at a time, also those of other maestro
+    /// processes.
     pub fn cleanup(&self, deadline: Deadline, p: &Project, id: &str) -> Result<()> {
         self.clean(deadline, p, id, false)
     }
@@ -39,6 +40,7 @@ impl Launcher {
     fn clean(&self, deadline: Deadline, p: &Project, id: &str, discard: bool) -> Result<()> {
         // The lock holds no data, so a panic in another cleanup leaves nothing half done in it.
         let _one_at_a_time = self.clean.lock().unwrap_or_else(|e| e.into_inner());
+        let _nor_elsewhere = self.store.lock_cleanup(deadline)?;
 
         let t = self.store.get(id)?;
         if t.project != p.name {

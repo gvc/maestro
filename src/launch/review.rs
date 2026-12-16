@@ -9,7 +9,7 @@ use crate::gh;
 use crate::review;
 use crate::rex;
 use crate::scena;
-use crate::store::Launch;
+use crate::store::{Launch, Look};
 
 /// Between the PR number and the task ID in the label of a review pane.
 const LABEL_SEP: &str = " · ";
@@ -119,20 +119,46 @@ impl Launcher {
         .then(|| self.store.review_path(&rec.project, &rec.id)))
     }
 
-    /// Writes the review page of `pr` and returns its path. A diff that gh does not give, such as
-    /// one too large for GitHub, leaves a page that says why.
+    /// Returns the review page of `pr` in the plain look, for the web page. It takes the page that
+    /// [`Launcher::prepare_review`] left, if that one is current. Nothing is saved: the saved page
+    /// has the look of the TUI.
+    pub fn pr_page(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<String> {
+        let saved = self.store.read_review(&rec.project, &rec.id)?;
+        if let Some(page) = saved {
+            let task = self.store.get(&rec.id)?;
+            if review::is_current(&page, pr, &task.comments, Look::Plain) {
+                return Ok(page);
+            }
+        }
+        self.render_review(deadline, rec, pr, Look::Plain)
+    }
+
+    /// Writes the review page of `pr` and returns its path.
     fn write_review(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<PathBuf> {
+        let look = self.store.look().unwrap_or_default();
+        let page = self.render_review(deadline, rec, pr, look)?;
+        self.store.save_review(&rec.project, &rec.id, &page)
+    }
+
+    /// Returns the review page of `pr`. A diff that gh does not give, such as one too large for
+    /// GitHub, leaves a page that says why.
+    fn render_review(
+        &self,
+        deadline: Deadline,
+        rec: &Launch,
+        pr: &gh::Pr,
+        look: Look,
+    ) -> Result<String> {
         let gh = self.gh_client()?;
         let detail = gh.detail(deadline, &pr.url)?;
         let diff = gh.diff(deadline, &pr.url).map_err(|e| e.to_string());
         let task = self.store.get(&rec.id)?;
-        let page = review::page(
+        Ok(review::page(
             &detail,
             &task.comments,
             diff.as_deref().map_err(String::as_str),
-            self.store.look().unwrap_or_default(),
-        );
-        self.store.save_review(&rec.project, &rec.id, &page)
+            look,
+        ))
     }
 
     /// Closes the review pane of task `id`, if there is one, and deletes its page.
