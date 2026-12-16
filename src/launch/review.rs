@@ -119,18 +119,24 @@ impl Launcher {
         .then(|| self.store.review_path(&rec.project, &rec.id)))
     }
 
-    /// Returns the review page of `pr` in the plain look, for the web page. It takes the page that
-    /// [`Launcher::prepare_review`] left, if that one is current. Nothing is saved: the saved page
-    /// has the look of the TUI.
-    pub fn pr_page(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<String> {
+    /// Returns the review page of `pr` in `look`, for the web page. It takes the page that
+    /// [`Launcher::prepare_review`] left, if that one is current. Nothing is saved: the web server
+    /// keeps its pages itself.
+    pub fn pr_page(
+        &self,
+        deadline: Deadline,
+        rec: &Launch,
+        pr: &gh::Pr,
+        look: Look,
+    ) -> Result<String> {
         let saved = self.store.read_review(&rec.project, &rec.id)?;
         if let Some(page) = saved {
             let task = self.store.get(&rec.id)?;
-            if review::is_current(&page, pr, &task.comments, Look::Plain) {
+            if review::is_current(&page, pr, &task.comments, look) {
                 return Ok(page);
             }
         }
-        self.render_review(deadline, rec, pr, Look::Plain)
+        self.render_review(deadline, rec, pr, look)
     }
 
     /// Writes the review page of `pr` and returns its path.

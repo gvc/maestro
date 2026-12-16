@@ -16,7 +16,7 @@ use super::{Options, serve};
 use crate::gh;
 use crate::launch::{Launcher, Skill};
 use crate::store::{
-    AgentState, CONFIG_FILE, Change, Launch, Project, RexPane, Status, Store, Task, TaskEdit,
+    AgentState, CONFIG_FILE, Change, Launch, Look, Project, RexPane, Status, Store, Task, TaskEdit,
 };
 use crate::testkit::{self, Claude, Gh, Rex, Tool};
 
@@ -478,7 +478,20 @@ fn tasks_move_between_lists_and_projects() {
 }
 
 #[test]
-fn the_pr_page_has_the_mode_of_the_browser() {
+fn the_page_has_the_look_of_the_tui() {
+    let e = Env::new();
+    let board = e.board();
+    assert_eq!(page(&board)["look"], "plain");
+    e.store.set_look(Look::Cyber).unwrap(); // `c` in the TUI
+    board.refresh();
+    assert_eq!(page(&board)["look"], "cyber");
+    board.set_look(Look::Plain).unwrap();
+    assert_eq!(page(&board)["look"], "plain");
+    assert_eq!(e.store.look().unwrap(), Look::Plain);
+}
+
+#[test]
+fn the_pr_page_has_the_look_and_the_mode_of_the_browser() {
     let e = Env::new();
     let t = e.launched("Fix the login");
     e.pr(gh::STATE_OPEN, "abc1");
@@ -487,14 +500,16 @@ fn the_pr_page_has_the_mode_of_the_browser() {
     work_until(&board, "a PR check", || {
         task(&board, &t.id)["can"]["pr"] == true
     });
-    let dark = board.pr_page(&t.id, true).unwrap();
+    let dark = board.pr_page(&t.id, Look::Plain, true).unwrap();
     assert!(dark.contains("<h1>Fix it</h1>") && dark.contains("@media not all {"));
     let calls = e.gh.calls().len();
-    let light = board.pr_page(&t.id, false).unwrap();
+    let light = board.pr_page(&t.id, Look::Plain, false).unwrap();
     assert!(light.contains("@media all {"));
     assert_eq!(e.gh.calls().len(), calls, "the page is ready");
     let saved = e.store.read_review("maestro", &t.id).unwrap();
     assert_eq!(saved, None, "the TUI has pages of its own");
+    let cyber = board.pr_page(&t.id, Look::Cyber, false).unwrap();
+    assert!(cyber.contains("--chip:") && !light.contains("--chip:"));
 }
 
 /// Gives what `serve` prints to the test.
@@ -566,6 +581,16 @@ fn the_server_streams_the_page_and_takes_json() {
     assert_eq!(refused, (409, why.into()));
     let unknown = answer(send(host, "POST", "/api/tasks/MAE-9/done", json, "{}"));
     assert_eq!(unknown.0, 404);
+
+    let look = answer(send(
+        host,
+        "POST",
+        "/api/look",
+        json,
+        r#"{"look": "cyber"}"#,
+    ));
+    assert_eq!(look, (200, "null".into()));
+    assert!(pages.any(|p| p["look"] == "cyber"));
 
     // What a form or a script of another site can send.
     let form = "Content-Type: text/plain\r\n";
