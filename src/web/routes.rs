@@ -91,8 +91,7 @@ async fn asset(uri: Uri) -> Response {
         (header::CACHE_CONTROL, cache),
         (
             header::CONTENT_SECURITY_POLICY,
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
-             object-src 'none'; base-uri 'none'; frame-ancestors 'self'",
+            "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'",
         ),
     ];
     (headers, asset.body).into_response()

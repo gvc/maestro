@@ -308,18 +308,8 @@ fn actions<'a>(st: &'a State, t: &'a store::Task) -> (Can<'a>, BTreeMap<&'static
         }
     };
     let mut with = |action: &'static str, skill: Skill| {
-        let refusal = facts.start(Some(skill)).err().or_else(|| {
-            let p = facts.project?;
-            let check = st.skills.get(&p.name);
-            if rules::has_skill(check, p, skill) {
-                return None;
-            }
-            let why = rules::skill_problem(check, p, skill).unwrap_or_else(|| {
-                format!("the agents of {} have no {} skill", p.name, skill.name())
-            });
-            Some(format!("{}: {why}", t.id))
-        });
-        match refusal {
+        let refusal = facts.start(Some(skill)).err();
+        match refusal.or_else(|| st.lacks(t, skill)) {
             Some(why) => {
                 no(action, why);
                 false

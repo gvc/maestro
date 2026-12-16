@@ -160,6 +160,18 @@ impl State {
         }
     }
 
+    /// Why the agents of task `t` cannot start with `skill`, or `None` when they have it.
+    pub fn lacks(&self, t: &Task, skill: Skill) -> Option<String> {
+        let p = self.project(&t.project)?;
+        let check = self.skills.get(&p.name);
+        if rules::has_skill(check, p, skill) {
+            return None;
+        }
+        let why = rules::skill_problem(check, p, skill)
+            .unwrap_or_else(|| format!("the agents of {} have no {} skill", p.name, skill.name()));
+        Some(format!("{}: {why}", t.id))
+    }
+
     /// Whether task `k` is done, or gone.
     fn over(&self, k: &Key) -> bool {
         let task = self.tasks.iter().find(|t| t.project == k.0 && t.id == k.1);
@@ -472,14 +484,8 @@ impl Board {
             let k = key_of(t);
             let rec = st.launches.get(&k).cloned();
             let project = st.project(&t.project).cloned();
-            if let (Some(skill), Some(p)) = (skill, &project) {
-                let check = st.skills.get(&p.name);
-                if !rules::has_skill(check, p, skill) {
-                    let why = rules::skill_problem(check, p, skill).unwrap_or_else(|| {
-                        format!("the agents of {} have no {} skill", p.name, skill.name())
-                    });
-                    return Err(Failure::Refused(format!("{id}: {why}")));
-                }
+            if let Some(why) = skill.and_then(|skill| st.lacks(t, skill)) {
+                return Err(Failure::Refused(why));
             }
             match start {
                 Start::Focus => {}

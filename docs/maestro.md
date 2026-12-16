@@ -17,14 +17,15 @@ The loop:
  review the PR in a split pane ──> m merge ──> done ──> cleanup
 ```
 
-The binary has two entry points. The TUI (`maestro` with no arguments) is where you create, launch
-and watch tasks, and where you see what their agents cost. With the CLI, agents and scripts create
-tasks (`maestro new`), and agents and Claude Code hooks write back to a task (`maestro comment`,
-`check`, `done`, `review`, `waiting`, `hook`). Both use the same files.
+The binary has three entry points. The TUI (`maestro` with no arguments) is where you create, launch
+and watch tasks, and where you see what their agents cost. `maestro web` does most of that in a
+browser on the same computer (see Web page). With the CLI, agents and scripts create tasks
+(`maestro new`), and agents and Claude Code hooks write back to a task (`maestro comment`, `check`,
+`done`, `review`, `waiting`, `hook`). All three use the same files.
 
 Each agent is a Claude Code process in a Rex tab, and `gh` finds and merges the pull requests. No
-maestro process runs while the TUI is closed. Agents keep running in Rex, and the TUI rebuilds its view
-from disk, Rex, git and `gh` when it opens again.
+maestro process runs while the TUI and `maestro web` are closed. Agents keep running in Rex, and
+the TUI rebuilds its view from disk, Rex, git and `gh` when it opens again.
 
 The v0 loop was run end to end on 2026-12-09 against a private scratch repository, with real Rex,
 Claude Code and `gh`. Create, launch, live agent state, a TUI kill and restart, the PR pane, the
@@ -39,15 +40,20 @@ loop on a scratch repository, again with real Rex, Claude Code and `gh`. Two lau
 grilling), live agent state, focus, a TUI restart, the PR pane, a merge and its cleanup all worked.
 An agent that the Go version had launched kept reporting its state through the Rust binary.
 
+On 2026-12-16 `maestro web` ran the loop from Chrome, again on the scratch repository with real Rex,
+Claude Code and `gh`. A launch, live agent state, the PR page, sleep and resume, Show in Rex, a
+refused merge after a late push, the merge and its cleanup all worked.
+
 ## Usage
 
 ### Setup
 
-1. Install the binary: `make install` builds it with cargo and puts it in `~/bin`. For another
-   folder, run `make install BINDIR=<folder>`. The build needs [rustup](https://rustup.rs), which
-   gets the Rust version that `rust-toolchain.toml` pins. Claude Code hooks and the launch prompt
-   call maestro by its absolute path, so use an installed binary: `cargo clean` deletes the one that
-   `cargo run` starts. You can install a new version while agents run.
+1. Install the binary: `make install` builds the web app and the binary and puts the binary in
+   `~/bin`. For another folder, run `make install BINDIR=<folder>`. The build needs
+   [rustup](https://rustup.rs), which gets the Rust version that `rust-toolchain.toml` pins, and
+   [Node](https://nodejs.org) with [pnpm](https://pnpm.io) for the web app. Claude Code hooks and
+   the launch prompt call maestro by its absolute path, so use an installed binary: `cargo clean`
+   deletes the one that `cargo run` starts. You can install a new version while agents run.
 2. Have `rex`, `claude`, `gh` and `git` on the PATH of the shell that starts the TUI. `gh` must be
    logged in.
 3. In each project repository, ignore the worktree folder: add `.claude/worktrees/` to
@@ -96,7 +102,9 @@ projects:
   `projects:` in flow style (`{...}`) cannot take the entry: add the project by hand.
 - `e` and `a` in the Projects view change an entry (below). maestro rewrites only the values that
   change. Comments, the order of the keys and the other projects stay as they are.
-- The TUI reads the file when it starts. After an edit by hand, restart it.
+- The TUI and `maestro web` read the file every second, so an edit by hand needs no restart. While a
+  form is open in the TUI, the change waits until you close it. With an error in the file, the last
+  good projects stay on screen and the error shows.
 
 ### Task files
 
@@ -161,8 +169,8 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
 | checklist | the `## Checklist` section of the text |
 | comments | the comments of the issue |
 
-- maestro reads the issues every 30 seconds while the TUI is open. A change that you or an agent
-  makes through maestro shows at once.
+- maestro reads the issues every 30 seconds while the TUI or `maestro web` is open. A change that
+  you or an agent makes through maestro shows at once.
 - Without a connection, the last known tasks stay on screen and the error line says why. A change
   then fails and has no effect.
 - maestro assigns the issues it makes to you, and makes the two labels when it first needs them. It
@@ -356,6 +364,45 @@ open maestro://task/MAE-12
   environment to the app, so a plain `open` there hides problems that a browser would have.
 - A link has no query or fragment, and the ID is in upper case.
 
+### Web page
+
+`maestro web` serves a page with your tasks and projects until you press `ctrl+c`:
+
+```
+$ maestro web
+maestro web: http://127.0.0.1:4127
+```
+
+Only this computer can open it. `--port <N>` takes another port. Start it in a Rex pane when you
+can: then Show in Rex goes to the Rex app that shows that pane, as `enter` does in the TUI.
+
+```
+ browser ──> maestro web ──┐
+                           ├──> ~/.maestro, Rex, git, gh
+ terminal ──> TUI ─────────┘
+```
+
+- The views are Tasks, Backlog, Done and Projects, with the project filter. The list is on the left
+  and the selected task or project on the right. A change shows within about a second, whoever made
+  it.
+- A task has the actions of the TUI as buttons, and the keys of the TUI work too. `?` lists them.
+  A key that does nothing for the task now says why.
+- Show in Rex selects the agent's tab and brings the Rex app to the front.
+- `p` shows the PR in place of the task, with a link to GitHub. It is the page of the TUI's `p`,
+  always in the plain look. `m` merges the commit that this page shows: after a newer push, maestro
+  refuses until you read the new page.
+- `n` and `e` open a form with the title, the description and the checklist. A click on a checklist
+  item ticks it, and the field under the comments adds one. When an agent changed a field that you
+  edited, the save fails and the form keeps your text. You can then read the new text and replace
+  it with yours.
+- The page follows the dark or light mode of the system. The button at the top right switches it,
+  and the browser remembers the choice.
+- The page has no Stats view, no cyber look and no terminal.
+
+The TUI and the server can run at the same time. While a TUI is open, the TUI marks merged tasks
+done, cleans them up and opens the PR pane beside an agent. While none is open, the server does the
+first two.
+
 ### CLI
 
 ```
@@ -368,6 +415,7 @@ maestro done <ID>                mark the task done; the TUI then closes its tab
 maestro review <ID>              make the review page of the task's PR, so that it is ready to show
 maestro open <URL>               show the agent tab of the task in a maestro://task/<ID> link
 maestro waiting <ID>             show the task's agent as waiting for the user when its turn ends
+maestro web [--port <N>]         serve a web page with the tasks on this computer, until ctrl+c
 maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
 ```
 
@@ -412,27 +460,29 @@ maestro comment "$id" "Found while testing the signup page."
   agents/<project>/<ID>.json      agent state, written by the hook
   edits/<ID>-<number>.md          copies of tasks without a file, while `e` has them open
   look                            plain or cyber, written by `c`
+  tui.lock                        locked while a TUI is open
+  cleanup.lock                    locked during a cleanup, so the TUI and the server take turns
 ```
 
 - Every write takes `flock` on the folder's `.lock`, re-reads the file, edits bytes, writes a temp
   file in the same folder and renames it. Parallel agents writing to one task lose nothing.
 - New IDs: the project prefix plus the highest number in use plus one. Deleted files count. The
   number of an issue comes from GitHub.
-- The TUI reads the store every second. A read that started before a write is dropped, so it
-  cannot undo the write.
+- The TUI and `maestro web` read the store every second. A read that started before a write is
+  dropped, so it cannot undo the write.
 
 ### Back-ends
 
-The TUI, the CLI and the launcher call `Store`, which passes projects and tasks on to back-ends. A
-back-end implements one of two traits in `src/store/backend.rs`:
+The TUI, the web server, the CLI and the launcher call `Store`, which passes projects and tasks on
+to back-ends. A back-end implements one of two traits in `src/store/backend.rs`:
 
 ```
- TUI, CLI, launcher ──> Store ──┬──> ProjectBackend ──> config.yml
-                                │         │ `backend` of each project
-                                │         v
-                                ├──> TaskBackend ──┬──> files
-                                │                  └──> GitHub issues
-                                └──> launches, agents, reviews, look
+ TUI, web, CLI, launcher ──> Store ──┬──> ProjectBackend ──> config.yml
+                                     │         │ `backend` of each project
+                                     │         v
+                                     ├──> TaskBackend ──┬──> files
+                                     │                  └──> GitHub issues
+                                     └──> launches, agents, reviews, look
 ```
 
 - `ProjectBackend` loads, adds and edits the projects. maestro has one, and it is `config.yml`.
@@ -445,9 +495,9 @@ A task back-end has to follow these rules:
 
 - IDs have the form `ABC-12`, with the project's prefix, or `ABC-12G`. They name worktrees, records
   and links. A service with other IDs needs a mapping in its back-end.
-- Reads return at once, from local data, because the TUI lists all tasks every second. The back-end
-  of a service keeps a cache and decides when to refresh it. A write reaches the service before it
-  returns.
+- Reads return at once, from local data, because the TUI and the web server list all tasks every
+  second. The back-end of a service keeps a cache and decides when to refresh it. A write reaches
+  the service before it returns.
 - It supports every operation. A service without a status such as `in-progress` can store it as a
   label or a section.
 
@@ -728,8 +778,9 @@ The TUI then selects the moved task. With a project filter on, the filter follow
 
 ### Done and cleanup
 
-A task becomes done when a PR check returns merged, on `d` `y`, or on `maestro done`. The TUI then
-cleans it up, saving progress in the launch record after each step:
+A task becomes done when a PR check returns merged, on `d` `y`, or on `maestro done`. The TUI, or
+`maestro web` while no TUI is open, then cleans it up, saving progress in the launch record after
+each step:
 
 1. Close the Rex tab (this ends the agent), remove the agent state file, and close the PR's pane
    beside maestro with its page.
@@ -741,7 +792,8 @@ cleans it up, saving progress in the launch record after each step:
    the PR head. Otherwise the branch stays.
 4. Remove the launch record. The task leaves the Tasks view.
 
-A cleanup cut short resumes at the next TUI start without repeating finished steps.
+A cleanup cut short resumes at the next start of the TUI or of `maestro web` without repeating
+finished steps.
 
 ### Done view
 
@@ -920,7 +972,8 @@ Total                       31    2.5k    1.4M         4.3M        148M    154M 
 ### Theme
 
 The TUI uses Midori, the theme in `~/code/dotfiles` (`midori/midori.toml`). maestro cannot read
-that file, so `src/tui/theme.rs` holds copies of the colors it uses:
+that file, so `src/tui/theme.rs` holds copies of the colors it uses. `src/review/page.css` and
+`web/src/style.css` have copies for the PR page and the web page.
 
 | Role | Midori token | Dark | Light |
 |---|---|---|---|
@@ -1010,6 +1063,11 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - The details pane shows the first line of the last comment. The PR comment that comes after the
   record hides the record's line there; `e` shows the whole file.
 - One maestro shows the tasks of one computer. There is no list of the tasks of all computers.
+- The web page has been tried in Chrome only. In a browser that runs no listeners in a frame without
+  scripts, the keys stop while the PR page has the focus. Its buttons still work.
+- The web page does not ask before you close it with an unsaved form.
+- A TUI from before `maestro web` does not take `tui.lock`, so the server also does its background
+  work. Restart an open TUI after you install this version.
 - After `enter` on a phone, go back to maestro's tab by hand.
 - Focus has not yet been seen to work in an app other than the Mac app. On 2026-12-11 the iPhone
   app refused the action because its Remote Control was off. The refusal shows that maestro picked
@@ -1078,11 +1136,28 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   version shows the agent state after the project.
 - Tests never run the real `rex`, `claude`, `gh`, `scena` or `terminal-browser`. Scripts stand in for
   them, next to real temporary git repositories.
-- Commands run on threads and send their results as messages over a channel to one loop, which also
-  handles keys and timers. There is no async runtime: the work is subprocesses and file access that
-  block, so a runtime would add async signatures for no gain. The TUI keeps Bubble Tea's shape of
-  model, message, update and view, so a test can send messages to `update` and read the screen
-  without a terminal.
+- In the TUI, commands run on threads and send their results as messages over a channel to one loop,
+  which also handles keys and timers. It uses no async runtime: the work is subprocesses and file
+  access that block, so a runtime would add async signatures for no gain. The TUI keeps Bubble Tea's
+  shape of model, message, update and view, so a test can send messages to `update` and read the
+  screen without a terminal.
+- The web server uses axum, which needs the tokio runtime. Only its requests are async. The work
+  behind them runs on threads, as in the TUI.
+- `src/rules.rs` says what a key or a button may do with a task and why not. The TUI and the web
+  server both ask it, so they allow the same actions and refuse with the same words.
+- The web page is a Vite app in React and TypeScript, in `web/`. It has no library for routes, state
+  or components, because it has four views and gets its whole state from the server in one message.
+- `make install` builds the web app and `build.rs` puts it into the binary, so maestro stays one
+  file. The built files are not in git. Without them `cargo build` and `cargo test` still work, and
+  the page says to run `make install`. `pnpm test` in `web/` runs the tests of the app. `pnpm dev`
+  there shows the app with the data of a running `maestro web`, and reloads it when its code
+  changes.
+- The web server has no login. It listens on 127.0.0.1, which other computers cannot reach. A
+  website in your browser can reach it, so the server refuses requests that name another host or
+  come from another site.
+- The TUI does the background work when both run, because you may have started it first and it also
+  opens the PR pane. `tui.lock` tells the server that a TUI is open. The lock goes away with the
+  process, so a TUI that crashed does not hold it.
 - The thread that reads the keys also asks for the background color. The terminal answers on its
   input, so a second reader would compete for the answer.
 - `rust-toolchain.toml` pins Rust 1.100.1. Clippy gets new lints with each Rust release, and the
@@ -1092,7 +1167,8 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - The list of crates is short. clap is left out because the usage text and the exit codes are part of
   the hook contract, and clap would change both. `serde_norway` reads the YAML: `serde_yaml` is
   archived, and `serde_yaml_ng` builds on `unsafe-libyaml`, which is unmaintained. `libc` is there
-  for `setsid`, which keeps git's password prompts off the TUI.
+  for `setsid`, which keeps git's password prompts off the TUI. `axum`, `tokio` and `tokio-stream`
+  serve the web page.
 - maestro writes YAML values with its own code, `src/store/yaml.rs`, so task files keep the quoting
   that the Go version gave them.
 - `make install` puts the new binary in place with a rename. Running agents call maestro from their
@@ -1193,7 +1269,7 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   as it does after `d`, because its commits may be nowhere else.
 - There is no daemon, and launch records are durable. The TUI can die at any time and rebuild its
   view from disk, Rex, git and `gh`. Hooks run inside the agent, so state stays current while the
-  TUI is closed. Cleanup therefore waits until the TUI opens again.
+  TUI is closed. Cleanup therefore waits until the TUI opens again or `maestro web` runs.
 - The Done view hides a task after its keep period, but maestro never deletes a task file. Done
   tasks stay on disk as the history of a project, and hiding needs no write.
 - The done time lives in the task file, as `done:`. A launch record would lose it at cleanup, and
