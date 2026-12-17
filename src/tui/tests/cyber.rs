@@ -191,7 +191,7 @@ fn test_the_padding_gives_way_to_the_selected_row() {
             fs::write(s.task_path("maestro", "MAE-9"), "no front matter\n").unwrap();
             refresh(&mut m);
         }
-        press(&mut m, &["n"]);
+        press(&mut m, &["N"]);
         for field in ["tab", "tab", "esc"] {
             for _ in 0..8 {
                 type_text(&mut m, &"word ".repeat(16));
@@ -226,7 +226,9 @@ fn test_a_small_screen_has_no_frame() {
             press(&mut m, keys);
             finish(&mut m);
             let lines = screen(&m);
-            assert!(!lines.concat().contains(CORNERS), "{w}x{h}: {lines:#?}");
+            // The dialog has a frame of its own.
+            let framed = lines.concat().contains(CORNERS);
+            assert!(!framed || m.form.open(), "{w}x{h}: {lines:#?}");
             for l in &lines {
                 assert!(width(l) <= w.into(), "{w}x{h}: {l:?}");
             }
@@ -679,7 +681,7 @@ fn test_the_cursor_follows_the_text_in_the_frame() {
     let (x, y) = m.draw(area, &mut Buffer::empty(area)).unwrap();
     let line = &screen(&m)[usize::from(y)];
     let before: String = line.chars().take(x.into()).collect();
-    assert!(before.ends_with("Title        Trim"), "{before:?}");
+    assert!(before.ends_with("┃  ▌Trim"), "{before:?}");
 }
 
 #[test]
@@ -714,7 +716,7 @@ fn luminance(c: Color) -> f64 {
     0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b)
 }
 
-fn contrast(a: Color, b: Color) -> f64 {
+pub(super) fn contrast(a: Color, b: Color) -> f64 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

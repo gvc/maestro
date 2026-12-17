@@ -492,14 +492,14 @@ impl Model {
             }
             None if !wrote.submit => {}
             None => {
-                if self.form.kind == Kind::Task
+                if let Some(dialog) = self.dialog()
                     && let Some(task) = &wrote.task
                 {
-                    // The badge leaves the form's title line once a read shows the task. A
+                    // The badge leaves the dialog's title field once a read shows the task. A
                     // refresh read may have shown it already.
                     self.created = Some(super::anim::Creation {
                         key: task.clone(),
-                        from: self.form_line(),
+                        from: dialog.title_at(),
                     });
                     anim = self.animate(&self.tasks.clone());
                 }
@@ -865,9 +865,12 @@ impl Model {
         HEADER_ROWS + err + 1 + usize::from(self.framed())
     }
 
-    /// The number of lines below the rule: the detail lines, or the open form when its fields
-    /// take more.
+    /// The number of lines below the rule: the detail lines, or the form there when its fields take
+    /// more.
     pub(crate) fn bottom_rows(&self) -> usize {
+        if !self.form.below() {
+            return DETAIL_ROWS;
+        }
         self.form_rows().iter().sum::<usize>().max(DETAIL_ROWS)
     }
 
@@ -880,15 +883,20 @@ impl Model {
             .max(1)
     }
 
-    /// The action error and the load error on one line, or an empty string.
+    /// The action error and the load error on one line, or an empty string. While the new-task
+    /// dialog is open, it shows the action error itself.
     pub(crate) fn err_text(&self) -> String {
-        [&self.action_err, &self.load_err]
-            .into_iter()
-            .flatten()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join("\n")
-            .replace('\n', "; ")
+        let action = self.action_err.as_ref();
+        [
+            action.filter(|_| !self.form.kind.dialog()),
+            self.load_err.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace('\n', "; ")
     }
 
     /// Moves the list window so the selected row is visible, with its group heading when it is the

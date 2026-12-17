@@ -6,7 +6,7 @@ use super::input::many_projects;
 use super::write::{chosen, cursor_is, task_files};
 use super::*;
 use crate::store::CONFIG_FILE;
-use crate::tui::form::{FORM_VALUE_COL, TASK_PROJECT};
+use crate::tui::form::TASK_PROJECT;
 
 /// The lines below the rule.
 fn bottom(m: &Model) -> Vec<String> {
@@ -26,24 +26,20 @@ fn test_form_filters_projects_by_code_or_name() {
     let mut m = open(&s, &cfg, 80, 24);
     press(&mut m, &["n"]); // MAE-2 selected: maestro
     type_text(&mut m, "Filtered");
-    press(&mut m, &["tab"]);
+    press(&mut m, &["shift+tab"]);
     // Every project matches; the window drops dotfiles to show maestro.
     assert_eq!(
-        detail(&m)[1],
-        "› Project        …  EXT extensions-platform  FAS faststore-cloud  MAE maestro  …"
+        field_text(&m, "Project"),
+        "…  EXT extensions-platform  FAS faststore-cloud  MAE maestro  MTR…"
     );
 
     let steps = [
-        ("wor", "workbench", "› Project      wor  WOR workbench"), // code
-        (
-            "cloud",
-            "faststore-cloud",
-            "› Project      cloud  FAS faststore-cloud",
-        ), // name
+        ("wor", "workbench", "wor  WOR workbench"), // code
+        ("cloud", "faststore-cloud", "cloud  FAS faststore-cloud"), // name
         (
             "fs",
             "faststore-cloud",
-            "› Project      fs  FAS faststore-cloud  DOT dotfiles",
+            "fs  FAS faststore-cloud  DOT dotfiles",
         ),
     ];
     for (typed, want, line) in steps {
@@ -52,22 +48,24 @@ fn test_form_filters_projects_by_code_or_name() {
         }
         type_text(&mut m, typed);
         assert_eq!(chosen(&m), want, "{typed:?}");
-        assert_eq!(detail(&m)[1], line, "{typed:?}");
+        assert_eq!(field_text(&m, "Project"), line, "{typed:?}");
         check_widths(&m, 80, 24);
     }
 
     press(&mut m, &["right"]); // dotfiles, the second match
-    let line = &m.screen()[21];
-    assert!(
-        line.spans
-            .iter()
-            .any(|sp| sp.content == "DOT dotfiles" && sp.style == m.theme.accent),
-        "dotfiles is not the accent color: {line:?}"
-    );
+    let screen = m.screen();
+    let line = screen.iter().find(|l| plain(l).contains("DOT dotfiles"));
+    let spans = &line.unwrap().spans;
+    let accent: String = spans
+        .iter()
+        .filter(|sp| sp.style.fg == m.theme.accent.fg && sp.content.trim() != "")
+        .map(|sp| sp.content.as_ref())
+        .collect();
+    assert_eq!(accent, "▌DOTdotfiles▐", "the accent color: {line:?}");
     press(&mut m, &["right"]); // wraps to faststore-cloud
     assert_eq!(chosen(&m), "faststore-cloud");
     press(&mut m, &["tab"]);
-    assert_eq!(detail(&m)[1], "  Project      FAS faststore-cloud");
+    assert_eq!(field(&m, "Project"), [" FAS faststore-cloud"]);
 
     press_run(&mut m, "enter");
     let task = s.get("FAS-1").unwrap();
@@ -85,15 +83,15 @@ fn test_form_filter_without_match() {
     let mut m = open(&s, &cfg, 80, 24);
     press(&mut m, &["n"]);
     type_text(&mut m, "Lost");
-    press(&mut m, &["tab"]);
+    press(&mut m, &["shift+tab"]);
     type_text(&mut m, "zzz");
-    assert_eq!(detail(&m)[1], "› Project      zzz  no match");
+    assert_eq!(field_text(&m, "Project"), "zzz  no match");
     press(&mut m, &["left", "right"]); // nothing to choose
     assert_eq!(m.form.project, None);
     press(&mut m, &["tab"]);
-    assert_eq!(detail(&m)[1], "  Project      zzz · no match");
+    assert_eq!(field(&m, "Project"), [" zzz · no match"]);
     assert!(m.update(key("enter")).is_empty(), "enter ran a command");
-    assert_eq!(screen(&m)[2], "error: no project matches \"zzz\"");
+    index_of(&screen(&m), "│  no project matches \"zzz\" ");
     assert_eq!(task_files(&s), before);
 
     // Clearing the filter brings back the preselected project.
@@ -109,7 +107,7 @@ fn test_form_filter_without_match() {
 fn test_form_filter_takes_paste() {
     let (_dir, s, cfg) = fixture();
     let mut m = open(&s, &cfg, 80, 24);
-    press(&mut m, &["n", "tab"]);
+    press(&mut m, &["n", "shift+tab"]);
     m.update(Msg::Paste("qui\n".into()));
     assert_eq!((chosen(&m), filter_text(&m)), ("quiet", "qui "));
 }
@@ -121,10 +119,10 @@ fn test_form_keeps_the_chosen_project_on_screen() {
     cfg.projects = many_projects();
     for cells in [80, 40, 24] {
         let mut m = open(&s, &cfg, cells, 24);
-        press(&mut m, &["n", "tab", "right", "right", "right"]); // maestro to workbench
+        press(&mut m, &["n", "shift+tab", "right", "right", "right"]); // maestro to workbench
         assert_eq!(chosen(&m), "workbench");
-        let line = &detail(&m)[1];
-        assert!(cells >= 80 || line.contains('…'), "{cells}: {line:?}");
+        let line = field_text(&m, "Project");
+        assert!(line.contains('…'), "{cells}: {line:?}");
         assert!(
             cells < 40 || line.ends_with("WOR workbench"),
             "{cells}: {line:?}"
@@ -221,7 +219,7 @@ fn test_create_project_from_form() {
 
     // n preselects the new project, and its first task gets its prefix.
     press(&mut m, &["n"]);
-    assert_eq!(detail(&m)[1], "  Project      NAP new-app");
+    assert_eq!(field(&m, "Project"), [" NAP new-app"]);
     type_text(&mut m, "First");
     press_run(&mut m, "enter");
     s.get("NAP-1").unwrap();
@@ -265,19 +263,13 @@ fn test_form_filter_edits_at_the_cursor() {
     let (_dir, s, mut cfg) = fixture();
     cfg.projects = many_projects();
     let mut m = open(&s, &cfg, 80, 24);
-    press(&mut m, &["n", "tab"]);
+    press(&mut m, &["n", "shift+tab"]);
     type_text(&mut m, "test");
     assert_eq!(chosen(&m), "maestro-test");
     press(&mut m, &["alt+left"]);
     type_text(&mut m, "x"); // xtest: only e-x-t-e-n-s-…-t holds it
-    assert_eq!(
-        detail(&m)[1],
-        "› Project      xtest  EXT extensions-platform"
-    );
-    assert_eq!(
-        m.render().1.map(|c| usize::from(c.0)),
-        Some(FORM_VALUE_COL + 1)
-    );
+    assert_eq!(field_text(&m, "Project"), "xtest  EXT extensions-platform");
+    field_cursor_is(&m, "Project", 1, 0);
     press(&mut m, &["backspace"]);
     assert_eq!((chosen(&m), filter_text(&m)), ("maestro-test", "test"));
 }

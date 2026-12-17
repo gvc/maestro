@@ -106,7 +106,7 @@ fn task_form(size: (u16, u16)) -> State {
         &mut state.1,
         "Port the task store to Rust and keep every file it writes the same as the Go store writes it",
     );
-    press(&mut state.1, &["tab", "tab"]);
+    press(&mut state.1, &["tab"]);
     type_text(
         &mut state.1,
         "Read the Go store first. Task files keep their front matter keys in the same order, \

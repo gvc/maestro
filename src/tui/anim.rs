@@ -2,8 +2,8 @@
 //! glyph of its new status and its ID flies from the row to that tab, partly transparent, and the
 //! tab lights up in full color when the badge lands: todo and in-progress tasks go to Tasks,
 //! backlog tasks to Backlog, done tasks to Done. When the row is not on screen, the tab lights up
-//! at once. A task created with the form flies, faster, from the form's title line to its row, and
-//! the row lights up.
+//! at once. A task created with the new-task dialog flies, faster, from its title field to its row,
+//! and the row lights up.
 
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -68,14 +68,14 @@ impl Target {
     }
 }
 
-/// A badge on its way from the left edge of a screen line to its target.
+/// A badge on its way from a row, or from the new-task dialog, to its target.
 #[derive(Clone, Debug)]
 pub(crate) struct Flight {
     pub id: String,
     /// The glyph of the task's new status.
     pub glyph: &'static str,
-    /// The screen line it left.
-    pub from: usize,
+    /// The column and the screen line that it left.
+    pub from: (usize, usize),
     pub to: Target,
     /// 0 where it left, `flight - 1` on the target.
     pub frame: usize,
@@ -95,11 +95,11 @@ pub(crate) struct Light {
 }
 
 /// A task the form created, waiting for a read of the store to show it. Its badge then flies from
-/// line `from`, the form's title line.
+/// `from`, the column and the line of the form's title field.
 #[derive(Clone, Debug)]
 pub(crate) struct Creation {
     pub key: TaskKey,
-    pub from: usize,
+    pub from: (usize, usize),
 }
 
 /// The time to the next frame boundary of the clock, so the frames keep their pace whatever time
@@ -173,7 +173,7 @@ impl Model {
                 Some(y) => self.fly(Flight {
                     id: t.id.clone(),
                     glyph: status_look(&t.status).glyph,
-                    from: y,
+                    from: (0, y),
                     to: Target::Tab(to),
                     frame: 0,
                 }),
@@ -273,15 +273,6 @@ impl Model {
         Some(y)
     }
 
-    /// The screen line of the open form's first line.
-    pub(crate) fn form_line(&self) -> usize {
-        let mut y = HEADER_ROWS + self.list_height() + 1; // the rule
-        if !self.err_text().is_empty() {
-            y += 1;
-        }
-        y
-    }
-
     /// Where a badge `w` columns wide ends its flight to `at`: centered on a tab, or at the left
     /// edge of a row. `None` when the row is not on screen.
     fn landing(&self, at: &Target, w: usize) -> Option<(isize, isize)> {
@@ -302,8 +293,8 @@ impl Model {
         (x as isize, label(i))
     }
 
-    /// Draws each badge in flight over the screen lines. It leaves the left edge of its line and
-    /// ends on its target, slow at both ends.
+    /// Draws each badge in flight over the screen lines. It goes from where it left to its target,
+    /// slow at both ends.
     pub(crate) fn draw_flights(&self, lines: &mut [Line<'static>], cells: usize) {
         for f in &self.flights {
             let badge = f.badge();
@@ -328,8 +319,11 @@ impl Model {
         let w = width(&f.badge());
         let (to_x, to_y) = self.landing(&f.to, w)?;
         let t = ease(frame as f64 / (f.to.motion().flight - 1) as f64);
-        let x = lerp(0, to_x, t).min(cells as isize - w as isize).max(0);
-        let y = lerp(f.from as isize, to_y, t).max(0);
+        let (from_x, from_y) = f.from;
+        let x = lerp(from_x as isize, to_x, t)
+            .min(cells as isize - w as isize)
+            .max(0);
+        let y = lerp(from_y as isize, to_y, t).max(0);
         Some((x as usize, y as usize))
     }
 }

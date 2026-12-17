@@ -168,6 +168,17 @@ pub(crate) struct Theme {
     pub flight: Style,
     /// The background of the selected row.
     pub surface: Color,
+    // The new-task dialog.
+    /// Its name, and the background of that line.
+    pub dialog: Style,
+    /// The background of a field and of a button.
+    pub input: Color,
+    /// The edges of the focused field.
+    pub focus: Style,
+    /// The key of a button or a hint.
+    pub kbd: Style,
+    /// How much darker the page behind it is, in percent.
+    pub veil: u32,
 }
 
 impl Theme {
@@ -199,6 +210,11 @@ impl Theme {
             badge: chip(p.badge_bg, p.badge_fg),
             flight: chip(p.flight_bg(), p.badge_fg),
             surface: p.surface,
+            dialog: fg(p.ink).add_modifier(Modifier::BOLD),
+            input: p.surface,
+            focus: fg(p.green),
+            kbd: fg(p.muted),
+            veil: 45,
         }
     }
 
@@ -208,6 +224,8 @@ impl Theme {
         let p = plain.palette;
         let fg = |color| Style::new().fg(color);
         let (frame, row) = if dark { (38, 50) } else { (50, 55) };
+        // The web page has 12% behind a name. On the light page, the cool text needs less for AA.
+        let shade = mix(p.cool, p.page, 8);
         Theme {
             rule: fg(mix(p.cool, p.page, frame)),
             waiting: fg(p.orange),
@@ -219,6 +237,11 @@ impl Theme {
             mark: fg(p.neon),
             field: fg(p.cool).add_modifier(Modifier::BOLD),
             surface: mix(p.selection, p.page, row),
+            dialog: fg(p.cool).bg(shade).add_modifier(Modifier::BOLD),
+            input: shade,
+            focus: fg(p.cool),
+            kbd: fg(p.cool),
+            veil: 55,
             ..plain
         }
     }

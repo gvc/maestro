@@ -475,7 +475,7 @@ fn test_ctrl_enter_launches_only_a_created_task() {
     let mut m = open_with_launcher(&s, &cfg, f.clone());
     press(&mut m, &["n"]);
     press_run(&mut m, "ctrl+enter");
-    assert_eq!(err_line(&m), "error: title is required");
+    index_of(&screen(&m), "│  title is required ");
     press(&mut m, &["esc", "N"]);
     press_run(&mut m, "ctrl+enter"); // no key of the other forms
     assert!(m.form.open() && err_line(&m).is_empty());
@@ -487,7 +487,8 @@ fn test_ctrl_enter_launches_only_a_created_task() {
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::write(&dir, "").unwrap();
     press_run(&mut m, "ctrl+enter");
-    assert!(m.form.open() && !err_line(&m).is_empty());
+    assert!(m.form.open() && !m.form.busy);
+    index_of(&screen(&m), "file exists");
     assert!(f.calls().launched.is_empty());
 
     // Without a launcher, the form stays and makes no task.
@@ -495,7 +496,7 @@ fn test_ctrl_enter_launches_only_a_created_task() {
     let mut m = open(&s, &cfg, 80, 24);
     fill_task_form(&mut m, "1");
     press_run(&mut m, "ctrl+enter");
-    assert_eq!(err_line(&m), "error: launching is not set up");
+    index_of(&screen(&m), "│  launching is not set up ");
     assert!(m.form.open() && s.get("MAE-5").is_err());
 }
 

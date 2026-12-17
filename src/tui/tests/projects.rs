@@ -154,7 +154,7 @@ fn a_archives_and_restores_the_selected_project() {
     for k in ["n", "P"] {
         press(&mut m, &[k]);
         if k == "n" {
-            press(&mut m, &["tab"]);
+            press(&mut m, &["shift+tab"]); // from the title to the project
         }
         type_text(&mut m, "work");
         assert_eq!(m.form.project, None, "{k} offers an archived project");
