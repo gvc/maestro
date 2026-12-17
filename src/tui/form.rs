@@ -261,6 +261,7 @@ impl Model {
                 self.form = Form::default();
             }
             "enter" => return self.submit_form(),
+            "ctrl+enter" if self.form.kind == Kind::Task => return self.submit_task(true),
             "tab" | "down" => self.form.move_focus(1),
             "shift+tab" | "up" => self.form.move_focus(-1),
             "left" | "right" => {
@@ -451,10 +452,10 @@ impl Model {
     /// open, ignoring keys, until the write finishes.
     fn submit_form(&mut self) -> Vec<Cmd> {
         match self.form.kind {
-            Kind::None => return Vec::new(),
-            Kind::Project => return self.submit_project(),
-            Kind::EditProject => return self.submit_edit(),
-            Kind::Move => return self.submit_move(),
+            Kind::None => Vec::new(),
+            Kind::Project => self.submit_project(),
+            Kind::EditProject => self.submit_edit(),
+            Kind::Move => self.submit_move(),
             Kind::Filter => {
                 if self.form.project.is_none() {
                     let text = self.form.value(ONLY_FIELD);
@@ -462,10 +463,14 @@ impl Model {
                 } else {
                     self.form = Form::default(); // the preview already set the filter
                 }
-                return Vec::new();
+                Vec::new()
             }
-            Kind::Task => {}
+            Kind::Task => self.submit_task(false),
         }
+    }
+
+    /// Creates the task of the form in a command. With `launch`, the new task launches at once.
+    fn submit_task(&mut self, launch: bool) -> Vec<Cmd> {
         let title = self.form.value(TASK_TITLE).to_string();
         if title.is_empty() {
             self.action_err = Some("title is required".into());
@@ -479,15 +484,21 @@ impl Model {
         let Some(status) = self.form.status.clone() else {
             return Vec::new();
         };
+        if launch && self.launcher.is_none() {
+            self.action_err = Some("launching is not set up".into());
+            return Vec::new();
+        }
         self.form.busy = true;
         let store = self.store.clone();
         let project = self.config[project].clone();
         let description = self.form.inputs[TASK_DESCRIPTION].value.clone();
         vec![Cmd::run(move || {
             let made = store.create(&project, &title, &description, status);
+            let task = made.as_ref().ok().map(key_of);
             Msg::Wrote(Box::new(Wrote {
                 submit: true,
-                task: made.as_ref().ok().map(key_of),
+                start: task.clone().filter(|_| launch),
+                task,
                 err: made.err().map(|e| e.to_string()),
                 ..Wrote::default()
             }))

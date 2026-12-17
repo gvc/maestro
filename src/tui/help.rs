@@ -53,6 +53,7 @@ pub(super) static COLUMNS: [&[Section]; 2] = [
                 ("alt+backspace", "delete the word before"),
                 ("alt+delete", "delete the word after"),
                 ("enter", "create, save or apply"),
+                ("ctrl+enter", "create and launch"),
                 ("esc", "cancel"),
             ],
         ),

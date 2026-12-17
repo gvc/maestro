@@ -10,16 +10,16 @@ List                                    Forms
   enter      launch, focus or resume      alt+backspace  delete the word before
   g, J       launch to grill, to plan     alt+delete     delete the word after
   p          show the PR here             enter          create, save or apply
-  m          merge the PR                 esc            cancel
-  s          put the agent to sleep
-  d          mark done, or clean up     Project field
-  D          delete task or worktree      type           filter the projects
-  b, t       to backlog, to todo          ← →            pick a project
-  P          move to another project
-  e          edit the task or project   Yes or no question
-  a          archive a project            y              yes
-  ?          show or hide the keys        any other key  cancel
-  c          cyber look on or off
+  m          merge the PR                 ctrl+enter     create and launch
+  s          put the agent to sleep       esc            cancel
+  d          mark done, or clean up
+  D          delete task or worktree    Project field
+  b, t       to backlog, to todo          type           filter the projects
+  P          move to another project      ← →            pick a project
+  e          edit the task or project
+  a          archive a project          Yes or no question
+  ?          show or hide the keys        y              yes
+  c          cyber look on or off         any other key  cancel
   q, ctrl+c  quit
 
 

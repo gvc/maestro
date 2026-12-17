@@ -133,7 +133,8 @@ interface NewTaskProps {
   projects: Project[];
   project: string;
   status: 'todo' | 'backlog';
-  onMade: (id: string, project: string, status: string) => void;
+  /** `launch` is set when the new task starts at once. */
+  onMade: (id: string, project: string, status: string, launch: boolean) => void;
   onClose: () => void;
 }
 
@@ -142,17 +143,18 @@ export function NewTask({ projects, onMade, onClose, ...start }: NewTaskProps) {
   const [project, setProject] = useState(start.project || (projects[0]?.name ?? ''));
   const [status, setStatus] = useState<string>(start.status);
   const { title, description, checklist } = clean(fields);
-  const save = async () => {
+  const save = async (launch: boolean) => {
     const texts = checklist.map((item) => item.text);
     const task = { project, title, description, checklist: texts, status };
-    onMade(await post<string>('/api/tasks', task), project, status);
+    onMade(await post<string>('/api/tasks', task), project, status, launch);
   };
   return (
     <FormModal
       title="New task"
       save="Create"
       dirty={!!title || !!description || checklist.length > 0}
-      onSave={save}
+      onSave={() => save(false)}
+      second={{ save: 'Create and launch', onSave: () => save(true) }}
       onClose={onClose}
     >
       <TaskFields value={fields} onChange={setFields} />

@@ -195,6 +195,8 @@ pub struct Wrote {
     pub(crate) submit: bool,
     /// The created or moved task, for the task and move forms.
     pub(crate) task: Option<model::TaskKey>,
+    /// The created task, when it launches at once.
+    pub(crate) start: Option<model::TaskKey>,
     /// The added, edited, archived or restored project, and the projects read back from
     /// `config.yml`.
     pub(crate) project: Option<String>,

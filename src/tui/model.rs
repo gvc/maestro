@@ -422,10 +422,15 @@ impl Model {
                     wrote_result(store.save_draft(&draft, err).err().map(|e| e.to_string()))
                 }));
             }
-            Msg::Wrote(wrote) => {
+            Msg::Wrote(mut wrote) => {
+                let start = wrote.start.take();
                 let anim = self.wrote(*wrote);
                 cmds.push(self.load(false));
                 cmds.extend(anim);
+                if let Some(k) = start {
+                    cmds.extend(self.launch(k, None));
+                    cmds.extend(self.spin());
+                }
             }
         }
         self.clamp_scroll();

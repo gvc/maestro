@@ -101,12 +101,12 @@ fn test_hints_list_the_keys_of_the_selected_task() {
     press(&mut m, &["n"]);
     assert_eq!(
         hints(&m),
-        "new backlog task · tab field  ←/→ cursor  enter create  esc cancel"
+        "new backlog task · tab field  enter create  ctrl+enter launch  esc cancel"
     );
     press(&mut m, &["tab"]);
     assert_eq!(
         hints(&m),
-        "new backlog task · tab field  type filter  ←/→ project  enter create  esc cancel"
+        "new backlog task · ←/→ project  enter create  ctrl+enter launch  esc cancel"
     );
     press(&mut m, &["esc", "N"]);
     assert_eq!(

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 
 interface ModalProps {
   title: string;
@@ -79,22 +79,28 @@ interface FormProps {
   dirty: boolean;
   /** Sends the form. The form stays open with the error when it throws. */
   onSave: () => Promise<void>;
+  /** Another way to send the form, with a button of its own and ctrl+enter. */
+  second?: { save: string; onSave: () => Promise<void> };
   onClose: () => void;
   /** What follows the error of the last save. */
   onError?: ReactNode;
   children: ReactNode;
 }
 
-export function FormModal({ title, save, dirty, onSave, onClose, onError, children }: FormProps) {
+export function FormModal(props: FormProps) {
+  const { title, save, dirty, onSave, second, onClose, onError, children } = props;
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const submit = async (e: FormEvent) => {
+  const secondButton = useRef<HTMLButtonElement>(null);
+  const submit = async (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (saving) return;
+    const bySecond = second && e.nativeEvent.submitter === secondButton.current;
+    const send = bySecond ? second.onSave : onSave;
     setSaving(true);
     setError('');
     try {
-      await onSave();
+      await send();
       onClose();
     } catch (err) {
       setError((err as Error).message);
@@ -106,7 +112,8 @@ export function FormModal({ title, save, dirty, onSave, onClose, onError, childr
       <form
         onSubmit={submit}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.requestSubmit();
+          if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return;
+          e.currentTarget.requestSubmit((e.ctrlKey && secondButton.current) || undefined);
         }}
       >
         {children}
@@ -120,6 +127,11 @@ export function FormModal({ title, save, dirty, onSave, onClose, onError, childr
           <button type="submit" className="primary" disabled={saving}>
             {saving ? 'Saving…' : save}
           </button>
+          {second && (
+            <button ref={secondButton} type="submit" disabled={saving}>
+              {second.save}
+            </button>
+          )}
           <button type="button" onClick={onClose}>
             Cancel
           </button>
