@@ -480,11 +480,13 @@ impl Board {
     // What the user asks for. Each call returns when it is done, and the page shows it then.
 
     /// Shows the agent tab of the task, resumes its agent, or launches it, with `skill` if one is
-    /// given.
+    /// given. An agent that slept then shows its new tab.
     pub fn start(&self, id: &str, skill: Option<Skill>) -> Outcome {
-        let (start, k, rec, project) = self.change(|st| {
+        let (start, wakes, k, rec, project) = self.change(|st| {
             let t = st.task(id)?;
-            let start = st.facts(t).start(skill).map_err(Failure::Refused)?;
+            let facts = st.facts(t);
+            let start = facts.start(skill).map_err(Failure::Refused)?;
+            let wakes = facts.asleep();
             let k = key_of(t);
             let rec = st.launches.get(&k).cloned();
             let project = st.project(&t.project).cloned();
@@ -496,7 +498,7 @@ impl Board {
                 Start::Resume => drop(st.resuming.insert(k.clone())),
                 Start::Launch => drop(st.launching.insert(k.clone())),
             }
-            Ok::<_, Failure>((start, k, rec, project))
+            Ok::<_, Failure>((start, wakes, k, rec, project))
         })?;
         let deadline = Deadline::after(LAUNCH_TIMEOUT);
         let ran = match (start, rec, project) {
@@ -504,8 +506,8 @@ impl Board {
             (Start::Resume, _, Some(p)) => self
                 .launcher
                 .resume(deadline, &p, id)
-                .map(drop)
-                .map_err(failed("resume", id)),
+                .map_err(failed("resume", id))
+                .and_then(|rec| if wakes { self.focus(&rec) } else { Ok(()) }),
             (Start::Launch, _, Some(p)) => match skill {
                 Some(skill) => self.launcher.launch_with(deadline, &p, id, skill),
                 None => self.launcher.launch(deadline, &p, id),

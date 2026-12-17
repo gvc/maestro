@@ -204,7 +204,7 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
 | `e` | Projects view | edit the project (form: repo, prefix, Claude config dir, permission mode, model, days to keep done tasks; `enter` save, `esc` cancel) |
 | `a` | Projects view | archive the project, or restore an archived one |
 | `enter` | todo or backlog task | launch |
-| `enter` | launched task | focus its agent tab, or resume a stopped or sleeping agent |
+| `enter` | launched task | focus its agent tab, resume a stopped agent, or wake a sleeping one and focus its new tab |
 | `g` | todo or backlog task of a project with the grilling skill | launch with an agent that grills you before it builds (see Grilling) |
 | `J` | todo or backlog task of a project with the junji skill | launch with an agent that writes a junji plan before it builds (see Junji) |
 | `p` | launched task with a PR | show the PR beside the task list: the summary and the diff (see Pull requests) |
@@ -393,7 +393,8 @@ can: then Show in Rex goes to the Rex app that shows that pane, as `enter` does 
   it.
 - A task has the actions of the TUI as buttons, and the keys of the TUI work too. `?` lists them.
   A key that does nothing for the task now says why.
-- Show in Rex selects the agent's tab and brings the Rex app to the front.
+- Show in Rex selects the agent's tab and brings the Rex app to the front. Resume does the same for a
+  sleeping agent.
 - `p` shows the PR in place of the task, with a link to GitHub. It is the page of the TUI's `p`. `m`
   merges the commit that this page shows: after a newer push, maestro refuses until you read the new
   page.
@@ -697,7 +698,8 @@ drops out first, then the date, then the state.
 2. The task moves to the Sleeping group of the Tasks view, between In progress and Todo. Its status
    in the task file stays `in-progress`.
 3. `enter` resumes the agent as it resumes a stopped one (see Recovery): a new tab runs
-   `claude --resume <session ID>` in the same worktree.
+   `claude --resume <session ID>` in the same worktree. Rex then shows that tab, as `enter` does for
+   an agent that runs. A stopped agent resumes in the background instead.
 
 - A ready agent sleeps at once. `s` asks first when the agent works or waits, because sleep would
   cut its turn short.

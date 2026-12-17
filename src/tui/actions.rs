@@ -54,8 +54,9 @@ fn wrote(wrote: Wrote) -> Msg {
 
 impl Model {
     /// Focuses the agent tab of the selected task when it has a launch record, resumes its agent
-    /// when the agent stopped or sleeps, and launches a task that has no record. With `skill`, it
-    /// only launches, with an agent that uses the skill before it builds.
+    /// when the agent stopped or sleeps, and launches a task that has no record. An agent that slept
+    /// then shows its new tab. With `skill`, it only launches, with an agent that uses the skill
+    /// before it builds.
     pub(crate) fn start_selected(&mut self, skill: Option<Skill>) -> Vec<Cmd> {
         let Some(t) = self.selected_task().cloned() else {
             return Vec::new();
@@ -168,7 +169,8 @@ impl Model {
             && self.task(k).is_some_and(|t| t.status == Status::InProgress)
     }
 
-    /// Gives the stopped task `t` a new agent in a command.
+    /// Gives the stopped task `t` a new agent in a command, then focuses its tab when the agent
+    /// slept: the user wakes one agent to work with it, but may resume many that stopped.
     fn resume(&mut self, t: &Task) -> Vec<Cmd> {
         let (Some(project), Some(launcher)) =
             (self.project(&t.project).cloned(), self.launcher.clone())
@@ -176,12 +178,20 @@ impl Model {
             return Vec::new();
         };
         let k = key_of(t);
+        let wakes = self.asleep(&k);
         self.resuming.push(k.clone());
         self.show_launch(&k);
         vec![Cmd::run(move || {
-            let resumed = launcher.resume(Deadline::after(LAUNCH_TIMEOUT), &project, &k.id);
+            let err = match launcher.resume(Deadline::after(LAUNCH_TIMEOUT), &project, &k.id) {
+                Ok(rec) if wakes => {
+                    let focused = launcher.focus(Deadline::after(FOCUS_TIMEOUT), &rec);
+                    focused.err().map(|e| format!("focus {}: {e}", k.id))
+                }
+                Ok(_) => None,
+                Err(e) => Some(format!("resume {}: {e}", k.id)),
+            };
             wrote(Wrote {
-                err: resumed.err().map(|e| format!("resume {}: {e}", k.id)),
+                err,
                 resume: Some(k),
                 ..Wrote::default()
             })
