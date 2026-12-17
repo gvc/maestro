@@ -201,7 +201,6 @@ fn test_a_check_from_before_the_sleep_does_not_wake_the_task() {
         })
         .collect();
     p.press("s");
-    f.calls().prs.insert("maestro/MAE-2".into(), pr12());
     for msg in late {
         let cmds = p.m.update(msg);
         run(&mut p.m, cmds, true);
@@ -209,7 +208,6 @@ fn test_a_check_from_before_the_sleep_does_not_wake_the_task() {
     p.advance(crate::watch::PR_INTERVAL);
     p.poll();
     assert!(selected_line(&p.m).contains("☾ sleeping"));
-    assert!(f.calls().opened.is_empty(), "opened a pane in a closed tab");
     p.press("enter");
     assert_eq!(f.calls().resumed, ["maestro/MAE-2"]);
 }

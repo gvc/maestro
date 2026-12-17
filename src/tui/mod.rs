@@ -77,7 +77,6 @@ pub trait Launcher: Send + Sync {
     fn resume(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch>;
     fn sleep(&self, deadline: Deadline, rec: &Launch) -> Result<()>;
     fn pr(&self, deadline: Deadline, rec: &Launch) -> Result<Option<gh::Pr>>;
-    fn open_pr(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()>;
     fn show_pr(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()>;
     fn merge(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()>;
     fn cleanup(&self, deadline: Deadline, p: &Project, id: &str) -> Result<()>;
@@ -114,9 +113,6 @@ impl Launcher for launch::Launcher {
     }
     fn pr(&self, deadline: Deadline, rec: &Launch) -> Result<Option<gh::Pr>> {
         self.pr(deadline, rec)
-    }
-    fn open_pr(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()> {
-        self.open_pr(deadline, rec, pr)
     }
     fn show_pr(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()> {
         self.show_pr(deadline, rec, pr)

@@ -46,7 +46,6 @@ fn test_merged_pr_marks_the_task_done_and_cleans_up() {
 
     assert_eq!(status(&f.store, "MAE-2"), Status::Done);
     assert_eq!(f.calls().cleaned, ["maestro/MAE-2"]);
-    assert!(f.calls().opened.is_empty(), "opened a pane for a merged PR");
     not_on_screen(&p.m, "MAE-2");
     let checks = f.calls().pr_checks.len();
     later(&mut p);
@@ -146,7 +145,7 @@ fn test_kept_worktree_shows_why() {
     }
     {
         let calls = f.calls();
-        assert!(calls.focused.is_empty() && calls.opened.is_empty() && calls.merged.is_empty());
+        assert!(calls.focused.is_empty() && calls.merged.is_empty());
     }
 
     // The user commits the work: d cleans up again.

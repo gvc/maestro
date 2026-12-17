@@ -199,8 +199,6 @@ pub struct Model {
     pub(crate) merging: HashMap<TaskKey, Merge>,
     /// The tasks whose PR is about to show beside the list.
     pub(crate) showing: Vec<TaskKey>,
-    /// The PR number whose pane this session opened, or tried to open, on its own for each task.
-    pub(crate) pr_opened: HashMap<TaskKey, i64>,
     pub(crate) confirm: Option<Question>,
     /// The done tasks whose cleanup has not returned, and those whose cleanup ran in this session,
     /// with its error. A task in `cleanups` is not cleaned up again on its own: d tries again, and
@@ -281,7 +279,6 @@ impl Model {
             pr_checking: Vec::new(),
             merging: HashMap::new(),
             showing: Vec::new(),
-            pr_opened: HashMap::new(),
             confirm: None,
             cleaning: Vec::new(),
             cleanups: HashMap::new(),
@@ -404,7 +401,7 @@ impl Model {
                     cmds.extend(anim);
                 }
             }
-            Msg::Checks(results) => cmds = self.checked(results),
+            Msg::Checks(results) => self.checked(results),
             Msg::Prs(results) => cmds = self.pr_checked(results),
             Msg::Skills(project, check) => {
                 self.skill_checking.retain(|p| *p != project);
@@ -454,10 +451,8 @@ impl Model {
             if !failed {
                 self.show_started(&k);
             }
-            // Check the agent again, and let its PR pane open again in the new tab.
             self.resuming.retain(|x| *x != k);
-            self.checks.remove(&k);
-            self.pr_opened.remove(&k);
+            self.checks.remove(&k); // check the agent in its new tab
         }
         if let Some(k) = wrote.slept {
             self.checks.remove(&k); // the next one counts the changes in its worktree
