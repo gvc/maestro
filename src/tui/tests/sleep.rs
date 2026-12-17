@@ -77,7 +77,7 @@ fn test_s_puts_a_ready_agent_to_sleep_and_enter_wakes_it() {
 
     p.press("enter");
     assert_eq!(f.calls().resumed, ["maestro/MAE-2"]);
-    assert!(f.calls().focused.is_empty());
+    assert_eq!(f.calls().focused, ["maestro/MAE-2"]);
     not_on_screen(&p.m, "Sleeping");
     index_of(&screen(&p.m), "◐ In progress 2");
     assert!(selected_line(&p.m).contains("✓ ready"));
@@ -189,6 +189,35 @@ fn test_a_failed_sleep_shows_its_error() {
 }
 
 #[test]
+fn test_a_failed_wake_shows_its_error() {
+    let (_dir, f, mut p) = with_agent("ready");
+    p.press("s");
+    f.calls().resume_err = Some("rex window new: cannot connect to the server".into());
+    p.press("enter");
+    assert_eq!(
+        err_line(&p.m),
+        "error: resume MAE-2: rex window new: cannot connect to the server"
+    );
+    assert!(f.calls().focused.is_empty(), "there is no tab to focus");
+    assert!(selected_line(&p.m).contains("☾ sleeping"));
+
+    // The agent wakes, but Rex cannot show its tab: it runs all the same, and enter tries again.
+    f.calls().resume_err = None;
+    f.calls().err = Some("Rex 1.0.1 is not accepting actions".into());
+    p.press("enter");
+    assert_eq!(
+        err_line(&p.m),
+        "error: focus MAE-2: Rex 1.0.1 is not accepting actions"
+    );
+    assert!(selected_line(&p.m).contains("✓ ready"));
+    f.calls().err = None;
+    p.press("enter");
+    assert_eq!(err_line(&p.m), "");
+    assert_eq!(f.calls().resumed.len(), 2);
+    assert_eq!(f.calls().focused.len(), 2);
+}
+
+#[test]
 fn test_a_check_from_before_the_sleep_does_not_wake_the_task() {
     let (_dir, f, mut p) = with_agent("ready");
     p.advance(AGENT_INTERVAL);
@@ -231,7 +260,8 @@ fn test_a_merged_pr_finishes_a_sleeping_task() {
 }
 
 /// Runs the real launcher on a real repository with a fake rex and a fake claude: s closes the
-/// agent's tab, another TUI still shows the task asleep, and enter resumes the Claude session.
+/// agent's tab, another TUI still shows the task asleep, and enter resumes the Claude session and
+/// focuses its new tab.
 #[test]
 fn test_sleep_with_git_and_rex() {
     let (_dir, s) = new_store();
@@ -273,5 +303,13 @@ fn test_sleep_with_git_and_rex() {
     assert_eq!(runs.len(), 2);
     assert_eq!(runs[1].args[..2], ["--resume", rec.session_id.as_str()]);
     assert_eq!(runs[1].dir, rec.worktree);
+    let woken = s.get_launch("maestro", "MAE-1").unwrap().rex;
+    assert_ne!(woken.tab, rec.rex.tab);
+    let calls = actions(rex.calls());
+    assert_eq!(
+        calls[calls.len() - 2],
+        ["window", "focus", "-s", &woken.session, &woken.tab]
+    );
+    assert_eq!(calls[calls.len() - 1][..2], ["do", "session.select"]);
     assert_eq!(list(&p.m)[0], "◐ In progress 1");
 }

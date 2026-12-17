@@ -293,6 +293,7 @@ fn a_stopped_agent_resumes() {
     assert_eq!(shown["launch"]["stopped"]["worktreeMissing"], false);
     board.start(&t.id, None).unwrap();
     assert_eq!(e.claude.runs()[0].args[0], "--resume");
+    assert!(e.open.calls().is_empty(), "it stays in the background");
 }
 
 #[test]
@@ -307,6 +308,21 @@ fn an_agent_in_a_turn_sleeps_only_when_the_user_is_sure() {
     let shown = task(&board, &t.id);
     assert_eq!(shown["agent"], "sleeping");
     assert_eq!(shown["can"]["start"], "resume");
+}
+
+#[test]
+fn a_sleeping_agent_wakes_and_shows_its_tab() {
+    let e = Env::new();
+    let t = e.launched("Fix the login");
+    e.agent(&t.id, AgentState::Ready);
+    let board = e.board();
+    board.sleep(&t.id, false).unwrap();
+    assert!(e.open.calls().is_empty());
+    board.start(&t.id, None).unwrap();
+    assert_eq!(e.claude.runs()[0].args[0], "--resume");
+    let calls = e.rex.calls();
+    assert_eq!(calls.last().unwrap()[..2], ["do", "session.select"]);
+    assert_eq!(e.open.calls(), [["rex"]], "Rex comes to the front");
 }
 
 #[test]
