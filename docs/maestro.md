@@ -409,8 +409,7 @@ can: then Show in Rex goes to the Rex app that shows that pane, as `enter` does 
 - The page has no Stats view and no terminal.
 
 The TUI and the server can run at the same time. While a TUI is open, the TUI marks merged tasks
-done, cleans them up and opens the PR pane beside an agent. While none is open, the server does the
-first two.
+done and cleans them up. While none is open, the server does.
 
 ### CLI
 
@@ -714,9 +713,7 @@ drops out first, then the date, then the state.
 
 - The TUI looks up each launched task's PR with `gh pr view <branch>` in its worktree: at first
   sight, every 30 seconds, and as soon as the agent turns ready.
-- When the agent is ready and the PR is open, maestro splits the agent's pane to the right and runs
-  `gh pr view <url> --comments` there. It does this once per PR.
-- `p` shows the PR beside the task list (below).
+- `p` shows the PR beside the task list (below). maestro opens no pane for a PR until you press it.
 - `m` `y` merges with `gh pr merge <url> --squash --match-head-commit <head>`. A push after the last
   check makes GitHub refuse the merge, and the next check shows the new head.
 - From `y` on, the task shows a spinner and `merging` in place of its agent state. When `gh`
@@ -763,7 +760,8 @@ these in its `review-of` tag. A page without its diff is never current.
 - Without `scena`, terminal-browser opens the page itself, in a new pane each time. Without
   `terminal-browser`, the pane runs `gh pr view <url> --comments`. maestro looks for both in `PATH`
   when it starts.
-- Outside Rex maestro has no pane to split, so `p` opens or focuses the pane beside the agent.
+- Outside Rex maestro has no pane to split. `p` then splits the agent's pane and runs
+  `gh pr view <url> --comments` there, or focuses that pane when it is still open.
 
 ### Moving a task to another project
 
@@ -1062,7 +1060,7 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - `/clear` inside an agent starts a new Claude session. When that agent then stops on its own, resume
   reopens the session in the record, which is the one before the `/clear`. Sleep does not have this
   gap.
-- Resume does not close an old tab that still holds the PR pane.
+- Resume does not close an old tab that still holds a PR pane, which `p` opens there outside Rex.
 - GitHub gives no diff of more than 20,000 lines. The page then shows the error in place of the
   diff.
 - The page cuts a file's diff at 512 KiB of HTML, and all diffs at 4 MiB, because scena takes pages
@@ -1149,7 +1147,8 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   `// go: <package> <test>`. `tests/parity.rs` fails when a Go test has no such comment. The Go tests
   already described what maestro does, so the port needed no new spec. Features newer than the port,
   such as `maestro new`, have no Go test. Their tests carry no such comment, and
-  `tests/go-tests.txt` does not list them.
+  `tests/go-tests.txt` does not list them. When maestro drops what a Go test checked, the comment
+  goes to the test that checks the new behavior.
 - `tests/golden/` holds 23 screens at three sizes, and the TUI must draw the same text. The Go TUI
   drew the first version of most of them. They catch changes of layout that no other test checks.
   The test only compares, so after a wanted change of a screen, edit its files by hand.
@@ -1179,9 +1178,9 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - The web server has no login. It listens on 127.0.0.1, which other computers cannot reach. A
   website in your browser can reach it, so the server refuses requests that name another host or
   come from another site.
-- The TUI does the background work when both run, because you may have started it first and it also
-  opens the PR pane. `tui.lock` tells the server that a TUI is open. The lock goes away with the
-  process, so a TUI that crashed does not hold it.
+- The TUI does the background work when both run, because you may have started it first. `tui.lock`
+  tells the server that a TUI is open. The lock goes away with the process, so a TUI that crashed
+  does not hold it.
 - The thread that reads the keys also asks for the background color. The terminal answers on its
   input, so a second reader would compete for the answer.
 - `rust-toolchain.toml` pins Rust 1.100.1. Clippy gets new lints with each Rust release, and the
@@ -1270,8 +1269,9 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - maestro turns the diff into HTML itself, because scena shows pages and does not make them.
   `pulldown-cmark` reads the Markdown of comments and descriptions. maestro drops their HTML tags but
   keeps placeholders such as `<ID>` as text.
-- The pane beside the agent still opens on its own and runs `gh pr view`, which also shows the
-  review comments from GitHub.
+- maestro opens no pane when an agent opens a PR. It used to split the agent's pane, which took half
+  of the agent's width, and you read the PR beside the task list. That pane also showed the review
+  comments from GitHub. The page of `p` does not have them.
 - Merges are squash merges, so each task lands on `main` as one commit.
 - Only todo and backlog tasks without a launch record move between projects. A launched task's
   worktree, branch, launch record and agent state hang on its ID and its project's repo, and a

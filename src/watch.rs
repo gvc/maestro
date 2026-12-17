@@ -109,12 +109,6 @@ impl AgentCheck {
     pub(crate) fn stopped(&self, rec: &Launch) -> Option<Check> {
         (self.err.is_none() && self.pane == rec.rex && !self.check.running).then_some(self.check)
     }
-
-    /// Whether the check says that the agent of `rec` runs. A check that started before the agent
-    /// fell asleep does not count.
-    pub(crate) fn running(&self, rec: &Launch) -> bool {
-        self.err.is_none() && self.pane == rec.rex && self.check.running && !rec.asleep
-    }
 }
 
 /// The last check of the skills of a project.

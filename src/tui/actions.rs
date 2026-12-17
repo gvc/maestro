@@ -308,14 +308,11 @@ impl Model {
     }
 
     /// Takes the results of a round of agent checks.
-    pub(crate) fn checked(&mut self, results: Vec<(TaskKey, AgentCheck)>) -> Vec<Cmd> {
-        let keys: Vec<TaskKey> = results.iter().map(|(k, _)| k.clone()).collect();
+    pub(crate) fn checked(&mut self, results: Vec<(TaskKey, AgentCheck)>) {
         for (k, check) in results {
             self.agent_checking.retain(|x| *x != k);
             self.checks.insert(k, check);
         }
-        // The PR check may have come first: its pane opens now.
-        keys.iter().flat_map(|k| self.auto_open_pr(k)).collect()
     }
 
     /// Takes the results of a round of PR checks.
@@ -337,8 +334,6 @@ impl Model {
             }
             if merged {
                 cmds.extend(self.mark_done(k));
-            } else {
-                cmds.extend(self.auto_open_pr(k));
             }
         }
         cmds
@@ -348,53 +343,6 @@ impl Model {
     /// does not run.
     pub(crate) fn stopped(&self, k: &TaskKey) -> Option<Check> {
         self.checks.get(k)?.stopped(self.launches.get(k)?)
-    }
-
-    /// Whether the last check of task `k` says that the agent of the task's current launch record
-    /// runs.
-    fn running(&self, k: &TaskKey) -> bool {
-        let (Some(c), Some(rec)) = (self.checks.get(k), self.launches.get(k)) else {
-            return false;
-        };
-        c.running(rec)
-    }
-
-    /// Opens the PR pane of task `k` once per PR: when its agent runs and is ready, its PR is
-    /// open, and neither the record nor this session opened a pane for that PR. Done tasks get
-    /// none.
-    fn auto_open_pr(&mut self, k: &TaskKey) -> Vec<Cmd> {
-        let pr = self.prs.get(k).and_then(|s| s.pr.clone());
-        let (Some(pr), Some(rec)) = (pr, self.launches.get(k).cloned()) else {
-            return Vec::new();
-        };
-        let ready = self
-            .agents
-            .get(k)
-            .is_some_and(|a| a.state == AgentState::Ready);
-        if pr.state != gh::STATE_OPEN || !ready {
-            return Vec::new();
-        }
-        if self.task(k).is_none_or(|t| t.status == Status::Done) || !self.running(k) {
-            return Vec::new();
-        }
-        if rec.pr.number == pr.number || self.pr_opened.get(k) == Some(&pr.number) {
-            return Vec::new();
-        }
-        self.pr_opened.insert(k.clone(), pr.number);
-        self.open_pr(rec, pr)
-    }
-
-    fn open_pr(&self, rec: Launch, pr: gh::Pr) -> Vec<Cmd> {
-        let Some(launcher) = self.launcher.clone() else {
-            return Vec::new();
-        };
-        vec![Cmd::run(move || {
-            let opened = launcher.open_pr(Deadline::after(FOCUS_TIMEOUT), &rec, &pr);
-            wrote(Wrote {
-                err: opened.err().map(|e| format!("PR pane {}: {e}", rec.id)),
-                ..Wrote::default()
-            })
-        })]
     }
 
     /// Shows the PR of the selected task beside the list.

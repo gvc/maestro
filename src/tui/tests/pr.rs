@@ -122,59 +122,6 @@ fn test_pr_checks_are_due_on_sight_interval_and_ready() {
     assert_eq!(checks(), 3, "after the interval");
 }
 
-// go: internal/tui TestPRPaneOpensOncePerPR
-#[test]
-fn test_pr_pane_opens_once_per_pr() {
-    let (_dir, f) = new_pr_fixture();
-    set_pr(&f, pr12());
-    set_agent(&f.store, "MAE-2", "working");
-    let mut p = open_pr(&f);
-    assert!(f.calls().opened.is_empty(), "opened while the agent works");
-
-    set_agent(&f.store, "MAE-2", "ready");
-    p.poll();
-    assert_eq!(f.calls().opened, ["maestro/MAE-2#12"]);
-    assert_eq!(
-        f.store.get_launch("maestro", "MAE-2").unwrap().pr.number,
-        12
-    );
-    later(&mut p);
-    later(&mut p);
-    assert_eq!(f.calls().opened.len(), 1, "after more checks");
-
-    // A new PR on the same branch gets its pane.
-    let pr13 = gh::Pr {
-        number: 13,
-        url: "https://github.com/o/r/pull/13".into(),
-        ..pr12()
-    };
-    set_pr(&f, pr13);
-    later(&mut p);
-    assert_eq!(f.calls().opened, ["maestro/MAE-2#12", "maestro/MAE-2#13"]);
-    assert_eq!(err_line(&p.m), "");
-}
-
-// go: internal/tui TestPRPaneIsNotRetriedOnItsOwn
-#[test]
-fn test_pr_pane_is_not_retried_on_its_own() {
-    let (_dir, f) = new_pr_fixture();
-    set_pr(&f, pr12());
-    f.calls().open_err = Some("rex split: block target not found".into());
-    set_agent(&f.store, "MAE-2", "ready");
-    let mut p = open_pr(&f);
-    assert_eq!(
-        err_line(&p.m),
-        "error: PR pane MAE-2: rex split: block target not found"
-    );
-    later(&mut p);
-    assert_eq!(f.calls().opened.len(), 1, "want one try");
-    // p shows the PR beside the list, whatever happened beside the agent.
-    p.press("p");
-    assert_eq!(f.calls().shown, ["maestro/MAE-2#12"]);
-    assert_eq!(f.calls().opened.len(), 1);
-    assert_eq!(err_line(&p.m), "");
-}
-
 // go: internal/tui TestPKey
 #[test]
 fn test_p_key() {
@@ -186,7 +133,7 @@ fn test_p_key() {
     later(&mut p);
     p.press("p");
     assert_eq!(f.calls().shown, ["maestro/MAE-2#12"]);
-    assert!(f.calls().opened.is_empty() && f.calls().focused.is_empty());
+    assert!(f.calls().focused.is_empty());
     p.press("down");
     p.press("p");
     assert_eq!(err_line(&p.m), "error: MAE-1 is not launched");
@@ -422,8 +369,11 @@ fn a_task_marked_done_stops_merging() {
 }
 
 /// Runs the PR flow with the real launcher, a real worktree, a fake gh and a fake rex: no PR,
-/// open PR with its pane once, merge after the question, merged PR, then done and cleaned up.
+/// open PR, merge after the question, merged PR, then done and cleaned up. The agent is ready, and
+/// the Go version then opened a pane with the PR beside it. Now only p opens one.
 // go: internal/tui TestPRFlowWithGHAndRex
+// go: internal/tui TestPRPaneOpensOncePerPR
+// go: internal/tui TestPRPaneIsNotRetriedOnItsOwn
 #[test]
 fn test_pr_flow_with_gh_and_rex() {
     let (_dir, s) = new_store();
@@ -489,31 +439,11 @@ fn test_pr_flow_with_gh_and_rex() {
     fake_gh.reply("pr-view", &pr_json("OPEN"));
     later(&mut m);
     assert_eq!(work_line(&m.m), format!("PR #7 · ○ open · {URL}"));
-    let split = [
-        "split",
-        "-s",
-        "session:s",
-        "-b",
-        "block:agent",
-        "--split=right",
-        "--focus=false",
-        "--label=PR #7",
-        "-c",
-        &wt,
-        "--keep-open",
-        "--json",
-        "--",
-        &fake_gh.path,
-        "pr",
-        "view",
-        URL,
-        "--comments",
-    ]
-    .map(String::from)
-    .to_vec();
-    assert_eq!(actions(rex.calls()), [split]);
     later(&mut m);
-    assert_eq!(actions(rex.calls()).len(), 1, "rex ran again");
+    assert!(
+        actions(rex.calls()).is_empty(),
+        "the PR opened a pane on its own"
+    );
 
     let before = fake_gh.calls().len();
     m.press("m");
@@ -533,11 +463,9 @@ fn test_pr_flow_with_gh_and_rex() {
     assert_eq!((calls[1].args[1].as_str(), &calls[1].dir), ("view", &wt));
     assert_eq!((calls[2].args[1].as_str(), &calls[2].dir), ("view", &repo));
     assert_eq!(s.get("MAE-1").unwrap().status, Status::Done);
-    let rex_calls = actions(rex.calls());
-    assert_eq!(rex_calls.len(), 2, "want the split then the tab closed");
     assert_eq!(
-        rex_calls[1],
-        ["window", "close", "-s", "session:s", "window:w"]
+        actions(rex.calls()),
+        [["window", "close", "-s", "session:s", "window:w"]]
     );
     assert!(!std::path::Path::new(&wt).exists());
     assert_eq!(

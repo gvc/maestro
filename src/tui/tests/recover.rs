@@ -136,7 +136,7 @@ fn test_start_reconciles_every_record() {
                 "maestro/MAE-4"
             ]
         );
-        assert!(calls.resumed.is_empty() && calls.opened.is_empty() && calls.launched.is_empty());
+        assert!(calls.resumed.is_empty() && calls.launched.is_empty());
         // MAE-4 and the cut-short MAE-5 are cleaned up.
         assert_eq!(calls.cleaned, ["maestro/MAE-5", "maestro/MAE-4"]);
     }
@@ -198,7 +198,6 @@ fn test_enter_resumes_a_stopped_agent() {
     set_agent(&f.store, "MAE-2", "ready");
     f.calls().prs.insert("maestro/MAE-2".into(), pr12());
     let mut p = open_pr(&f); // MAE-2 launched and selected; its agent runs
-    assert_eq!(f.calls().opened, ["maestro/MAE-2#12"]);
 
     // The agent stops.
     stopped(&f, 0);
@@ -235,11 +234,6 @@ fn test_enter_resumes_a_stopped_agent() {
         hints(&p.m)
     );
     assert_eq!(err_line(&p.m), "");
-
-    // The PR pane stayed in the old tab: it opens again in the new one, at the next PR check.
-    p.advance(crate::watch::PR_INTERVAL);
-    p.poll();
-    assert_eq!(f.calls().opened, ["maestro/MAE-2#12", "maestro/MAE-2#12"]);
 
     // The agent runs: enter focuses it, and never resumes it again.
     p.press("enter");

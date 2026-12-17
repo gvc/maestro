@@ -37,8 +37,6 @@ pub(super) struct Calls {
     pub prs: HashMap<String, gh::Pr>, // by project/ID; missing: no PR
     pub pr_err: Option<String>,
     pub pr_checks: Vec<String>,
-    pub opened: Vec<String>, // project/ID#number
-    pub open_err: Option<String>,
     pub shown: Vec<String>, // project/ID#number
     pub show_err: Option<String>,
     pub merged: Vec<String>, // project/ID#number
@@ -60,9 +58,9 @@ pub(super) struct Calls {
     pub sleep_err: Option<String>,
 }
 
-/// Records calls. A launch writes the record and the status, an opened PR pane its PR, a resume
-/// the new pane, a sleep its mark, and a cleanup removes the record or keeps it, the way the real
-/// launcher does. An agent runs unless `stopped` holds its check.
+/// Records calls. A launch writes the record and the status, a resume the new pane, a sleep its
+/// mark, and a cleanup removes the record or keeps it, the way the real launcher does. An agent
+/// runs unless `stopped` holds its check.
 pub(super) struct Fake {
     pub store: Store,
     calls: Mutex<Calls>,
@@ -189,21 +187,6 @@ impl Launcher for Fake {
         calls.pr_checks.push(key.clone());
         fail(&calls.pr_err)?;
         Ok(calls.prs.get(&key).cloned())
-    }
-
-    fn open_pr(&self, _: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()> {
-        let mut calls = self.calls();
-        let opened = format!("{}/{}#{}", rec.project, rec.id, pr.number);
-        calls.opened.push(opened);
-        fail(&calls.open_err)?;
-        let number = pr.number;
-        self.store.update_launch(&rec.project, &rec.id, |r| {
-            r.pr = PrPane {
-                number,
-                pane: "block:pr".into(),
-            };
-            Ok(())
-        })
     }
 
     fn show_pr(&self, _: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()> {
