@@ -6,7 +6,7 @@ use super::*;
 use crate::tui::run::is_dark;
 use crate::tui::theme::{MIDORI_DARK, MIDORI_LIGHT, Palette, Theme};
 
-/// Fails when the screen sets a color that is not in `p`.
+/// Fails when the screen sets a color that is not in `p`, and not one of them behind a dialog.
 pub(super) fn check_colors(m: &Model, p: &Palette) {
     let allowed = [
         p.surface,
@@ -26,8 +26,12 @@ pub(super) fn check_colors(m: &Model, p: &Palette) {
     for line in m.screen() {
         for span in &line.spans {
             for color in [span.style.fg, span.style.bg].into_iter().flatten() {
+                if color == Color::Reset {
+                    continue; // the terminal's own
+                }
+                let dimmed = |c: &Color| m.theme.dimmed(*c) == color;
                 assert!(
-                    allowed.contains(&color),
+                    allowed.contains(&color) || allowed.iter().chain([&p.page]).any(dimmed),
                     "color {color:?} of {:?} is not in the palette",
                     span.content
                 );

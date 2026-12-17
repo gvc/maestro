@@ -3,6 +3,7 @@
 mod agent;
 mod anim;
 mod cyber;
+mod dialog;
 mod done;
 mod golden;
 mod help;
@@ -262,6 +263,46 @@ pub(super) fn tabs_row(filter: &str, cells: usize) -> String {
     }
     let pad = " ".repeat(cells - width(&line) - width(&hints));
     format!("{line}{pad}{hints}")
+}
+
+/// The screen line of the first line of the dialog's field `label`.
+fn field_top(m: &Model, label: &str) -> usize {
+    let left = m.dialog().expect("no dialog").title_at().0;
+    let is_label = |l: &String| l.chars().skip(left).collect::<String>().starts_with(label);
+    let lines = screen(m);
+    let found = lines.iter().position(is_label);
+    found.unwrap_or_else(|| panic!("no {label} in:\n{}", lines.join("\n"))) + 1
+}
+
+/// The lines of the dialog's field `label`, from edge to edge, without the blanks at the end. The
+/// focused field has bright edges.
+pub(super) fn field(m: &Model, label: &str) -> Vec<String> {
+    let dialog = m.dialog().expect("no dialog");
+    let i = m.form.kind.fields().iter().position(|f| f.label == label);
+    let top = field_top(m, label);
+    let lines = &screen(m)[top..top + dialog.rows[i.unwrap()]];
+    let text = |l: &String| {
+        let line = l.chars().skip(dialog.title_at().0);
+        let line: String = line.take(dialog.value_cells() + 2).collect();
+        line.trim_end().to_string()
+    };
+    lines.iter().map(text).collect()
+}
+
+/// The first line of the dialog's field `label`, between its edges and without the blanks.
+pub(super) fn field_text(m: &Model, label: &str) -> String {
+    let line = field(m, label).remove(0);
+    line.trim_matches(['▌', '▐', ' ']).to_string()
+}
+
+/// Checks that the cursor shows after `x` columns of text, in line `y` of the field `label`.
+pub(super) fn field_cursor_is(m: &Model, label: &str, x: usize, y: usize) {
+    let (width, height) = m.size();
+    let area = ratatui::layout::Rect::new(0, 0, width as u16, height as u16);
+    let got = m.draw(area, &mut ratatui::buffer::Buffer::empty(area));
+    let left = m.dialog().expect("no dialog").title_at().0 + 1;
+    let want = ((left + x) as u16, (field_top(m, label) + y) as u16);
+    assert_eq!(got, Some(want), "cursor in {label}");
 }
 
 pub(super) fn check_widths(m: &Model, cells: usize, height: usize) {

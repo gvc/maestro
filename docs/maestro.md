@@ -230,6 +230,34 @@ a todo task's row has neither `↑↓ select` nor `q quit`, and with both `g` an
 no `N`, and at 60 columns the other views show only their numbers. In a form, `←/→ cursor` drops out
 first, then `tab field`, then `type filter`.
 
+`n` opens the new-task form as a dialog, which looks like the one on the web page:
+
+```
+╭──────────────────────────────────────────────────────────────────────╮
+│  New todo task                                tab field  ←/→ cursor  │
+│                                                                      │
+│  Title                                                               │
+│  ▌Fix the login redirect                                          ▐  │
+│                                                                      │
+│  Description                                                         │
+│   optional                                                           │
+│                                                                      │
+│  Project                                                             │
+│   MAE maestro                                                        │
+│                                                                      │
+│   Create enter   Create and launch ctrl+enter   Cancel esc           │
+╰──────────────────────────────────────────────────────────────────────╯
+```
+
+The list stays in place behind it, dimmed. The first line names the list that gets the task and shows
+the keys of the focused field. The buttons show the other keys: press the key, as `tab` does not stop
+at a button. An error, such as a missing title, shows above the buttons.
+
+The dialog keeps its size while you type. The title and the description share ten lines, or fewer on
+a short screen, and a longer title or an error takes lines from the description. On a screen of
+fewer than 24 rows the dialog has no blank lines. The other forms open below the list, in place of
+the details.
+
 In the task views and the Projects view, each group has a blank line above and below its rows. On a
 screen of fewer than 20 rows the tasks and projects get these lines.
 
@@ -252,11 +280,12 @@ with the fewest gaps. The form chooses the best match as you type. With the fiel
 the filter's project, else the selected task's project. Long rows of projects scroll so that the
 chosen one stays on screen.
 
-Text fields in both forms wrap at 80 columns, or at the screen edge when the screen is narrower. A
-line breaks after the last word that fits, and a word longer than the line breaks at the edge. A
-field grows to at most six lines, and the task list gives up rows to make room. A longer field
-scrolls with the cursor and shows `…` where lines are hidden. Wrapping affects only the screen: the
-saved title and description stay on one line.
+Text fields wrap at 80 columns, or at the edge of the dialog or the screen when that is narrower. A
+line breaks after the last word that fits, and a word longer than the line breaks at the edge. In a
+form below the list, a field grows to at most six lines, and the task list gives up rows to make
+room. The title in the dialog also grows to at most six. A longer field scrolls with the cursor and
+shows `…` where lines are hidden. Wrapping affects only the screen: the saved title and description
+stay on one line.
 
 ### Project filter
 
@@ -844,7 +873,7 @@ lights up in the full color.
   once.
 - Tasks that moved while the TUI was closed do not animate when it opens.
 
-A task created with `n` flies from the form's title line to its row, in the Tasks view or the
+A task created with `n` flies from the title field of the dialog to its row, in the Tasks view or the
 Backlog view. The flight takes 0.25 s. The row then lights up for 0.3 s and fades back to the
 selected row. A task file written outside the TUI shows up at the next refresh without an animation.
 
@@ -1158,7 +1187,8 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - `tests/tmux-parity.sh` sends the same keys to the Go and the Rust binary in tmux and compares text,
   styles and cursor. It builds the Go binary from `c0de052`, so it needs Go and that commit. It is
   not part of `cargo test`. It reports every screen with task rows as different, because the Go
-  version shows the agent state after the project.
+  version shows the agent state after the project. The new-task form differs too: in the Go version
+  it was below the list.
 - Tests never run the real `rex`, `claude`, `gh`, `scena` or `terminal-browser`. Scripts stand in for
   them, next to real temporary git repositories.
 - In the TUI, commands run on threads and send their results as messages over a channel to one loop,
@@ -1312,6 +1342,13 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - `a` asks no question, because a second `a` undoes it and the project stays selected.
 - The edit form writes only the fields that you change. A default that shows in the form, such as the
   prefix, stays out of `config.yml` until you change it.
+- The new-task form is a dialog, as on the web page, with the same order of fields. The checklist and
+  the list to put the task in are only on the web page: in the TUI, the open view chooses the list.
+  The other forms stay below the list. The project filter shows its result in the list as you type,
+  and a dialog would cover it.
+- The page behind the dialog gets a background of its own, Midori's `page` made darker. A terminal
+  cell has no alpha, and the TUI does not know the exact background of the terminal. The dialog has
+  the terminal's own background.
 - The maestro repository is on GitHub as the private repo gvc/maestro.
 - The TUI sets Midori's hex colors instead of the 16 ANSI colors, so its colors do not depend on
   the terminal's palette. Its background stays the terminal's, so maestro picks the Midori mode

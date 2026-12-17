@@ -352,7 +352,7 @@ impl Model {
         self.size().0 - if self.framed() { 3 } else { 0 }
     }
 
-    /// The width of the details and of the form.
+    /// The width of the details, and of a form in their place.
     pub(super) fn bottom_cells(&self) -> usize {
         self.size().0 - if self.framed() { 4 } else { 0 }
     }
@@ -474,7 +474,7 @@ impl Model {
 impl Model {
     /// The lines of the screen in the look that is on.
     pub(crate) fn screen(&self) -> Vec<ratatui::text::Line<'static>> {
-        if !self.cyber.on && self.cyber.effects.is_empty() {
+        if !self.cyber.on && self.cyber.effects.is_empty() && !self.form.kind.dialog() {
             return self.render().0;
         }
         let buf = self.snapshot();

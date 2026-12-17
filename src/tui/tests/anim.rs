@@ -72,11 +72,18 @@ fn badge_at(m: &Model, text: &str) -> Option<(usize, usize)> {
 
 /// Plays a flight of the given number of frames: the badge starts on line `from_y` at column 0,
 /// moves toward line `to_y` and column `to_x` at each frame, and ends there.
-fn fly(m: &mut Model, badge: &str, from_y: usize, to_y: usize, to_x: usize, frames: usize) {
+fn fly(
+    m: &mut Model,
+    badge: &str,
+    (from_x, from_y): (usize, usize),
+    to_y: usize,
+    to_x: usize,
+    frames: usize,
+) {
     let (mut last_y, mut last_x) = badge_at(m, badge).expect("badge on the first frame");
     assert_eq!(
         (last_y, last_x),
-        (from_y, 0),
+        (from_y, from_x),
         "first frame: badge {badge:?}"
     );
     for _ in 0..frames - 1 {
@@ -85,9 +92,11 @@ fn fly(m: &mut Model, badge: &str, from_y: usize, to_y: usize, to_x: usize, fram
             "a flight frame scheduled no next frame"
         );
         let (y, x) = badge_at(m, badge).expect("badge in flight");
-        let toward = (y as isize - last_y as isize) * (to_y as isize - from_y as isize);
+        let toward = |from: usize, last: usize, at: usize, to: usize| {
+            (at as isize - last as isize) * (to as isize - from as isize) >= 0
+        };
         assert!(
-            toward >= 0 && x >= last_x,
+            toward(from_y, last_y, y, to_y) && toward(from_x, last_x, x, to_x),
             "badge went from line {last_y}, column {last_x} to line {y}, column {x}"
         );
         (last_y, last_x) = (y, x);
@@ -201,7 +210,7 @@ fn test_done_task_flies_to_the_done_tab() {
 
     // It moves up and right, one frame at a time, onto the Done tab, then lands.
     let landing = tab_landing(&m, DONE_VIEW, BADGE);
-    fly(&mut m, BADGE, row, 0, landing, TAB_MOTION.flight);
+    fly(&mut m, BADGE, (0, row), 0, landing, TAB_MOTION.flight);
     check_tab_landing(&mut m, DONE_VIEW, BADGE, |m| m.theme.muted);
 }
 
@@ -218,7 +227,7 @@ fn test_backlog_task_flies_to_the_tasks_tab() {
 
     const BADGE: &str = " ○ MAE-3 ";
     let landing = tab_landing(&m, 0, BADGE);
-    fly(&mut m, BADGE, row, 0, landing, TAB_MOTION.flight);
+    fly(&mut m, BADGE, (0, row), 0, landing, TAB_MOTION.flight);
     check_tab_landing(&mut m, 0, BADGE, |m| m.theme.muted);
 }
 
@@ -234,7 +243,7 @@ fn test_todo_task_flies_to_the_backlog_tab() {
 
     const BADGE: &str = " ◌ MAE-1 ";
     let landing = tab_landing(&m, 1, BADGE);
-    fly(&mut m, BADGE, row, 0, landing, TAB_MOTION.flight);
+    fly(&mut m, BADGE, (0, row), 0, landing, TAB_MOTION.flight);
     check_tab_landing(&mut m, 1, BADGE, |m| m.theme.muted);
 }
 
@@ -253,12 +262,12 @@ fn test_launch_from_backlog_flies_to_the_tasks_tab() {
 
     const BADGE: &str = " ◐ MAE-3 ";
     let landing = tab_landing(&m, 0, BADGE);
-    fly(&mut m, BADGE, row, 0, landing, TAB_MOTION.flight);
+    fly(&mut m, BADGE, (0, row), 0, landing, TAB_MOTION.flight);
     check_tab_landing(&mut m, 0, BADGE, |m| m.theme.muted);
 }
 
-/// A task created with the form, in the Tasks or the Backlog view, flies from the form's title
-/// line to its row, at the left edge. The row then lights up and fades back, in half the time of a
+/// A task created with the form, in the Tasks or the Backlog view, flies from the dialog's title
+/// field to its row, at the left edge. The row then lights up and fades back, in half the time of a
 /// tab.
 // go: internal/tui TestNewTaskFliesToItsRow
 #[test]
@@ -268,12 +277,14 @@ fn test_new_task_flies_to_its_row() {
         let mut m = open(&s, &cfg, 80, 24);
         press(&mut m, &[view, "n"]);
         type_text(&mut m, "Animate new tasks");
-        let from = index_of(&screen(&m), "› Title");
+        let line = index_of(&screen(&m), "▌Animate new tasks");
+        let from = m.dialog().unwrap().title_at();
+        assert_eq!(from, (5, line));
         press_first_frame(&mut m, "enter");
         assert!(!m.form.open() && m.flights.len() == 1, "view {view}");
-        assert_eq!(from, m.form_line());
 
-        let row = index_of(&screen(&m), "Animate new tasks");
+        // The badge may cover the title in the row.
+        let row = m.row_line(&tab_key("MAE-5")).unwrap();
         fly(&mut m, badge, from, row, 0, ROW_MOTION.flight);
 
         // It lands: the badge goes and the row lights up.
@@ -442,14 +453,14 @@ fn test_animation_colors_and_tiny_terminal() {
         Flight {
             id: "MAE-2".into(),
             glyph: "✓",
-            from: 20,
+            from: (0, 20),
             to: Target::Tab(DONE_VIEW),
             frame: 0,
         },
         Flight {
             id: "MAE-1".into(),
             glyph: "○",
-            from: 20,
+            from: (0, 20),
             to: Target::Row(tab_key("MAE-1")),
             frame: 0,
         },

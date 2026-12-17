@@ -1,5 +1,5 @@
-//! The forms: new task, new project, edit a project, move a task, filter by project. The open form
-//! replaces the detail area.
+//! The forms: new task, new project, edit a project, move a task, filter by project. The new-task
+//! form is a [dialog](super::dialog) over the page. The others replace the detail area.
 
 use super::fuzzy::match_projects;
 use super::input::{Input, graphemes, wrap};
@@ -16,7 +16,7 @@ use crate::store::{Project, Status};
 pub(crate) enum Kind {
     #[default]
     None,
-    /// New task: title, project, description.
+    /// New task: title, description, project.
     Task,
     /// New project: one `config.yml` entry.
     Project,
@@ -55,8 +55,8 @@ const fn picker_field(label: &'static str) -> Field {
 
 // The fields of the task form, in focus order.
 pub(crate) const TASK_TITLE: usize = 0;
-pub(crate) const TASK_PROJECT: usize = 1;
-pub(crate) const TASK_DESCRIPTION: usize = 2;
+pub(crate) const TASK_DESCRIPTION: usize = 1;
+pub(crate) const TASK_PROJECT: usize = 2;
 
 // The fields of the project form, in focus order.
 pub(crate) const PROJECT_NAME: usize = 0;
@@ -73,8 +73,8 @@ const ONLY_FIELD: usize = 0;
 
 static TASK_FIELDS: [Field; 3] = [
     text_field("Title", "required"),
-    picker_field("Project"),
     text_field("Description", "optional"),
+    picker_field("Project"),
 ];
 
 // The prefix placeholder shows the default prefix once a name is typed.
@@ -110,6 +110,11 @@ impl Kind {
             Kind::Move => &MOVE_FIELDS,
             Kind::Filter => &FILTER_FIELDS,
         }
+    }
+
+    /// Whether the form is a dialog over the page.
+    pub fn dialog(self) -> bool {
+        self == Kind::Task
     }
 }
 
@@ -153,6 +158,11 @@ impl Form {
 
     pub fn open(&self) -> bool {
         self.kind != Kind::None
+    }
+
+    /// Whether the form is open and takes the place of the details.
+    pub fn below(&self) -> bool {
+        self.open() && !self.kind.dialog()
     }
 
     /// The focused field.
@@ -215,20 +225,19 @@ impl Form {
 }
 
 /// The widest line of a text field: longer text wraps.
-const WRAP_WIDTH: usize = 80;
+pub(crate) const WRAP_WIDTH: usize = 80;
 
-// The form's layout: marker, label column, then the value.
+// The layout of a form below the list: marker, label column, then the value.
 pub(crate) const FORM_LABEL_WIDTH: usize = 13; // "Description" and a gap
 pub(crate) const FORM_VALUE_COL: usize = 2 + FORM_LABEL_WIDTH;
 
 /// The most lines a text field takes. A longer field scrolls with its cursor.
 pub(crate) const MAX_FIELD_ROWS: usize = 6;
 
-/// The width of a field's text on a screen of the given width, less one cell for the cursor after
-/// the text. A text field wraps at [`WRAP_WIDTH`] columns, or sooner on a narrow screen. The
-/// project picker gives its filter text half the room and its matches the rest.
-pub(crate) fn field_width(field: &Field, width: usize) -> usize {
-    let room = width.saturating_sub(FORM_VALUE_COL);
+/// The width of a field's text in a value of `room` cells, less one cell for the cursor after the
+/// text. A text field wraps at [`WRAP_WIDTH`] columns, or sooner on a narrow screen. The project
+/// picker gives its filter text half the room and its matches the rest.
+pub(crate) fn field_width(field: &Field, room: usize) -> usize {
     if field.picker {
         return (room / 2).saturating_sub(1).max(1);
     }
@@ -291,11 +300,11 @@ impl Model {
     /// Stores where each field of the form starts on screen, so the next screen scrolls from
     /// there.
     pub(crate) fn scroll_form(&mut self) {
-        let width = self.bottom_cells();
+        let room = self.value_cells();
         let rows = self.form_rows();
         for (i, field) in self.form.kind.fields().iter().enumerate() {
             let input = &mut self.form.inputs[i];
-            let cells = field_width(field, width);
+            let cells = field_width(field, room);
             if field.picker {
                 input.start = input.layout(cells).2;
             } else {
@@ -304,17 +313,29 @@ impl Model {
         }
     }
 
+    /// The width of the value of a field, with the cell for the cursor.
+    pub(crate) fn value_cells(&self) -> usize {
+        match self.dialog() {
+            Some(dialog) => dialog.value_cells(),
+            None => self.bottom_cells().saturating_sub(FORM_VALUE_COL),
+        }
+    }
+
     /// The number of lines each field of the open form takes: one per wrapped line of a text
     /// field, up to [`MAX_FIELD_ROWS`], and one for the project picker. When the form does not fit
     /// above the list's last row, the other fields give up lines first, the longest first, then
-    /// the focused one, down to one line each. Empty with no form open.
+    /// the focused one, down to one line each. The dialog shares out its own lines. Empty with no
+    /// form open.
     pub(crate) fn form_rows(&self) -> Vec<usize> {
         let form = &self.form;
         if !form.open() {
             return Vec::new();
         }
+        if let Some(dialog) = self.dialog() {
+            return dialog.rows.to_vec();
+        }
         let (_, height) = self.size();
-        let width = self.bottom_cells();
+        let room = self.value_cells();
         let mut rows: Vec<usize> = form
             .kind
             .fields()
@@ -324,16 +345,16 @@ impl Model {
                 if field.picker {
                     return 1;
                 }
-                let cells = field_width(field, width);
+                let cells = field_width(field, room);
                 wrap(&input.value, &graphemes(&input.value), cells)
                     .len()
                     .min(MAX_FIELD_ROWS)
             })
             .collect();
         let taken = self.fixed_rows() + MIN_LIST_ROWS;
-        let room = height as isize - taken as isize;
+        let free = height as isize - taken as isize;
         let mut total: usize = rows.iter().sum();
-        while total as isize > room {
+        while total as isize > free {
             // The longest of the other fields, the first among equals.
             let mut longest: Option<usize> = None;
             for (i, r) in rows.iter().enumerate() {

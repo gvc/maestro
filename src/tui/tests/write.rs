@@ -8,9 +8,7 @@ use super::input::many_projects;
 use super::*;
 use crate::store::EDITS_DIR;
 use crate::store::memory::MemoryTasks;
-use crate::tui::form::{
-    FORM_VALUE_COL, Kind, MAX_FIELD_ROWS, TASK_DESCRIPTION, TASK_PROJECT, TASK_TITLE,
-};
+use crate::tui::form::{FORM_VALUE_COL, Kind, TASK_DESCRIPTION, TASK_PROJECT, TASK_TITLE};
 use crate::tui::theme::MIDORI_DARK;
 use crate::tui::view::{HINT_GAP, fit_hints};
 
@@ -28,7 +26,8 @@ pub(super) fn task_files(s: &Store) -> Vec<PathBuf> {
     files
 }
 
-/// Where the terminal cursor shows, in columns of a field's text and screen lines.
+/// Where the terminal cursor shows in a form below the list, in columns of a field's text and screen
+/// lines.
 pub(super) fn cursor_is(m: &Model, x: usize, y: usize) {
     let want = Some(((FORM_VALUE_COL + x) as u16, y as u16));
     assert_eq!(m.render().1, want, "cursor");
@@ -98,15 +97,33 @@ fn test_hints_list_the_keys_of_the_selected_task() {
         hints(&m),
         "/ project  n new  enter launch  g grill  t todo  P move  D delete  e edit"
     );
-    press(&mut m, &["n"]);
+    press(&mut m, &["n"]); // the dialog has its own keys
+    let dialog = |m: &Model, text: &str| {
+        let lines = screen(m);
+        let line = lines[index_of(&lines, text)].clone();
+        let line = line.split('│').nth(1).unwrap().trim().to_string();
+        line.split("  ")
+            .filter(|s| !s.is_empty())
+            .map(|s| s.trim().to_string())
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
-        hints(&m),
-        "new backlog task · tab field  enter create  ctrl+enter launch  esc cancel"
+        dialog(&m, "New backlog task"),
+        ["New backlog task", "tab field", "←/→ cursor"]
     );
-    press(&mut m, &["tab"]);
     assert_eq!(
-        hints(&m),
-        "new backlog task · ←/→ project  enter create  ctrl+enter launch  esc cancel"
+        dialog(&m, "Create"),
+        ["Create enter", "Create and launch ctrl+enter", "Cancel esc"]
+    );
+    press(&mut m, &["shift+tab"]);
+    assert_eq!(
+        dialog(&m, "New backlog task"),
+        [
+            "New backlog task",
+            "tab field",
+            "type filter",
+            "←/→ project"
+        ]
     );
     press(&mut m, &["esc", "N"]);
     assert_eq!(
@@ -120,25 +137,27 @@ fn test_hints_list_the_keys_of_the_selected_task() {
 fn test_create_task_from_form() {
     let (_dir, s, cfg) = fixture();
     let mut m = open(&s, &cfg, 80, 24);
+    let page = detail(&m);
     press(&mut m, &["n"]);
-    assert_eq!(
-        detail(&m)[..3],
-        [
-            "› Title        required",
-            "  Project      MAE maestro",
-            "  Description  optional"
-        ]
-    );
+    let row = |text: &str| format!("▌{text:<68}▐");
+    assert_eq!(field(&m, "Title"), [row("required")]);
+    assert_eq!(field(&m, "Description")[0], " optional");
+    assert_eq!(field(&m, "Project"), [" MAE maestro"]);
     type_text(&mut m, "Add a create form");
     press(&mut m, &["tab"]);
-    assert_eq!(
-        detail(&m)[1],
-        "› Project        MAE maestro  QUI quiet  WOR workbench"
-    );
-    press(&mut m, &["right", "tab"]); // project quiet, then description
     type_text(&mut m, "One line about it.");
-    assert_eq!(detail(&m)[0], "  Title        Add a create form");
-    assert_eq!(detail(&m)[2], "› Description  One line about it.");
+    press(&mut m, &["tab"]);
+    assert_eq!(
+        field(&m, "Project"),
+        [row("  MAE maestro  QUI quiet  WOR workbench")]
+    );
+    press(&mut m, &["right", "tab"]); // project quiet, then the title
+    assert_eq!(field(&m, "Title"), [row("Add a create form")]);
+    assert_eq!(field(&m, "Description")[0], " One line about it.");
+    assert_eq!(field(&m, "Project"), [" QUI quiet"]);
+    // The page behind the dialog stays as it was.
+    assert_eq!(detail(&m)[3].trim_end(), page[3]);
+    check_widths(&m, 80, 24);
     press_run(&mut m, "enter");
 
     let data = fs::read_to_string(s.task_path("quiet", "QUI-1")).unwrap();
@@ -186,17 +205,11 @@ fn test_form_preselects_project() {
     filter_to(&mut m, "quiet"); // no tasks
     press(&mut m, &["n"]);
     assert_eq!(chosen(&m), "quiet");
-    let line = &m.screen()[21];
-    assert!(
-        line.spans
-            .iter()
-            .any(|sp| sp.content == "QUI quiet" && sp.style == m.theme.accent),
-        "chosen project is not the accent color: {line:?}"
-    );
+    assert_eq!(field(&m, "Project"), [" QUI quiet"]);
 
     // Change the project in the form: the filter follows the new task.
     type_text(&mut m, "Elsewhere");
-    press(&mut m, &["tab", "left"]); // maestro
+    press(&mut m, &["shift+tab", "left"]); // maestro
     press_run(&mut m, "enter");
     assert_eq!(m.filter, "maestro");
     assert!(selected_line(&m).contains("Elsewhere"));
@@ -226,13 +239,15 @@ fn test_form_requires_title_and_cancels() {
         m.update(key("enter")).is_empty(),
         "blank title ran a command"
     );
-    assert_eq!(screen(&m)[2], "error: title is required");
+    let lines = screen(&m);
+    let error = index_of(&lines, "│  title is required ");
+    assert!(error < index_of(&lines, "Create enter"), "{lines:#?}");
     assert!(m.form.open(), "form closed on a blank title");
     check_widths(&m, 80, 24);
 
     press(&mut m, &["esc"]);
     assert!(!m.form.open(), "esc did not close the form");
-    assert!(!screen(&m)[2].starts_with("error:"), "the error stayed");
+    not_on_screen(&m, "title is required");
     assert_eq!(detail(&m)[0], "Fix the login redirect");
     assert_eq!(task_files(&s), before);
 }
@@ -262,14 +277,15 @@ fn test_form_focus_and_editing() {
     let (_dir, s, cfg) = fixture();
     let mut m = open(&s, &cfg, 80, 24);
     press(&mut m, &["n", "shift+tab"]);
-    assert_eq!(m.form.focus, TASK_DESCRIPTION, "shift+tab from title");
+    assert_eq!(m.form.focus, TASK_PROJECT, "shift+tab from title");
     press(&mut m, &["up", "up", "down"]);
-    assert_eq!(m.form.focus, TASK_PROJECT);
+    assert_eq!(m.form.focus, TASK_DESCRIPTION);
+    press(&mut m, &["down"]);
     type_text(&mut m, "wor");
     press(&mut m, &["backspace", "backspace", "backspace"]);
     assert_eq!(m.form.inputs[TASK_PROJECT].value, "");
     assert_eq!(m.form.project, Some(0), "after clearing the filter");
-    press(&mut m, &["up"]);
+    press(&mut m, &["down"]);
     type_text(&mut m, "café👍🏽");
     press(&mut m, &["backspace"]);
     assert_eq!(title(&m), "café");
@@ -278,7 +294,7 @@ fn test_form_focus_and_editing() {
     assert_eq!(description(&m), "");
     press(&mut m, &["left", "alt+left"]); // on a text field: the cursor moves, not the project
     assert_eq!(m.form.project, Some(0));
-    press(&mut m, &["down", "alt+right", "alt+left"]);
+    press(&mut m, &["up", "alt+right", "alt+left"]);
     assert_eq!(m.form.project, Some(0), "alt+arrows on the project field");
 }
 
@@ -287,32 +303,33 @@ fn test_form_focus_and_editing() {
 fn test_form_cursor_moves() {
     let (_dir, s, cfg) = fixture();
     let mut m = open(&s, &cfg, 80, 24);
-    press(&mut m, &["n", "tab", "tab"]);
+    press(&mut m, &["n", "tab"]);
     type_text(&mut m, "fix the login");
     press(&mut m, &["left", "left"]);
-    cursor_is(&m, 11, 22);
+    let at = |m: &Model, x| field_cursor_is(m, "Description", x, 0);
+    at(&m, 11);
     type_text(&mut m, "X");
     press(&mut m, &["right", "right", "right"]); // the third one stays at the end
     type_text(&mut m, "!");
     assert_eq!(description(&m), "fix the logXin!");
     press(&mut m, &["alt+left"]); // to the start of logXin
-    cursor_is(&m, 8, 22);
+    at(&m, 8);
     press(&mut m, &["backspace"]);
     type_text(&mut m, "-");
     press(&mut m, &["alt+b", "alt+b", "alt+b"]); // Esc b, as some terminals send Option+←
-    cursor_is(&m, 0, 22);
+    at(&m, 0);
     press(&mut m, &["left"]); // stays at the start
     press(&mut m, &["alt+right"]);
-    cursor_is(&m, 3, 22);
+    at(&m, 3);
     press(&mut m, &["alt+f", "right"]); // Esc f; then the cursor sits after the hyphen
     type_text(&mut m, "user ");
     assert_eq!(description(&m), "fix the-user logXin!");
-    assert_eq!(detail(&m)[2], "› Description  fix the-user logXin!");
-    cursor_is(&m, 13, 22);
-    press(&mut m, &["up", "up"]); // the title keeps its own cursor
+    assert_eq!(field_text(&m, "Description"), "fix the-user logXin!");
+    at(&m, 13);
+    press(&mut m, &["up"]); // the title keeps its own cursor
     type_text(&mut m, "T");
     press(&mut m, &["left"]);
-    cursor_is(&m, 0, 20);
+    field_cursor_is(&m, "Title", 0, 0);
 }
 
 // go: internal/tui TestFormJumpsAndDeletesWords
@@ -335,14 +352,14 @@ fn test_form_jumps_and_deletes_words() {
         press(&mut m, keys);
         type_text(&mut m, typed);
         assert_eq!(title(&m), want, "after {keys:?}");
-        cursor_is(&m, cursor, 20);
+        field_cursor_is(&m, "Title", cursor, 0);
     }
 
-    press(&mut m, &["tab"]);
+    press(&mut m, &["shift+tab"]);
     type_text(&mut m, "test");
     assert_eq!(chosen(&m), "maestro-test");
     press(&mut m, &["ctrl+a"]); // on the project field: the cursor moves, not the project
-    cursor_is(&m, 0, 21);
+    field_cursor_is(&m, "Project", 0, 0);
     assert_eq!(m.form.project, Some(4));
     press(&mut m, &["alt+delete"]); // the filter empties, so the first choice comes back
     assert_eq!(m.form.inputs[TASK_PROJECT].value, "");
@@ -353,36 +370,29 @@ fn test_form_jumps_and_deletes_words() {
 #[test]
 fn test_form_wraps_long_fields() {
     let (_dir, s, cfg) = fixture();
-    const CELLS: u16 = 40; // 24 columns of text
-    let mut m = open(&s, &cfg, CELLS, 12);
+    const CELLS: u16 = 40; // 31 columns of text
+    let mut m = open(&s, &cfg, CELLS, 12); // 4 lines for the title and the description
     press(&mut m, &["n"]);
     type_text(&mut m, "alpha bravo charlie delta echo foxtrot golf");
-    let lines = screen(&m);
-    let top = index_of(&lines, "Title");
+    let row = |text: &str| format!("▌{text:<32}▐");
+    let wrapped = [row("alpha bravo charlie delta echo"), row("foxtrot golf")];
+    assert_eq!(field(&m, "Title"), wrapped);
+    assert_eq!(field(&m, "Description"), [" optional", ""]);
+    field_cursor_is(&m, "Title", 12, 1);
+    press(&mut m, &["alt+left"; 2]); // to "foxtrot"
+    field_cursor_is(&m, "Title", 0, 1);
+    press(&mut m, &["alt+left"]); // to "echo", on the line above
+    field_cursor_is(&m, "Title", 26, 0);
+    press(&mut m, &["tab"]);
+    type_text(&mut m, &"one two three four five six ".repeat(3));
     assert_eq!(
-        lines[top..top + 4],
-        [
-            "› Title        alpha bravo charlie",
-            "               delta echo foxtrot golf",
-            "  Project      MAE maestro",
-            "  Description  optional",
-        ]
+        field(&m, "Title"),
+        [" alpha bravo charlie delta echo…"],
+        "the title gives up a line"
     );
-    cursor_is(&m, 23, top + 1);
-    press(&mut m, &["alt+left"; 4]); // to "delta"
-    cursor_is(&m, 0, top + 1);
-    press(&mut m, &["alt+left"]); // to "charlie", on the line above
-    cursor_is(&m, 12, top);
-    press(&mut m, &["tab", "tab"]);
-    type_text(&mut m, "one two three four five six");
-    let lines = screen(&m);
-    assert_eq!(
-        index_of(&lines, "Title"),
-        top - 1,
-        "the list gives up a line"
-    );
-    assert_eq!(lines[top + 3], "               six");
-    cursor_is(&m, 3, top + 3);
+    let lines = field(&m, "Description");
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    field_cursor_is(&m, "Description", 20, 2);
     check_widths(&m, CELLS.into(), 12);
 }
 
@@ -391,16 +401,15 @@ fn test_form_wraps_long_fields() {
 fn test_form_wraps_at_80_columns() {
     let (_dir, s, cfg) = fixture();
     let mut m = open(&s, &cfg, 160, 24);
-    press(&mut m, &["n", "tab", "tab"]);
+    press(&mut m, &["n", "tab"]);
     type_text(&mut m, &"word ".repeat(40)); // 200 columns
-    let lines = screen(&m);
-    let first = index_of(&lines, "Description");
-    for (i, want) in [79, 79, 39].into_iter().enumerate() {
+    let lines = field(&m, "Description");
+    for (line, want) in lines.iter().zip([79, 79, 39]) {
         // 16, 16 and 8 words
-        let line = &lines[first + i];
-        assert_eq!(width(line.trim_end()) - FORM_VALUE_COL, want, "{line:?}");
+        let text = line.trim_matches(['▌', '▐', ' ']);
+        assert_eq!(width(text), want, "{line:?}");
     }
-    cursor_is(&m, 40, first + 2);
+    field_cursor_is(&m, "Description", 40, 2);
     check_widths(&m, 160, 24);
 }
 
@@ -408,22 +417,22 @@ fn test_form_wraps_at_80_columns() {
 #[test]
 fn test_form_long_field_scrolls() {
     let (_dir, s, cfg) = fixture();
-    let mut m = open(&s, &cfg, 40, 24); // 24 columns of text
-    press(&mut m, &["n", "tab", "tab"]);
-    for i in 0..10 {
-        type_text(&mut m, &format!("line {i:02} of this text ")); // 21 columns: one line each
+    let mut m = open(&s, &cfg, 40, 24); // 31 columns of text, 9 lines for the description
+    press(&mut m, &["n", "tab"]);
+    for i in 0..13 {
+        type_text(&mut m, &format!("line {i:02} of this longer text ")); // 28 columns: one line each
     }
-    let lines = screen(&m);
-    let first = index_of(&lines, "Description");
-    let last = first + MAX_FIELD_ROWS - 1;
-    assert_eq!(lines[first], "› Description  …line 04 of this text");
-    assert_eq!(lines[last], "               line 09 of this text");
-    cursor_is(&m, 21, last);
-    press(&mut m, &["alt+left"; 35]); // to the start of line 03, five words a line
-    let lines = screen(&m);
-    assert_eq!(lines[first], "› Description  …line 03 of this text");
-    assert_eq!(lines[last], "               line 08 of this text…");
-    cursor_is(&m, 1, first);
+    let row = |text: &str| format!("▌{text:<32}▐");
+    let lines = field(&m, "Description");
+    assert_eq!(lines.len(), 9);
+    assert_eq!(lines[0], row("…line 04 of this longer text"));
+    assert_eq!(lines[8], row("line 12 of this longer text"));
+    field_cursor_is(&m, "Description", 28, 8);
+    press(&mut m, &["alt+left"; 60]); // to the start of line 03, six words a line
+    let lines = field(&m, "Description");
+    assert_eq!(lines[0], row("…line 03 of this longer text"));
+    assert_eq!(lines[8], row("line 11 of this longer text…"));
+    field_cursor_is(&m, "Description", 1, 0);
     check_widths(&m, 40, 24);
 }
 
@@ -435,12 +444,15 @@ fn test_form_cursor() {
     assert_eq!(m.render().1, None, "cursor shown with the form closed");
     press(&mut m, &["n"]);
     type_text(&mut m, "abc");
-    cursor_is(&m, 3, 20);
+    field_cursor_is(&m, "Title", 3, 0);
+    press(&mut m, &["tab"]);
+    field_cursor_is(&m, "Description", 0, 0);
     press(&mut m, &["tab"]);
     type_text(&mut m, "qu");
-    cursor_is(&m, 2, 21);
-    press(&mut m, &["tab"]);
-    cursor_is(&m, 0, 22);
+    field_cursor_is(&m, "Project", 2, 0);
+    press(&mut m, &["esc", "N"]);
+    type_text(&mut m, "abc");
+    cursor_is(&m, 3, 19);
 }
 
 // go: internal/tui TestFormLongTitleShowsItsEnd
@@ -452,14 +464,10 @@ fn test_form_long_title_shows_its_end() {
         press(&mut m, &["n"]);
         type_text(&mut m, &("abcdefghij".repeat(10) + "END"));
         check_widths(&m, cells.into(), 12);
-        let (x, y) = m.render().1.expect("no cursor");
-        assert!(x < cells, "width {cells}: cursor column {x}");
-        let lines = screen(&m);
-        assert!(
-            lines[usize::from(y)].ends_with("END"),
-            "width {cells}: cursor line = {:?}",
-            lines[usize::from(y)]
-        );
+        let lines = field(&m, "Title");
+        let last = lines.last().unwrap().trim_matches(['▌', '▐', ' ']);
+        assert!(last.ends_with("END"), "width {cells}: {lines:?}");
+        field_cursor_is(&m, "Title", width(last), lines.len() - 1);
         let hidden = lines.iter().any(|l| l.contains('…'));
         assert_eq!(hidden, cells == 24, "width {cells}: {lines:?}");
         super::theme::check_colors(&m, &MIDORI_DARK);

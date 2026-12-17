@@ -213,7 +213,7 @@ impl Model {
         self.draw_caption(c, bottom);
         let left = if framed { 2 } else { 0 };
         let mut cursor = None;
-        let lines = if self.form.open() {
+        let lines = if self.form.below() {
             let (lines, at) = self.form_lines(self.bottom_cells());
             cursor = at.map(|(x, y)| {
                 let x = (left + x).min(cells.saturating_sub(1));
@@ -258,11 +258,6 @@ impl Model {
     /// The active tab has bright edges.
     fn cyber_tabs(&self) -> Line<'static> {
         let th = &self.theme;
-        let edge = if th.dark {
-            th.palette.neon
-        } else {
-            th.palette.badge_bg
-        };
         let mut spans = Vec::new();
         for (i, (v, name)) in VIEWS.iter().zip(self.tab_names()).enumerate() {
             if i > 0 {
@@ -272,11 +267,7 @@ impl Model {
             if let Some(lit) = self.lit_style(&Target::Tab(i)) {
                 spans.push(span(tab_label(v, &name), lit));
             } else if i == self.view {
-                spans.extend([
-                    span("▌", th.tab.fg(edge)),
-                    span(format!("{} {name}", v.key), th.tab),
-                    span("▐", th.tab.fg(edge)),
-                ]);
+                spans.extend(self.chip(&format!("{} {name}", v.key)));
             } else {
                 let label = tab_label(v, &name);
                 let (key, name) = label.split_at(1 + v.key.len());
@@ -304,6 +295,27 @@ impl Model {
         line
     }
 
+    /// `text` as a block of the tab color, with a cell on each side: the active tab, or the first
+    /// button of a dialog. Those cells are bright edges in the cyber look.
+    pub(in crate::tui) fn chip(&self, text: &str) -> [Span<'static>; 3] {
+        let th = &self.theme;
+        let edge = if th.dark {
+            th.palette.neon
+        } else {
+            th.palette.badge_bg
+        };
+        let [left, right] = if self.cyber.on {
+            ["▌", "▐"]
+        } else {
+            [" "; 2]
+        };
+        [
+            span(left, th.tab.fg(edge)),
+            span(text, th.tab),
+            span(right, th.tab.fg(edge)),
+        ]
+    }
+
     /// The text of the plain hints row, with the keys in color. A question stands out.
     fn cyber_hints(&self) -> Line<'static> {
         let th = &self.theme;
@@ -322,7 +334,7 @@ impl Model {
     }
 
     /// `hints`, as "n new", side by side: each key in color, and what it does muted.
-    fn key_spans(&self, hints: &[impl AsRef<str>]) -> Vec<Span<'static>> {
+    pub(in crate::tui) fn key_spans(&self, hints: &[impl AsRef<str>]) -> Vec<Span<'static>> {
         let th = &self.theme;
         let mut spans = Vec::new();
         for (i, hint) in hints.iter().enumerate() {
@@ -330,7 +342,7 @@ impl Model {
                 spans.push(Span::raw(HINT_GAP));
             }
             let (key, does) = hint.as_ref().split_once(' ').unwrap_or((hint.as_ref(), ""));
-            spans.extend([span(key, th.key), span(format!(" {does}"), th.muted)]);
+            spans.extend([span(key, th.kbd), span(format!(" {does}"), th.muted)]);
         }
         spans
     }
@@ -398,9 +410,9 @@ impl Model {
         1 + self.list_left()
     }
 
-    /// Names what the lines below the list show: the open form, or the selected project or task.
+    /// Names what the lines below the list show: the form there, or the selected project or task.
     fn draw_caption(&self, c: &mut Canvas, y: usize) {
-        let text = if self.form.open() {
+        let text = if self.form.below() {
             self.hints().about.to_uppercase()
         } else if VIEWS[self.view].stats {
             return;

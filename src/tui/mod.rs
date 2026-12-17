@@ -10,6 +10,7 @@
 mod actions;
 mod anim;
 mod cyber;
+mod dialog;
 mod form;
 mod fuzzy;
 mod help;

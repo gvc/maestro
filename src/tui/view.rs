@@ -118,7 +118,7 @@ pub(super) struct Hints {
 
 impl Model {
     /// The lines of the plain look, and the column and line of the terminal cursor, which shows
-    /// only in a text field of the form.
+    /// only in a text field of the form below the list.
     pub(crate) fn render(&self) -> (Vec<Line<'static>>, Option<(u16, u16)>) {
         let th = &self.theme;
         let (cells, _) = self.size();
@@ -149,7 +149,7 @@ impl Model {
 
         lines.push(Line::from(span("─".repeat(cells), th.rule)));
         let mut cursor = None;
-        if self.form.open() {
+        if self.form.below() {
             let (form, at) = self.form_lines(cells);
             cursor = at.map(|(x, y)| {
                 let x = x.min(cells.saturating_sub(1));
@@ -175,17 +175,22 @@ impl Model {
             }
             cursor
         };
+        let cursor = match self.dialog() {
+            Some(dialog) => self.draw_dialog(&dialog, area, buf),
+            None => cursor,
+        };
         self.draw_sweep(area, buf);
         cursor
     }
 
-    /// The open form, below the rule: a text field takes one line per wrapped line, as many as
+    /// The form below the rule: a text field takes one line per wrapped line, as many as
     /// `form_rows` gives it, and the project picker one line. Also the cursor column and line in
     /// the focused field.
     pub(super) fn form_lines(&self, cells: usize) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
         let th = &self.theme;
         let form = &self.form;
         let rows = self.form_rows();
+        let room = cells.saturating_sub(FORM_VALUE_COL);
         let mut lines = Vec::new();
         let mut cursor = None;
         for (i, field) in form.kind.fields().iter().enumerate() {
@@ -200,7 +205,7 @@ impl Model {
                 span(fit(field.label, FORM_LABEL_WIDTH), style),
             ];
             if field.picker {
-                let (value, x) = self.picker_value(i, focused, cells);
+                let (value, x) = self.picker_value(i, focused, room);
                 if focused {
                     cursor = Some((FORM_VALUE_COL + x, lines.len()));
                 }
@@ -208,7 +213,7 @@ impl Model {
                 continue;
             }
             let input = &form.inputs[i];
-            let (shown, x, y, _) = input.boxed(field_width(field, cells), rows[i]);
+            let (shown, x, y, _) = input.boxed(field_width(field, room), rows[i]);
             if focused {
                 cursor = Some((FORM_VALUE_COL + x, lines.len() + y));
             }
@@ -231,7 +236,7 @@ impl Model {
 
     /// The muted text of empty field `i`. The prefix of a project shows the default it gets from
     /// the name.
-    fn placeholder(&self, i: usize) -> String {
+    pub(super) fn placeholder(&self, i: usize) -> String {
         let form = &self.form;
         let name = match form.kind {
             Kind::Project if i == PROJECT_PREFIX => form.value(PROJECT_NAME),
@@ -245,10 +250,15 @@ impl Model {
         form.kind.fields()[i].placeholder.into()
     }
 
-    /// Project field `i` of the form on a screen of the given width. Focused, it shows the filter
+    /// The value of project field `i` of the form in `cells` cells. Focused, it shows the filter
     /// text, then the matching projects with the choice in the accent color, and returns the
     /// cursor column in the filter text. Otherwise it shows the choice alone.
-    fn picker_value(&self, i: usize, focused: bool, cells: usize) -> (Vec<Span<'static>>, usize) {
+    pub(super) fn picker_value(
+        &self,
+        i: usize,
+        focused: bool,
+        cells: usize,
+    ) -> (Vec<Span<'static>>, usize) {
         let th = &self.theme;
         let form = &self.form;
         let input = &form.inputs[i];
@@ -264,7 +274,7 @@ impl Model {
             return (value, 0);
         }
         let (shown, cursor, _) = input.layout(field_width(&form.kind.fields()[i], cells));
-        let room = cells.saturating_sub(FORM_VALUE_COL + width(&shown) + CHOICE_GAP.len());
+        let room = cells.saturating_sub(width(&shown) + CHOICE_GAP.len());
         let mut value = vec![span(shown, th.text), Span::raw(CHOICE_GAP)];
         let matches = self.picker_matches();
         if matches.is_empty() {
@@ -359,8 +369,23 @@ impl Model {
         Line::from(span(row, th.muted))
     }
 
-    /// The keys that apply now: to the question, the form, the key help, the Stats view, or the
-    /// selected project or task. The view keys, N and ? show in the tabs row.
+    /// The keys of the open form that move around in it and choose the project.
+    pub(super) fn field_keys(&self) -> Vec<&'static str> {
+        let mut keys = Vec::new();
+        if self.form.kind.fields().len() > 1 {
+            keys.push("tab field");
+        }
+        if self.form.field().picker {
+            keys.extend(["type filter", "←/→ project"]);
+        } else {
+            keys.push("←/→ cursor");
+        }
+        keys
+    }
+
+    /// The keys that apply now: to the question, the form below the list, the key help, the Stats
+    /// view, or the selected project or task. The view keys, N and ? show in the tabs row. The
+    /// new-task dialog has its own keys, and the page behind it keeps these.
     pub(super) fn hints(&self) -> Hints {
         let view = &VIEWS[self.view];
         let form = &self.form;
@@ -400,32 +425,15 @@ impl Model {
                 keys: vec![yes.into(), "n cancel".into()],
             };
         }
-        if form.open() {
-            let status = form.status.as_ref().map(|s| status_look(s).word);
+        if form.below() {
             let (name, submit) = match form.kind {
                 Kind::Project => ("new project".into(), "enter create"),
                 Kind::EditProject => (format!("edit {}", form.task.project), "enter save"),
                 Kind::Move => (format!("move {}", form.task.id), "enter move"),
-                Kind::Filter => ("filter by project".into(), "enter apply"),
-                _ => (
-                    format!("new {} task", status.unwrap_or_default()),
-                    "enter create",
-                ),
+                _ => ("filter by project".into(), "enter apply"),
             };
-            let mut keys = Vec::new();
-            if form.kind.fields().len() > 1 {
-                keys.push("tab field");
-            }
-            if form.field().picker {
-                keys.extend(["type filter", "←/→ project"]);
-            } else {
-                keys.push("←/→ cursor");
-            }
-            keys.push(submit);
-            if form.kind == Kind::Task {
-                keys.push("ctrl+enter launch");
-            }
-            keys.push("esc cancel");
+            let mut keys = self.field_keys();
+            keys.extend([submit, "esc cancel"]);
             let keys = keys.into_iter().map(String::from).collect();
             let about = clean(&name);
             let (cells, _) = self.size();
