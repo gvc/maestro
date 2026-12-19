@@ -4,7 +4,8 @@
 use jiff::Timestamp;
 
 use crate::gh;
-use crate::launch::{Check, Skill};
+use crate::launch::Check;
+use crate::plugin::Plugin;
 use crate::store::{Agent, AgentState, Backend, Launch, Project, Status, Task};
 use crate::watch::SkillCheck;
 
@@ -95,9 +96,9 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// What enter does. With `skill`, the task can only launch, with an agent that uses the skill
-    /// before it builds. Whether the agents of the project have the skill is for [`has_skill`].
-    pub fn start(&self, skill: Option<Skill>) -> Rule<Start> {
+    /// What enter does. With `plugin`, the task can only launch, with the rules of the plugin.
+    /// Whether the agents of the project have the skill that it needs is for [`can_use`].
+    pub fn start(&self, plugin: Option<&Plugin>) -> Rule<Start> {
         let id = &self.task.id;
         self.settled()?;
         if self.task.status == Status::Done {
@@ -112,14 +113,10 @@ impl<'a> Facts<'a> {
             }
             return self.configured("launch").map(|()| Start::Launch);
         };
-        if let Some(skill) = skill {
-            let does = match skill {
-                Skill::Grilling => "grills",
-                Skill::Junji => "plans",
-            };
+        if let Some(plugin) = plugin {
             return Err(format!(
-                "{id} is launched: {} {does} only at launch; ask its agent in its tab",
-                skill_key(skill)
+                "{id} is launched: {} {} only at launch; ask its agent in its tab",
+                plugin.key, plugin.verb
             ));
         }
         match self.stopped {
@@ -300,33 +297,31 @@ pub(crate) fn launchable(s: &Status) -> bool {
     matches!(s, Status::Todo | Status::Backlog)
 }
 
-/// The key that launches a task with `skill`.
-pub(crate) fn skill_key(skill: Skill) -> &'static str {
-    match skill {
-        Skill::Grilling => "g",
-        Skill::Junji => "J",
-    }
+/// Whether `plugin` works in project `p`: it needs no skill, or the last check of `p` found the
+/// one it needs.
+pub(crate) fn can_use(check: Option<&SkillCheck>, p: &Project, plugin: &Plugin) -> bool {
+    plugin.skill.is_empty() || has_skill(check, p, &plugin.skill)
 }
 
-/// Whether the last check of project `p` found `skill`. The key that launches with it then works.
-pub(crate) fn has_skill(check: Option<&SkillCheck>, p: &Project, skill: Skill) -> bool {
-    let check = check.filter(|c| c.covers(p));
-    check.is_some_and(|c| c.found.contains(&skill))
+/// Whether the last check of project `p` found `skill`.
+pub(crate) fn has_skill(check: Option<&SkillCheck>, p: &Project, skill: &str) -> bool {
+    let check = check.filter(|c| c.covers(p, skill));
+    check.is_some_and(|c| c.found.iter().any(|s| s == skill))
 }
 
-/// Why maestro does not know whether the agents of `p` have `skill`, which the last check did not
-/// find. It is `None` when they do not have it.
+/// Why maestro does not know whether the agents of `p` have the skill of `plugin`, which the last
+/// check did not find. It is `None` when they do not have it.
 pub(crate) fn skill_problem(
     check: Option<&SkillCheck>,
     p: &Project,
-    skill: Skill,
+    plugin: &Plugin,
 ) -> Option<String> {
-    let name = skill.name();
+    let name = &plugin.skill;
     // Only a check that covers the project as it is now counts.
-    let Some(check) = check.filter(|c| c.covers(p)) else {
+    let Some(check) = check.filter(|c| c.covers(p, name)) else {
         return Some(format!(
             "still looking for the {name} skill: try {} again",
-            skill_key(skill)
+            plugin.key
         ));
     };
     let err = check.err.as_ref()?;

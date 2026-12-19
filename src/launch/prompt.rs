@@ -77,46 +77,9 @@ fn issue_rules(issue: &IssueRef) -> String {
     )
 }
 
-/// Returns the rules, added after the launch prompt, that make the agent of task `id` grill the
-/// user about the task before it builds. `maestro` is the absolute path of the maestro binary.
-pub fn grill_rules(id: &str, maestro: &str) -> String {
-    let cli = shell_word(maestro);
-    format!(
-        r#"
-Grilling rules: before you build, grill the user about this task until you both understand it the same way.
-- Change no file until the user confirms the record (below). Read the code and run commands that change nothing.
-- Find facts yourself, in the code and the environment. Ask the user only for decisions.
-- Map the decisions as a tree: each decision opens the decisions that depend on it. The open decisions whose prerequisites are settled are the frontier.
-- Ask in rounds, in plain text in this tab, not with AskUserQuestion. Each round asks the whole frontier: number each question, give your recommended answer, and word the question so that "yes" accepts it. Then run {cli} waiting {id} and end your turn.
-- Each answer settles decisions and opens others. Ask the next round, until no decision is open.
-- Then show the record that you will write: a first line that sums up the task as agreed, then each decision as "question → answer", then the build steps. When the work should be several tasks, propose the split in the record; do not create tasks. Ask "Build on this?", run {cli} waiting {id} and end your turn.
-- When the user says yes, comment the record: pipe it into {cli} comment {id}. Then build, following the work rules. A reply with changes reopens the decisions it touches.
-"#
-    )
-}
-
-/// Returns the rules, added after the launch prompt, that make the agent of task `id` plan the task
-/// with the junji skill and stop before it builds. `maestro` is the absolute path of the maestro
-/// binary.
-pub fn junji_rules(id: &str, maestro: &str) -> String {
-    let cli = shell_word(maestro);
-    format!(
-        r#"
-Junji rules: before you build, plan this task with the junji skill.
-- Run the verb begin of the junji skill, then its verb plan, with this task as the source of the plan.
-- When .koi/run already holds a board or a plan, do not plan over it. Tell the user what it is for and ask how to go on.
-- Change no file outside .koi/run until the user starts the build.
-- Each time junji needs the user, as in a round of its grilling or when koi is missing, ask in plain text in this tab, not with AskUserQuestion. Then run {cli} waiting {id} and end your turn.
-- The run files in .koi/run go into commits: keep the task ID and the maestro commands out of them too.
-- Later windows read .koi/run/CONTEXT.md and not this prompt. Write the branch there as a standing override, and the rule that all phases together open at most one pull request.
-- When the plan is written, comment it: pipe a first line that sums up the task as planned, each locked decision and the path of the plan into {cli} comment {id}. Then end your turn with junji's next action. Do not run the verbs refine and next yourself: the user starts them in this tab.
-"#
-    )
-}
-
 /// Returns `s` as one shell word: unchanged when it holds only safe characters, else
 /// single-quoted.
-fn shell_word(s: &str) -> String {
+pub(crate) fn shell_word(s: &str) -> String {
     let safe = |c: char| c.is_ascii_alphanumeric() || "/._-+:@".contains(c);
     if !s.is_empty() && s.chars().all(safe) {
         return s.to_owned();

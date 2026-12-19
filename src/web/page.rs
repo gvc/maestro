@@ -7,7 +7,6 @@ use serde::Serialize;
 
 use super::board::{State, key_of};
 use crate::gotime::format_rfc3339;
-use crate::launch::Skill;
 use crate::review::markdown::to_html_with_links;
 use crate::rules::{self, Delete, Done, Start};
 use crate::store::{self, AgentCli, Backend, Look, Status};
@@ -19,10 +18,22 @@ pub(super) struct Page<'a> {
     /// Why a part of the tasks or the projects could not be read.
     error: Option<&'a str>,
     look: Look,
+    /// The plugins that are on, in the order of their keys.
+    plugins: Vec<Plugin<'a>>,
     projects: Vec<Project<'a>>,
     /// The tasks of the active projects, and the launched ones of the archived projects. Done tasks
     /// are here until their keep period and their cleanup end.
     tasks: Vec<Task<'a>>,
+}
+
+/// A key that launches a task with the rules of a plugin.
+#[derive(Serialize)]
+struct Plugin<'a> {
+    name: &'a str,
+    key: &'a str,
+    label: &'a str,
+    /// Its line in the key help, as `launch to grill`.
+    help: &'a str,
 }
 
 #[derive(Serialize)]
@@ -71,6 +82,9 @@ struct Task<'a> {
     can: Can<'a>,
     /// Why the actions that are not in `can` do not apply now, by the name they have there.
     cannot: BTreeMap<&'static str, String>,
+    /// For each plugin that is on, by name: `None` when the task can launch with it now, else why
+    /// not.
+    plugins: BTreeMap<&'a str, Option<String>>,
 }
 
 #[derive(Serialize)]
@@ -145,8 +159,6 @@ struct Cleanup<'a> {
 struct Can<'a> {
     /// `launch`, `focus` or `resume`.
     start: Option<&'static str>,
-    grill: bool,
-    junji: bool,
     /// `ask` when the agent may be in the middle of a turn, else `now`.
     sleep: Option<&'static str>,
     pr: bool,
@@ -164,6 +176,16 @@ impl<'a> Page<'a> {
         Page {
             error: st.load_err.as_deref(),
             look: st.look,
+            plugins: st
+                .plugins
+                .iter()
+                .map(|p| Plugin {
+                    name: &p.name,
+                    key: &p.key,
+                    label: &p.label,
+                    help: &p.help,
+                })
+                .collect(),
             projects: st.config.iter().map(|p| Project::new(st, p)).collect(),
             tasks: st
                 .tasks
@@ -210,6 +232,17 @@ impl<'a> Project<'a> {
 impl<'a> Task<'a> {
     fn new(st: &'a State, t: &'a store::Task, now: Timestamp) -> Task<'a> {
         let (can, cannot) = actions(st, t);
+        let plugins = st
+            .plugins
+            .iter()
+            .map(|plugin| {
+                let refusal = st.facts(t).start(Some(plugin)).err();
+                (
+                    plugin.name.as_str(),
+                    refusal.or_else(|| st.lacks(t, plugin)),
+                )
+            })
+            .collect();
         Task {
             id: &t.id,
             project: &t.project,
@@ -247,6 +280,7 @@ impl<'a> Task<'a> {
             launch: launch(st, t),
             can,
             cannot,
+            plugins,
         }
     }
 }
@@ -318,18 +352,6 @@ fn actions<'a>(st: &'a State, t: &'a store::Task) -> (Can<'a>, BTreeMap<&'static
             None
         }
     };
-    let mut with = |action: &'static str, skill: Skill| {
-        let refusal = facts.start(Some(skill)).err();
-        match refusal.or_else(|| st.lacks(t, skill)) {
-            Some(why) => {
-                no(action, why);
-                false
-            }
-            None => true,
-        }
-    };
-    let grill = with("grill", Skill::Grilling);
-    let junji = with("junji", Skill::Junji);
     let sleep = match facts.sleep() {
         Ok(ask) => Some(if ask { "ask" } else { "now" }),
         Err(why) => {
@@ -367,8 +389,6 @@ fn actions<'a>(st: &'a State, t: &'a store::Task) -> (Can<'a>, BTreeMap<&'static
     };
     let can = Can {
         start,
-        grill,
-        junji,
         sleep,
         pr,
         merge,

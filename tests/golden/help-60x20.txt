@@ -8,7 +8,8 @@ List
   n          new task or project
   N          new project
   enter      launch, focus or resume
-  g, J       launch to grill, to plan
+  g          launch to grill
+  J          launch to plan
   p          show the PR here
   m          merge the PR
   s          put the agent to sleep
@@ -17,4 +18,3 @@ List
   b, t       to backlog, to todo
   P          move to another project
   e          edit the task or project
-  a          archive a project

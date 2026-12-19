@@ -15,7 +15,7 @@ use super::projects::project_key;
 use super::theme::{GITHUB_ICON, ISSUE_ICON, Look, Theme, asleep_look, status_look};
 use super::{Cmd, Launcher, Loaded, Msg, Wrote};
 use crate::error::{Error, ErrorKind};
-use crate::launch::Skill;
+use crate::plugin::Plugins;
 use crate::rules;
 use crate::store::{Agent, AgentCli, Clock, Config, Launch, Project, Status, Store, Task};
 use crate::watch::{AgentCheck, Merge, PrState, SkillCheck};
@@ -188,6 +188,8 @@ pub struct Model {
     /// The last agent check of each launched task, and the tasks whose check has not returned.
     pub(crate) checks: HashMap<TaskKey, AgentCheck>,
     pub(crate) agent_checking: Vec<TaskKey>,
+    /// The plugins that are on. Each load reads them again with the projects.
+    pub(crate) plugins: Plugins,
     /// The last skill check of each project, by name, and the projects whose check has not
     /// returned.
     pub(crate) skills: HashMap<String, SkillCheck>,
@@ -273,6 +275,7 @@ impl Model {
             spin_timer: false,
             checks: HashMap::new(),
             agent_checking: Vec::new(),
+            plugins: Plugins::builtin(),
             skills: HashMap::new(),
             skill_checking: Vec::new(),
             prs: HashMap::new(),
@@ -329,13 +332,20 @@ impl Model {
                 Err(err) if err.kind() == ErrorKind::NotExist => (None, None),
                 Err(err) => (None, Some(err)),
             };
-            let errs = [err, agent_err, launch_err, config_err];
+            // Without the settings of config.yml, the plugins stay as they are.
+            let plugins = config_err.is_none().then(|| {
+                let settings = config.as_ref().map(|c| &c.plugins);
+                Plugins::load(Some(&store.home), settings.unwrap_or(&Default::default()))
+            });
+            let plugins_err = plugins.as_ref().and_then(Plugins::err);
+            let errs = [err, agent_err, launch_err, config_err, plugins_err];
             let errs: Vec<Error> = errs.into_iter().flatten().collect();
             Msg::Loaded(Box::new(Loaded {
                 tasks,
                 agents,
                 launches,
                 config,
+                plugins,
                 err: Error::join(errs).map(|e| e.to_string()),
                 generation,
                 tick,
@@ -525,6 +535,9 @@ impl Model {
             }
             _ => {}
         }
+        if let Some(plugins) = loaded.plugins {
+            self.plugins = plugins;
+        }
         self.show_agents(&loaded.agents);
         self.tasks = loaded.tasks;
         self.load_err = loaded.err;
@@ -578,13 +591,8 @@ impl Model {
             "e" if VIEWS[self.view].projects => self.open_edit_form(),
             "e" => return self.edit_selected(),
             "a" => return self.archive_selected(),
-            "enter" | "g" | "J" => {
-                let skill = match key.name.as_str() {
-                    "g" => Some(Skill::Grilling),
-                    "J" => Some(Skill::Junji),
-                    _ => None,
-                };
-                let mut cmds = self.start_selected(skill);
+            "enter" => {
+                let mut cmds = self.start_selected(None);
                 cmds.extend(self.spin());
                 return cmds;
             }
@@ -597,6 +605,11 @@ impl Model {
             "up" | "k" => self.move_by(-1),
             "down" | "j" => self.move_by(1),
             name => {
+                if let Some(plugin) = self.plugins.by_key(name).cloned() {
+                    let mut cmds = self.start_selected(Some(plugin));
+                    cmds.extend(self.spin());
+                    return cmds;
+                }
                 if VIEWS[self.view]
                     .move_key
                     .as_ref()
@@ -917,7 +930,7 @@ impl Model {
         if self.help {
             let last = self
                 .theme
-                .help_lines(self.help_cells())
+                .help_lines(self.help_cells(), &self.plugins)
                 .len()
                 .saturating_sub(self.help_rows());
             self.help_top = self.help_top.min(last);

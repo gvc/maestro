@@ -1,7 +1,7 @@
 // What the user can do with the selected task: the buttons over its details, and the keys of the
 // TUI that do the same.
 
-import type { Can, Task } from './types';
+import type { Can, Plugin, Task } from './types';
 import { statusWord } from './views';
 
 export type Does =
@@ -20,17 +20,19 @@ export interface Action {
 
 const STARTS = { launch: 'Launch', focus: 'Show in Rex', resume: 'Resume' };
 
-/** The actions that apply now, the main one first. `head` is the commit of the pull request that
- * the user reads, which may have newer ones. */
-export function taskActions(t: Task, head?: string): Action[] {
+/** The actions that apply now, the main one first. `plugins` are those that are on. `head` is the
+ * commit of the pull request that the user reads, which may have newer ones. */
+export function taskActions(t: Task, plugins: Plugin[], head?: string): Action[] {
   const { can } = t;
   const actions: Action[] = [];
   const add = (key: string, label: string, does: Does, ask?: Action['ask']) =>
     actions.push({ key, label, does, ask });
 
   if (can.start) add('enter', STARTS[can.start], { post: 'start', body: {} });
-  if (can.grill) add('g', 'Launch to grill', { post: 'start', body: { skill: 'grilling' } });
-  if (can.junji) add('J', 'Launch to plan', { post: 'start', body: { skill: 'junji' } });
+  for (const p of plugins) {
+    if (t.plugins[p.name] !== null) continue;
+    add(p.key, capitalized(p.help), { post: 'start', body: { plugin: p.name } });
+  }
   const pr = t.launch?.pr;
   if (can.pr) add('p', 'Read PR', { open: 'pr' });
   if (can.merge && pr) {
@@ -66,6 +68,10 @@ export function taskActions(t: Task, head?: string): Action[] {
   return actions;
 }
 
+function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 function deletes({ id, issue }: Task): string {
   if (!issue) return `Delete ${id}?`;
   return issue.mine
@@ -75,8 +81,6 @@ function deletes({ id, issue }: Task): string {
 
 const KEY_NAMES: Record<string, keyof Can> = {
   enter: 'start',
-  g: 'grill',
-  J: 'junji',
   p: 'pr',
   m: 'merge',
   s: 'sleep',
@@ -85,8 +89,11 @@ const KEY_NAMES: Record<string, keyof Can> = {
   P: 'move',
 };
 
-/** Why `key` does nothing for the task now, or `undefined` when it is no key of a task. */
-export function refusal(t: Task, key: string): string | undefined {
+/** Why `key` does nothing for the task now, or `undefined` when it is no key of a task. `plugins`
+ * are those that are on. */
+export function refusal(t: Task, key: string, plugins: Plugin[]): string | undefined {
+  const plugin = plugins.find((p) => p.key === key);
+  if (plugin) return t.plugins[plugin.name] ?? undefined;
   const name = KEY_NAMES[key];
   if (name) return t.cannot[name] ?? (name === 'move' ? `no project can take ${t.id}` : undefined);
   const status = statusWord(t.status);

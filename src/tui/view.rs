@@ -17,7 +17,6 @@ use super::model::{DETAIL_ROWS, ListLine, Model, VIEWS, View, key_of};
 use super::text::{ELLIPSIS, clean, first_line, fit, line_width, span, truncate_line, width};
 use super::theme::{Look, Theme, pr_look, status_look};
 use crate::gh;
-use crate::launch::Skill;
 use crate::rules::{Delete, launchable};
 use crate::store::{AgentCli, Project, Status, Task, default_prefix};
 
@@ -136,7 +135,7 @@ impl Model {
         if self.help {
             let rows = self.help_rows();
             let before = lines.len();
-            let help = th.help_lines(cells).into_iter();
+            let help = th.help_lines(cells, &self.plugins).into_iter();
             lines.extend(help.skip(self.help_top).take(rows));
             lines.resize(before + rows, Line::default());
             return (fit_screen(lines), None);
@@ -487,7 +486,12 @@ impl Model {
         }
         if self.help {
             let mut keys = vec!["esc close".into()];
-            if self.theme.help_lines(self.help_cells()).len() > self.help_rows() {
+            if self
+                .theme
+                .help_lines(self.help_cells(), &self.plugins)
+                .len()
+                > self.help_rows()
+            {
                 keys.insert(0, "↑↓ scroll".into());
             }
             return Hints {
@@ -524,12 +528,12 @@ impl Model {
                 None if launched => keys.push("enter focus".into()),
                 None if launchable(&t.status) => {
                     keys.push("enter launch".into());
-                    let project = self.project(&t.project);
-                    if project.is_some_and(|p| self.has_skill(p, Skill::Grilling)) {
-                        keys.push("g grill".into());
-                    }
-                    if project.is_some_and(|p| self.has_skill(p, Skill::Junji)) {
-                        keys.push("J junji".into());
+                    if let Some(project) = self.project(&t.project) {
+                        for plugin in self.plugins.iter() {
+                            if self.can_use(project, plugin) {
+                                keys.push(format!("{} {}", plugin.key, plugin.label));
+                            }
+                        }
                     }
                 }
                 None => {}

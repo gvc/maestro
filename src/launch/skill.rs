@@ -1,4 +1,4 @@
-//! Finds out which skills the agents of a project have.
+//! Finds out which Claude skills the agents of a project have: those that the plugins need.
 
 use std::fs;
 use std::path::Path;
@@ -13,37 +13,17 @@ use crate::exec::{self, Deadline};
 use crate::gojson::or_default;
 use crate::store::{AgentCli, Project};
 
-/// A skill that maestro offers a launch of its own for (see [`Launcher::launch_with`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Skill {
-    /// The agent grills the user before it builds.
-    Grilling,
-    /// The agent plans the task with junji before it builds.
-    Junji,
-}
-
-impl Skill {
-    pub const ALL: [Skill; 2] = [Skill::Grilling, Skill::Junji];
-
-    /// The name of the skill, which is also the name of its folder.
-    pub fn name(self) -> &'static str {
-        match self {
-            Skill::Grilling => "grilling",
-            Skill::Junji => "junji",
-        }
-    }
-}
-
 /// A folder with this file is a skill, named as the folder.
 const SKILL_FILE: &str = "SKILL.md";
 
 /// The folder of skills in a Claude config folder, in a repository's `.claude` and in a plugin.
 const SKILLS_DIR: &str = "skills";
 
-/// The part of an entry of `claude plugin list --json` that maestro reads.
+/// The part of an entry of `claude plugin list --json` that maestro reads: a Claude Code plugin,
+/// not one of maestro's.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Plugin {
+struct ClaudePlugin {
     #[serde(deserialize_with = "or_default")]
     enabled: bool,
     /// Empty for a plugin that is part of Claude Code.
@@ -52,10 +32,16 @@ struct Plugin {
 }
 
 impl Launcher {
-    /// Returns which skills of [`Skill`] the agents of project `p` have, from any source: the
-    /// project's Claude config folder, its repository or a plugin that is enabled there. With an
-    /// error, the plugins are not known, and the agents may have more skills than the returned ones.
-    pub fn skills(&self, deadline: Deadline, p: &Project) -> (Vec<Skill>, Option<Error>) {
+    /// Returns which of the skills named `skills` the agents of project `p` have, from any source:
+    /// the project's Claude config folder, its repository or a Claude Code plugin that is enabled
+    /// there. With an error, the Claude Code plugins are not known, and the agents may have more
+    /// skills than the returned ones.
+    pub fn skills(
+        &self,
+        deadline: Deadline,
+        p: &Project,
+        skills: &[String],
+    ) -> (Vec<String>, Option<Error>) {
         let config = Path::new(if p.claude_config_dir.is_empty() {
             &self.claude_dir
         } else {
@@ -67,9 +53,10 @@ impl Launcher {
         if has_config {
             dirs.push(config.join(SKILLS_DIR));
         }
-        let (mut found, missing): (Vec<Skill>, Vec<Skill>) = Skill::ALL
-            .into_iter()
-            .partition(|skill| dirs.iter().any(|dir| is_skill(&dir.join(skill.name()))));
+        let (mut found, missing): (Vec<String>, Vec<String>) = skills
+            .iter()
+            .cloned()
+            .partition(|skill| dirs.iter().any(|dir| is_skill(&dir.join(skill))));
         if missing.is_empty() || !has_config {
             return (found, None);
         }
@@ -81,15 +68,16 @@ impl Launcher {
             plugins.iter().any(|plugin| {
                 plugin.enabled
                     && !plugin.install_path.is_empty()
-                    && plugin_has_skill(Path::new(&plugin.install_path), skill.name())
+                    && plugin_has_skill(Path::new(&plugin.install_path), skill)
             })
         }));
         (found, None)
     }
 
-    /// Returns the plugins of the agents of `p`. claude itself lists them, because settings of the
-    /// user, the repository and the organization together decide which ones are enabled.
-    fn plugins(&self, deadline: Deadline, p: &Project) -> Result<Vec<Plugin>> {
+    /// Returns the Claude Code plugins of the agents of `p`. claude itself lists them, because
+    /// settings of the user, the repository and the organization together decide which ones are
+    /// enabled.
+    fn plugins(&self, deadline: Deadline, p: &Project) -> Result<Vec<ClaudePlugin>> {
         let failed = |msg: String| Error::other(format!("claude plugin list: {msg}"));
         let mut cmd = Command::new(self.bin(AgentCli::Claude)?);
         cmd.args(["plugin", "list", "--json"]).current_dir(&p.repo);
@@ -107,7 +95,7 @@ impl Launcher {
     }
 }
 
-/// Whether the plugin in folder `root` has the skill `name`: in its folder of skills, or at a path
+/// Whether the Claude Code plugin in folder `root` has the skill `name`: in its folder of skills, or at a path
 /// that its manifest adds. Such a path is a skill or a folder of skills.
 fn plugin_has_skill(root: &Path, name: &str) -> bool {
     let manifest: Value = fs::read(root.join(".claude-plugin").join("plugin.json"))

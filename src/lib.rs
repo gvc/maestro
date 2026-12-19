@@ -15,6 +15,7 @@ mod gojson;
 mod gotime;
 pub mod launch;
 pub mod opencode;
+pub mod plugin;
 pub mod review;
 pub mod rex;
 mod rules;

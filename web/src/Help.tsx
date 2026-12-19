@@ -1,4 +1,5 @@
 import { Modal } from './Modal';
+import type { Plugin } from './types';
 
 const SECTIONS: [string, [string, string][]][] = [
   [
@@ -20,7 +21,6 @@ const SECTIONS: [string, [string, string][]][] = [
     'Task',
     [
       ['enter', 'launch, show in Rex or resume'],
-      ['g, J', 'launch to grill, to plan'],
       ['p', 'read the PR, or close it'],
       ['m', 'merge the PR'],
       ['s', 'put the agent to sleep'],
@@ -42,11 +42,23 @@ const SECTIONS: [string, [string, string][]][] = [
   ],
 ];
 
-export function Help({ onClose }: { onClose: () => void }) {
+/** The keys of the plugins go right after this key of the Task section. */
+const BEFORE_PLUGINS = 'enter';
+
+/** The key help, with a line for the key of each plugin of `plugins`. */
+export function Help({ plugins, onClose }: { plugins: Plugin[]; onClose: () => void }) {
+  const sections = SECTIONS.map(([title, keys]): [string, [string, string][]] => [
+    title,
+    keys.flatMap((line) =>
+      title === 'Task' && line[0] === BEFORE_PLUGINS
+        ? [line, ...plugins.map((p): [string, string] => [p.key, p.help])]
+        : [line],
+    ),
+  ]);
   return (
     <Modal title="Keys" onClose={onClose}>
       <div className="help" onKeyDown={(e) => e.key === '?' && onClose()}>
-        {SECTIONS.map(([title, keys]) => (
+        {sections.map(([title, keys]) => (
           <section key={title}>
             <h3>{title}</h3>
             <dl>

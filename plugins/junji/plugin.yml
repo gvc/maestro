@@ -1,0 +1,7 @@
+# The agent plans the task with the junji skill and stops before it builds. The user starts the
+# next stages in the agent's tab.
+key: J
+label: junji
+verb: plans
+help: launch to plan
+skill: junji

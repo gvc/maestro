@@ -412,6 +412,7 @@ fn test_pr_flow_with_gh_and_rex() {
     let l = real_launcher(&s, &rex, &claude, &fake_gh);
     let cfg = Config {
         projects: vec![project],
+        ..Config::default()
     };
     let mut m = start_pr(Model::new(s.clone(), cfg, "", Some(Arc::new(l))));
 

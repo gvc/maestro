@@ -519,6 +519,7 @@ fn test_move_rewrites_only_status() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     let cfg = Config {
         projects: vec![maestro()],
+        ..Config::default()
     };
     let mut m = open(&s, &cfg, 80, 24);
     let read = |p: &Path| fs::read_to_string(p).unwrap();

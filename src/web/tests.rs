@@ -14,7 +14,7 @@ use tempfile::TempDir;
 use super::board::{Board, Failure};
 use super::{Options, serve};
 use crate::gh;
-use crate::launch::{Launcher, Skill};
+use crate::launch::Launcher;
 use crate::store::{
     AgentCli, AgentState, CONFIG_FILE, Change, Launch, Look, Project, RexPane, Status, Store, Task,
     TaskEdit,
@@ -244,7 +244,7 @@ fn start_launches_a_task_then_shows_its_tab() {
 }
 
 #[test]
-fn a_launch_with_a_skill_needs_the_skill() {
+fn a_launch_with_a_plugin_needs_its_skill() {
     let e = Env::new();
     let t = e.create("Fix the login", Status::Todo);
     let skills = std::path::Path::new(&e.project("maestro").repo).join(".claude/skills/grilling");
@@ -252,16 +252,79 @@ fn a_launch_with_a_skill_needs_the_skill() {
     fs::write(skills.join("SKILL.md"), "").unwrap();
     let board = e.board();
     assert_eq!(
-        refusal(board.start(&t.id, Some(Skill::Grilling))),
+        refusal(board.start(&t.id, Some("grilling"))),
         "MAE-1: still looking for the grilling skill: try g again"
     );
     work_until(&board, "a skill check", || {
-        task(&board, &t.id)["can"]["grill"] == true
+        task(&board, &t.id)["plugins"]["grilling"] == Value::Null
     });
-    assert_eq!(task(&board, &t.id)["can"]["junji"], false);
-    board.start(&t.id, Some(Skill::Grilling)).unwrap();
+    assert_eq!(
+        task(&board, &t.id)["plugins"]["junji"],
+        "MAE-1: the agents of maestro have no junji skill"
+    );
+    board.start(&t.id, Some("grilling")).unwrap();
     let prompt = e.claude.runs()[0].args.last().unwrap().clone();
     assert!(prompt.contains("Grilling rules"), "{prompt}");
+    assert_eq!(
+        task(&board, &t.id)["plugins"]["grilling"],
+        "MAE-1 is launched: g grills only at launch; ask its agent in its tab"
+    );
+}
+
+#[test]
+fn the_page_has_the_plugins_that_are_on() {
+    let e = Env::new();
+    let t = e.create("Fix the login", Status::Todo);
+    let dir = e.store.home.join("plugins/review");
+    fs::create_dir_all(&dir).unwrap();
+    let manifest = "key: r\nlabel: review\nverb: reviews\nhelp: launch to review\n";
+    fs::write(dir.join("plugin.yml"), manifest).unwrap();
+    fs::write(
+        dir.join("rules.md"),
+        "Review rules: run {{maestro}} waiting {{id}}.\n",
+    )
+    .unwrap();
+    let config = fs::read_to_string(e.store.home.join(CONFIG_FILE)).unwrap();
+    let off = format!("plugins:\n  junji:\n    enabled: false\n{config}");
+    fs::write(e.store.home.join(CONFIG_FILE), off).unwrap();
+
+    let board = e.board();
+    let page = page(&board);
+    let plugins = json!([
+        {"name": "grilling", "key": "g", "label": "grill", "help": "launch to grill"},
+        {"name": "review", "key": "r", "label": "review", "help": "launch to review"},
+    ]);
+    assert_eq!(page["plugins"], plugins);
+    assert_eq!(page["error"], Value::Null);
+    // The review plugin needs no skill.
+    let plugins = task(&board, &t.id)["plugins"].clone();
+    assert_eq!(plugins["review"], Value::Null, "{plugins}");
+    assert_eq!(plugins.get("junji"), None, "{plugins}");
+    assert_eq!(
+        refusal(board.start(&t.id, Some("junji"))),
+        "no plugin named junji is on"
+    );
+    board.start(&t.id, Some("review")).unwrap();
+    let prompt = e.claude.runs()[0].args.last().unwrap().clone();
+    assert!(
+        prompt.ends_with("\n\nReview rules: run /opt/maestro waiting MAE-1.\n"),
+        "{prompt}"
+    );
+
+    // A bad plugin shows where the errors of config.yml show.
+    fs::write(
+        dir.join("plugin.yml"),
+        "key: rr\nlabel: a\nverb: b\nhelp: c\n",
+    )
+    .unwrap();
+    board.refresh();
+    let page = super::tests::page(&board);
+    let error = page["error"].as_str().unwrap();
+    assert!(
+        error.contains("plugin review: ") && error.contains("key must be one character"),
+        "{error}"
+    );
+    assert_eq!(page["plugins"].as_array().unwrap().len(), 1);
 }
 
 #[test]

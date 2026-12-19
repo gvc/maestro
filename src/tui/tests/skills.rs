@@ -40,7 +40,8 @@ fn g_shows_only_in_projects_with_the_grilling_skill() {
 
     // The key help lists every key, g too.
     press(&mut p.m, &["?"]);
-    index_of(&screen(&p.m), "launch to grill, to plan");
+    let help = screen(&p.m);
+    assert!(index_of(&help, "launch to grill") < index_of(&help, "launch to plan"));
     press(&mut p.m, &["?"]);
 
     press(&mut p.m, &["down"]); // WOR-1, todo

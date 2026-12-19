@@ -67,6 +67,7 @@ fn github_store() -> (TempDir, Github, Store) {
     s.gh = hub.client();
     s.open_backends(&Config {
         projects: github_projects().into(),
+        ..Config::default()
     });
     (home, hub, s)
 }

@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { refusal, taskActions } from './actions';
 import { changes } from './cyber/effects';
 import { taskEdit } from './TaskForms';
-import { aTask, anAgent, page } from './fixtures';
+import { aTask, anAgent, page, PLUGINS } from './fixtures';
 import { filled, rowAt, taskGroups } from './views';
 
 const keys = (...args: Parameters<typeof taskActions>) => taskActions(...args).map((a) => a.key);
@@ -52,12 +52,34 @@ test('a row that goes gives the selection to the one in its place', () => {
 test('only the actions that apply have a button', () => {
   const todo = aTask('A-1', {
     status: 'todo',
-    can: { start: 'launch', grill: true, delete: 'task', move: ['b'] },
+    can: { start: 'launch', delete: 'task', move: ['b'] },
+    plugins: { grilling: null, junji: 'no junji skill' },
   });
-  expect(keys(todo)).toEqual(['enter', 'g', 'b', 'e', 'P', 'D']);
-  expect(refusal(todo, 'm')).toBe('no merge');
-  expect(refusal(todo, 't')).toBe('A-1 is todo: only backlog tasks move to todo');
-  expect(refusal(todo, 'x')).toBeUndefined();
+  expect(keys(todo, PLUGINS)).toEqual(['enter', 'g', 'b', 'e', 'P', 'D']);
+  expect(refusal(todo, 'm', PLUGINS)).toBe('no merge');
+  expect(refusal(todo, 't', PLUGINS)).toBe('A-1 is todo: only backlog tasks move to todo');
+  expect(refusal(todo, 'x', PLUGINS)).toBeUndefined();
+  expect(refusal(todo, 'J', PLUGINS)).toBe('no junji skill');
+  // Without the plugin, its key is no key of a task.
+  expect(refusal(todo, 'J', PLUGINS.slice(0, 1))).toBeUndefined();
+});
+
+test('each plugin that applies has a button that launches with it', () => {
+  const review = { name: 'review', key: 'r', label: 'review', help: 'launch to review' };
+  const todo = aTask('A-1', {
+    can: { start: 'launch' },
+    plugins: { grilling: null, junji: null, review: null },
+  });
+  const actions = taskActions(todo, [...PLUGINS, review]);
+  expect(actions.map((a) => [a.key, a.label])).toEqual([
+    ['enter', 'Launch'],
+    ['g', 'Launch to grill'],
+    ['J', 'Launch to plan'],
+    ['r', 'Launch to review'],
+    ['b', 'To backlog'],
+    ['e', 'Edit'],
+  ]);
+  expect(actions[3]?.does).toEqual({ post: 'start', body: { plugin: 'review' } });
 });
 
 test('a merge names the commit that the user reads', () => {
@@ -67,7 +89,7 @@ test('a merge names the commit that the user reads', () => {
     launch: { ...anAgent(), pr },
     can: { pr: true, merge: true },
   });
-  const merge = (head?: string) => taskActions(t, head).find((a) => a.key === 'm');
+  const merge = (head?: string) => taskActions(t, PLUGINS, head).find((a) => a.key === 'm');
   expect(merge()?.does).toEqual({ post: 'merge', body: { head: 'new' } });
   expect(merge('old')?.does).toEqual({ post: 'merge', body: { head: 'old' } });
   expect(merge()?.ask?.question).toBe('Merge PR #7 with squash?');
@@ -75,7 +97,7 @@ test('a merge names the commit that the user reads', () => {
 
 test('sleep asks only when the agent may be in a turn', () => {
   const sleep = (how: 'now' | 'ask') =>
-    taskActions(aTask('A-1', { can: { sleep: how } })).find((a) => a.key === 's');
+    taskActions(aTask('A-1', { can: { sleep: how } }), PLUGINS).find((a) => a.key === 's');
   expect(sleep('now')).toMatchObject({ ask: undefined, does: { body: { sure: false } } });
   expect(sleep('ask')).toMatchObject({ does: { body: { sure: true } } });
   expect(sleep('ask')?.ask?.question).toBe('A-1 is not ready: sleep anyway?');

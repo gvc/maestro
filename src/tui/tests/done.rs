@@ -314,6 +314,7 @@ fn test_cleanup_needs_a_configured_project() {
     s.set_status("WOR-1", Status::Done).unwrap();
     let cfg = Config {
         projects: vec![maestro()],
+        ..Config::default()
     };
     let mut m = open_with_launcher(&s, &cfg, f.clone());
     filter_to(&mut m, "workbench");
@@ -346,6 +347,7 @@ fn test_done_flow_with_git_and_rex() {
     let l = real_launcher(&s, &rex, &claude, &fake_gh);
     let cfg = Config {
         projects: vec![project],
+        ..Config::default()
     };
     let mut m = start_pr(Model::new(s.clone(), cfg, "", Some(Arc::new(l))));
     m.press("enter");

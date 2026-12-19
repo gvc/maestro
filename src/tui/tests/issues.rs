@@ -24,6 +24,7 @@ fn issue_fixture() -> (TempDir, Github, Store, Config) {
     };
     let cfg = Config {
         projects: vec![github.clone(), project("quiet", "QUI"), workbench()],
+        ..Config::default()
     };
     s.open_backends(&cfg);
     create(&s, &github, "Show the issues", Status::Todo);

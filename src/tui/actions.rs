@@ -9,7 +9,8 @@ use super::theme::{AGENT_STOPPED, Look, Role, agent_look, asleep_look};
 use super::{Cmd, Msg, Wrote};
 use crate::exec::Deadline;
 use crate::gh;
-use crate::launch::{Check, Skill};
+use crate::launch::Check;
+use crate::plugin::Plugin;
 use crate::rules::{self, Busy, Delete, Done, Facts, Start};
 use crate::store::{AgentState, IssueRef, Launch, Project, Status, Task};
 use crate::watch::{
@@ -55,14 +56,13 @@ fn wrote(wrote: Wrote) -> Msg {
 impl Model {
     /// Focuses the agent tab of the selected task when it has a launch record, resumes its agent
     /// when the agent stopped or sleeps, and launches a task that has no record. An agent that slept
-    /// then shows its new tab. With `skill`, it only launches, with an agent that uses the skill
-    /// before it builds.
-    pub(crate) fn start_selected(&mut self, skill: Option<Skill>) -> Vec<Cmd> {
+    /// then shows its new tab. With `plugin`, it only launches, with the rules of the plugin.
+    pub(crate) fn start_selected(&mut self, plugin: Option<Plugin>) -> Vec<Cmd> {
         let Some(t) = self.selected_task().cloned() else {
             return Vec::new();
         };
         let k = key_of(&t);
-        let start = match self.facts(&t).start(skill) {
+        let start = match self.facts(&t).start(plugin.as_ref()) {
             Ok(start) => start,
             Err(refusal) => {
                 self.action_err = Some(refusal);
@@ -92,18 +92,18 @@ impl Model {
         let Some(project) = self.project(&t.project) else {
             return Vec::new();
         };
-        if let Some(skill) = skill.filter(|s| !self.has_skill(project, *s)) {
+        if let Some(plugin) = plugin.as_ref().filter(|p| !self.can_use(project, p)) {
             let check = self.skills.get(&project.name);
-            self.action_err = rules::skill_problem(check, project, skill)
+            self.action_err = rules::skill_problem(check, project, plugin)
                 .map(|problem| format!("{}: {problem}", t.id));
             return Vec::new();
         }
-        self.launch(k, skill)
+        self.launch(k, plugin)
     }
 
-    /// Launches task `k` in a command, with an agent that uses `skill` before it builds when one is
+    /// Launches task `k` in a command, with the rules of `plugin` after the prompt when one is
     /// given. The list may not show the task yet.
-    pub(super) fn launch(&mut self, k: TaskKey, skill: Option<Skill>) -> Vec<Cmd> {
+    pub(super) fn launch(&mut self, k: TaskKey, plugin: Option<Plugin>) -> Vec<Cmd> {
         let (Some(project), Some(launcher)) =
             (self.project(&k.project).cloned(), self.launcher.clone())
         else {
@@ -113,13 +113,9 @@ impl Model {
         self.show_launch(&k);
         vec![Cmd::run(move || {
             let deadline = Deadline::after(LAUNCH_TIMEOUT);
-            let verb = match skill {
-                Some(Skill::Grilling) => "grill",
-                Some(Skill::Junji) => "junji",
-                None => "launch",
-            };
-            let launched = match skill {
-                Some(skill) => launcher.launch_with(deadline, &project, &k.id, skill),
+            let verb = plugin.as_ref().map_or("launch", |p| p.label.as_str());
+            let launched = match &plugin {
+                Some(plugin) => launcher.launch_with(deadline, &project, &k.id, plugin),
                 None => launcher.launch(deadline, &project, &k.id),
             };
             wrote(Wrote {
@@ -288,19 +284,21 @@ impl Model {
             return Vec::new();
         };
         let now = (self.now)().timestamp();
+        let skills = self.plugins.skills();
         let mut cmds = Vec::new();
         for p in &self.config {
             if self.skill_checking.contains(&p.name)
-                || !SkillCheck::due(self.skills.get(&p.name), p, now)
+                || !SkillCheck::due(self.skills.get(&p.name), p, &skills, now)
             {
                 continue;
             }
             self.skill_checking.push(p.name.clone());
-            let (launcher, p) = (launcher.clone(), p.clone());
+            let (launcher, p, skills) = (launcher.clone(), p.clone(), skills.clone());
             cmds.push(Cmd::run(move || {
-                let (found, err) = launcher.skills(Deadline::after(SKILL_TIMEOUT), &p);
+                let (found, err) = launcher.skills(Deadline::after(SKILL_TIMEOUT), &p, &skills);
                 let check = SkillCheck {
                     found,
+                    sought: skills,
                     err: err.map(|e| e.to_string()),
                     at: now,
                     repo: p.repo,
@@ -312,9 +310,10 @@ impl Model {
         cmds
     }
 
-    /// Whether the last check of `p` found `skill`. The key that launches with it then works.
-    pub(crate) fn has_skill(&self, p: &Project, skill: Skill) -> bool {
-        rules::has_skill(self.skills.get(&p.name), p, skill)
+    /// Whether `plugin` works in project `p`: it needs no skill, or the last check of `p` found the
+    /// one it needs. Its key then shows and works.
+    pub(crate) fn can_use(&self, p: &Project, plugin: &Plugin) -> bool {
+        rules::can_use(self.skills.get(&p.name), p, plugin)
     }
 
     /// Takes the results of a round of agent checks.

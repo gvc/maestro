@@ -55,6 +55,7 @@ pub(super) fn stats_config() -> Config {
     };
     Config {
         projects: vec![m, project("quiet", "QUI"), workbench()],
+        ..Config::default()
     }
 }
 

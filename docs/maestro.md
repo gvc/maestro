@@ -92,6 +92,9 @@ projects:
     archived: true                     # optional; hides the project and its tasks; default: false
     backend: github                    # optional; where new tasks go: files (default) or github
     issues_repo: gvc/tasks             # optional; only with github; default: the GitHub repo of `repo`
+plugins:                               # optional; every plugin is on unless it is here
+  junji:
+    enabled: false                     # turns the plugin off: its key does nothing
 ```
 
 - Unknown keys are an error. Prefixes must be unique.
@@ -110,14 +113,18 @@ projects:
 - `backend` is `files` or `github`, and any other value is an error. With `github`, new tasks are
   GitHub issues (see Tasks in GitHub issues). `issues_repo` has the form `OWNER/REPO`. The forms do
   not show the two keys: set them by hand.
+- `plugins:` turns plugins off (see Plugins). An entry may only name a plugin that exists, built in
+  or in `~/.maestro/plugins/`, and `enabled` is its only key. A wrong entry shows as an error, and
+  the projects and the other plugins still load.
 - `MAESTRO_HOME` moves the whole home away from `~/.maestro`.
 - `N` in the TUI adds a project. maestro appends the entry at the end of `projects:`, indented like
   the entries above it, and keeps the rest of the file as it is. It creates the file when missing
   and writes paths as typed, so `~/` stays. The repo must be an existing directory, and both paths
   must be absolute or start with `~/`. An empty prefix goes into the file as the default prefix. A
-  `projects:` in flow style (`{...}`) cannot take the entry: add the project by hand.
+  `projects:` in flow style (`{...}`) cannot take the entry: add the project by hand. With another
+  top-level key after `projects:`, such as `plugins:`, the entry goes right after the projects.
 - `e` and `a` in the Projects view change an entry (below). maestro rewrites only the values that
-  change. Comments, the order of the keys and the other projects stay as they are.
+  change. Comments, the order of the keys, the other projects and `plugins:` stay as they are.
 - The TUI and `maestro web` read the file every second, so an edit by hand needs no restart. While a
   form is open in the TUI, the change waits until you close it. With an error in the file, the last
   good projects stay on screen and the error shows.
@@ -231,8 +238,9 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
 | `a` | Projects view | archive the project, or restore an archived one |
 | `enter` | todo or backlog task | launch |
 | `enter` | launched task | focus its agent tab, resume a stopped agent, or wake a sleeping one and focus its new tab |
-| `g` | todo or backlog task of a project with the grilling skill | launch with an agent that grills you before it builds (see Grilling) |
-| `J` | todo or backlog task of a project with the junji skill | launch with an agent that writes a junji plan before it builds (see Junji) |
+| `g` | todo or backlog task of a project with the grilling skill | launch with an agent that grills you before it builds (the grilling plugin; see Grilling) |
+| `J` | todo or backlog task of a project with the junji skill | launch with an agent that writes a junji plan before it builds (the junji plugin; see Junji) |
+| a plugin's key | todo or backlog task of a project with the plugin's skill, if it names one | launch with the plugin's rules after the prompt (see Plugins) |
 | `p` | launched task with a PR | show the PR beside the task list: the summary and the diff (see Pull requests) |
 | `m`, then `y` | open, non-draft PR | squash-merge the PR |
 | `s` | launched in-progress task | put its agent to sleep (see Sleep); asks first when the agent is not ready |
@@ -667,7 +675,53 @@ default browser without it), keep the task ID and maestro out of commits and the
 `maestro check`, comment the PR link and a short summary with `maestro comment`, and then make the
 PR's page with `maestro review`. For an issue, the prompt also gives its link and the
 rules above (see Tasks in GitHub issues), and names the author of each comment that is not yours.
-A launch with `g` adds the grilling rules and a launch with `J` the junji rules (below).
+A launch with the key of a plugin adds its rules: `g` the grilling rules and `J` the junji rules
+(see Plugins).
+
+### Plugins
+
+A plugin is a launch mode: a key that launches a todo or backlog task as `enter` does, with the
+plugin's rules after the prompt. maestro comes with two plugins, `grilling` on `g` and `junji` on
+`J`. Both are on by default, and `plugins:` in `config.yml` turns either off. You can add your own,
+and replace a built-in one.
+
+A plugin is a folder named after the plugin, with two files:
+
+```
+plugins/review/
+  plugin.yml
+  rules.md
+```
+
+```yaml
+key: r                 # one character that maestro does not use itself
+label: review          # the hint (r review) and launch errors (review MAE-3: ...)
+verb: reviews          # the refusal for a launched task (r reviews only at launch)
+help: launch to review # its line in the key help, in the TUI and on the web page
+skill: code-review     # optional: the Claude skill that the project's agents need for the key
+```
+
+`rules.md` holds the rules. maestro puts a blank line before them, makes them end with a line break,
+and fills in two placeholders: `{{maestro}}` with the path of the maestro binary, quoted for the
+shell, and `{{id}}` with the task ID. Any other `{{...}}` is an error.
+
+- The built-in plugins are in `plugins/` of this repository and are compiled into the binary. The
+  user's are in `~/.maestro/plugins/<name>/` (`$MAESTRO_HOME/plugins/`). A folder there with the
+  name of a built-in plugin replaces it. To change the grilling rules, copy `plugins/grilling/`
+  there and edit it.
+- A plugin's name follows the rule of project names: `^[A-Za-z0-9][A-Za-z0-9._-]*$`. Files and
+  folders whose names start with `.` are not plugins.
+- The keys of the plugins come after `enter` in the hints and the key help: the built-in ones
+  first, then the user's by name. A replacement keeps the built-in plugin's place.
+- A plugin that cannot be read is left out, and its error shows where errors of `config.yml` show,
+  in the TUI and on the web page. So is one whose key maestro uses (`q ? / n N P e a p m s d D c j
+  k b t 1 2 3 4 5`) or an earlier plugin took. A replacement that cannot be read leaves the built-in
+  plugin in place. A plugin that is off takes no key, so another can have it.
+- The TUI and `maestro web` read the plugins every second with `config.yml`, so a new plugin or an
+  edit needs no restart. While `config.yml` cannot be read, the plugins stay as they were.
+- With a `skill`, the key shows and works only in projects whose agents have that skill (see Skills
+  that plugins need). Without one, it works in every project.
+- A launch takes one plugin at most.
 
 ### Agent CLIs
 
@@ -707,8 +761,9 @@ stopped agent resumes with it, whatever the project or the task say later.
 - The details of a task name its CLI after the project, in the TUI and on the web page, unless it is
   Claude Code: the CLI its agent runs, once launched, else the one it would run. The details of a
   project name its CLI too.
-- `g` and `J` add their rules to the prompt for any CLI. Whether the skills are there is asked of
-  `claude plugin list`, also for projects of another CLI (see Known gaps).
+- Plugins, `g` and `J` among them, add their rules to the prompt for any CLI. Whether the skills
+  that they need are there is asked of Claude Code, also for projects of another CLI (see Known
+  gaps).
 
 ### Grilling
 
@@ -728,7 +783,7 @@ session, worktree and tab.
    shows the record's first line, and a later launch of the task gets the record in its prompt.
    A reply with changes reopens the decisions they touch.
 
-The rules are fixed text in `src/launch/prompt.rs`.
+The rules are in `plugins/grilling/rules.md`.
 
 ### Junji
 
@@ -747,27 +802,29 @@ before it builds.
    path of the plan. It ends its turn and the task shows `✓ ready`.
 5. You start the next stages in the same tab: `/junji refine`, then `/junji next` for each phase.
 
-The rules are fixed text in `src/launch/prompt.rs`. maestro does not read `.koi/`, so it shows no
+The rules are in `plugins/junji/rules.md`. maestro does not read `.koi/`, so it shows no
 phases. junji needs the `koi` command. Without it, the agent asks you to install it.
 
-### Skills that `g` and `J` need
+### Skills that plugins need
 
-`g` works only in a project whose agents have a skill named `grilling`, and `J` only with a skill
-named `junji`. In other projects the hints row leaves the key out and the key does nothing. `?`
-always lists both. maestro looks for each skill in this order:
+A plugin with a `skill` works only in projects whose agents have a skill of that name: `g` needs
+`grilling`, and `J` needs `junji`. In other projects the hints row leaves the key out and the key
+does nothing. `?` always lists every plugin that is on. maestro looks for each skill in this order:
 
 1. `.claude/skills/<skill>/` in the project's repo.
 2. `skills/<skill>/` in the project's Claude config folder: its `claude_config_dir`, else
    `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
-3. The plugins that `claude plugin list --json` reports as enabled. It runs in the repo with the
-   project's `CLAUDE_CONFIG_DIR`, so a plugin that the repo's settings turn off does not count.
-   maestro reads each plugin's `skills/` folder and the `skills` paths of its `plugin.json`. One run
-   answers for both skills, and none is needed when both are in the folders above.
+3. The Claude Code plugins that `claude plugin list --json` reports as enabled. It runs in the repo
+   with the project's `CLAUDE_CONFIG_DIR`, so a Claude Code plugin that the repo's settings turn off
+   does not count. maestro reads each one's `skills/` folder and the `skills` paths of its
+   `plugin.json`. One run answers for every skill, and none is needed when all are in the folders
+   above.
 
-The TUI looks when it starts, when the repo or the Claude config folder of a project changes, and
-every 5 minutes. The first look takes about a second, and `g` and `J` appear when it ends. While the
-first look runs, the keys show a message that says so. After a look that failed, the key of a skill
-that was not found shows the error.
+The TUI looks when it starts, when the repo or the Claude config folder of a project changes, when
+a plugin that needs a new skill turns up, and every 5 minutes. No look runs when no plugin that is
+on names a skill. The first look takes about a second, and `g` and `J` appear when it ends. While
+the first look runs, the keys show a message that says so. After a look that failed, the key of a
+skill that was not found shows the error.
 
 ### Agent state
 
@@ -1196,7 +1253,7 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - A Codex agent shows no state until you trust maestro's hooks with `/hooks` in its tab.
 - The Stats view counts Claude Code sessions only. The cost of Codex and opencode agents is not in
   it.
-- `g` and `J` show for a project when Claude Code has the grilling or junji skill, whatever the CLI
+- A plugin that needs a skill shows for a project when Claude Code has the skill, whatever the CLI
   of its agents. A Codex or opencode agent then gets the rules in its prompt, without the skill.
 - A hand edit of the `agent:` line of a launched task changes the file and not the agent. The
   launch record says which CLI the agent runs.
@@ -1217,9 +1274,17 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   `◆ waiting`. No live run has reached a confirmed record or the build that follows it.
 - The junji rules have been seen live up to the written plan and its comment, with `claude -p` in a
   scratch repository and not in a Rex tab. No live run has gone on to `refine` and `next`.
-- maestro does not find a skill that a plugin has outside its `skills/` folder when only the
-  marketplace entry names the path, and not `plugin.json`. It also ignores `skillOverrides` in
+- maestro does not find a skill that a Claude Code plugin has outside its `skills/` folder when only
+  the marketplace entry names the path, and not `plugin.json`. It also ignores `skillOverrides` in
   Claude Code's settings, so `g` or `J` stays when its skill is turned off there.
+- Plugins are only launch modes. The tool lines of the work rules (scena, terminal-browser), the
+  back-ends and the looks are still built into the binary.
+- A plugin's rules cannot be turned off per project. A plugin with a `skill` can: the project's
+  agents then lack the skill.
+- There is no command that lists the plugins or copies a built-in one into `~/.maestro/plugins/`.
+  The key help shows the plugins that are on, and `plugins/` of this repository holds the built-in
+  ones.
+- The key help in the cyber look scrolls at 80×24: one line for each plugin made it a line too long.
 - The grilling record is a comment, and its build steps stay in it. They are not checklist items
   yet, and the TUI does not show the items of a checklist. The cyber look counts them.
 - The details pane shows the first line of the last comment. The PR comment that comes after the
@@ -1528,9 +1593,38 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   limits of the work rules.
 - `J` stops after the plan. junji keeps its stages apart, and you decide on the plan before any
   phase runs. `refine` and `next` are typed in the agent's tab, so they need no keys in maestro.
-- `claude plugin list` tells which plugins are enabled. Settings of the user, the repo and the
-  organization decide that together, and maestro would have to copy Claude Code's rules to read them
-  itself.
+- `claude plugin list` tells which Claude Code plugins are enabled. Settings of the user, the repo
+  and the organization decide that together, and maestro would have to copy Claude Code's rules to
+  read them itself.
+- Grilling and junji are plugins, built in and on by default. A launch mode is only a key, a few
+  words and a block of rules, so a new one is a folder and not a change to maestro. The first pass
+  made only launch modes plugins. The back-ends, the looks and the tool lines of the work rules need
+  code, and a kind of plugin for them waits until there is a second case.
+- A plugin is two files and no code: `plugin.yml` and `rules.md`. External programs or WASM would
+  cost a protocol and a runtime to print text.
+- The built-in plugins are compiled into the binary, and the user's live in the maestro home. The
+  rules name maestro's own commands (`maestro waiting`, `maestro comment`), so they belong with
+  maestro and not with the skill. Plugins in a project's repository can come later.
+- maestro calls them plugins, as Claude Code does its own. The docs and the code say Claude Code
+  plugin for those (`ClaudePlugin` in `src/launch/skill.rs`).
+- The built-in rules moved to `plugins/` byte for byte, so an agent's prompt did not change. A test
+  holds them to the text they had in `src/launch/prompt.rs`.
+- `plugins:` in `config.yml` turns plugins off for every project. The skill check already does it
+  per project.
+- A user's plugin with a built-in plugin's name replaces it whole. You can change the grilling rules
+  without a build, and `enabled: false` covers the rest.
+- A bad plugin is left out alone, with an error where `config.yml` errors show. A typo in one plugin
+  would otherwise take every key away. Built-in plugins come first, then the user's by name, so the
+  first one keeps a key that two want.
+- A name under `plugins:` that matches no plugin is an error, as unknown keys of `config.yml` are,
+  so a typo does not leave a plugin on. It does not stop the projects from loading: the CLI and the
+  TUI still work.
+- Templates know only `{{maestro}}` and `{{id}}`, and any other placeholder fails when the plugin is
+  read, not in an agent's prompt. The task's title, branch and project are already in the prompt.
+- The web page gets the plugins from the server: their keys, labels and help, and for each task
+  whether each one can run. A new plugin needs no change to the web app.
+- Each plugin has its own line in the key help. With one line for all, the line would grow with each
+  plugin.
 - The record is a comment, not a new description or a new section. The format and the store stay
   as they are, the description stays as you wrote it, and the prompt already carries comments.
 - One confirmation, "Build on this?", ends the grilling and starts the build. There is no second

@@ -14,13 +14,14 @@ use std::sync::Mutex;
 use jiff::ZonedDateTime;
 
 pub use name::{WORKTREES_DIR, branch_name, tab_label, worktree_path};
-pub use prompt::{grill_rules, junji_rules, prompt};
+pub use prompt::prompt;
+pub(crate) use prompt::shell_word;
 pub use recover::Check;
-pub use skill::Skill;
 
 use crate::agents::{BIN_ENV, TASK_ENV};
 use crate::error::{Error, Result, quote};
 use crate::exec::{self, Deadline};
+use crate::plugin::Plugin;
 use crate::rex;
 use crate::store::{self, AgentCli, Clock, Launch, PrPane, Project, RexPane, Status, Store};
 use crate::{claude, codex, gh, opencode};
@@ -119,17 +120,17 @@ impl Launcher {
         self.start(deadline, p, id, None)
     }
 
-    /// Launches the task as [`Launcher::launch`] does, with the rules of `skill` after the prompt.
-    /// With [`grill_rules`] its agent grills the user about the task before it builds. With
-    /// [`junji_rules`] it plans the task with junji, and the user starts the build.
+    /// Launches the task as [`Launcher::launch`] does, with the rules of `plugin` after the prompt.
+    /// With the grilling plugin its agent grills the user about the task before it builds. With
+    /// the junji plugin it plans the task with junji, and the user starts the build.
     pub fn launch_with(
         &self,
         deadline: Deadline,
         p: &Project,
         id: &str,
-        skill: Skill,
+        plugin: &Plugin,
     ) -> Result<Launch> {
-        self.start(deadline, p, id, Some(skill))
+        self.start(deadline, p, id, Some(plugin))
     }
 
     fn start(
@@ -137,7 +138,7 @@ impl Launcher {
         deadline: Deadline,
         p: &Project,
         id: &str,
-        skill: Option<Skill>,
+        plugin: Option<&Plugin>,
     ) -> Result<Launch> {
         let t = self.store.get(id)?;
         if t.project != p.name {
@@ -171,10 +172,8 @@ impl Launcher {
         let branch = self.ensure_worktree(deadline, &p.repo, &path, id, &base)?;
 
         let mut text = prompt(&t, &branch, &self.maestro);
-        match skill {
-            Some(Skill::Grilling) => text.push_str(&grill_rules(id, &self.maestro)),
-            Some(Skill::Junji) => text.push_str(&junji_rules(id, &self.maestro)),
-            None => {}
+        if let Some(plugin) = plugin {
+            text.push_str(&plugin.rules(id, &self.maestro));
         }
         let start = Start::New {
             session: &session,

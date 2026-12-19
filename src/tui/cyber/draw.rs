@@ -448,7 +448,10 @@ impl Model {
             self.draw_light(c, rows - 1, cells);
             left = 2;
         }
-        let lines = self.theme.help_lines(self.help_cells()).into_iter();
+        let lines = self
+            .theme
+            .help_lines(self.help_cells(), &self.plugins)
+            .into_iter();
         let shown = lines.skip(self.help_top).take(self.help_rows());
         for (i, line) in shown.enumerate() {
             c.line(left, top + 1 + i, line, self.help_cells());

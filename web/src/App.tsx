@@ -108,7 +108,7 @@ function Main({ page, online }: { page: Page; online: boolean }) {
   const chosenProject = projects.find((p) => p.name === selected);
   const pr = task?.launch?.pr;
   const open = reading && task && pr && reading.id === task.id && task.can.pr ? reading : null;
-  const actions = task ? taskActions(task, open?.head) : [];
+  const actions = task ? taskActions(task, page.plugins, open?.head) : [];
 
   const select = (id: string) => {
     setNotice('');
@@ -207,7 +207,7 @@ function Main({ page, online }: { page: Page; online: boolean }) {
     } else if (chosenProject && key === 'a') archive(chosenProject);
     else if (task) {
       const action = actions.find((a) => a.key === key);
-      const why = action ? undefined : refusal(task, key);
+      const why = action ? undefined : refusal(task, key, page.plugins);
       if (action) run(action, task);
       else if (why) setNotice(why);
       else return false;
@@ -362,7 +362,7 @@ function Main({ page, online }: { page: Page; online: boolean }) {
       <div className="status" role="status">
         {notice && <p>{notice}</p>}
       </div>
-      {dialog?.kind === 'help' && <Help onClose={close} />}
+      {dialog?.kind === 'help' && <Help plugins={page.plugins} onClose={close} />}
       {dialog?.kind === 'ask' && <Ask {...dialog} onClose={close} />}
       {dialog?.kind === 'newTask' && (
         <NewTask

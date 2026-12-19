@@ -247,7 +247,7 @@ impl ConfigFile {
         let Ok(cfg) = parse_config(out, &self.user_home) else {
             return Ok(None);
         };
-        if cfg.projects != want {
+        if cfg.projects != want || cfg.plugins != file.config.plugins {
             return Ok(None);
         }
         if out != file.data {
@@ -406,11 +406,19 @@ fn absolute_or_home(path: &str) -> bool {
     path == "~" || path.starts_with("~/") || path.starts_with('/')
 }
 
-/// Returns `config.yml` content with `p` appended. Empty keys are left out.
+/// Returns `config.yml` content with `p` appended to the projects. Empty keys are left out.
 fn append_project(data: &[u8], p: &Project) -> Vec<u8> {
-    let (indent, step, has_key) = std::str::from_utf8(data).map_or((2, 2, false), config_indent);
-    let mut out = data.to_vec();
-    if data.last().is_some_and(|&b| b != b'\n') {
+    let text = std::str::from_utf8(data).ok();
+    let (indent, step, has_key) = text.map_or((2, 2, false), config_indent);
+    // The entry goes at the end of the file, or right after the projects when another key, such
+    // as plugins, follows them.
+    let at = text
+        .and_then(|text| projects_key(&Scanner { text }))
+        .and_then(|(key, last)| (!last).then_some(key.end))
+        .unwrap_or(data.len());
+    let (head, tail) = data.split_at(at);
+    let mut out = head.to_vec();
+    if head.last().is_some_and(|&b| b != b'\n') {
         out.push(b'\n');
     }
     if !has_key {
@@ -435,7 +443,27 @@ fn append_project(data: &[u8], p: &Project) -> Vec<u8> {
             out.extend_from_slice(format!("{pad}{key}: {}\n", yaml::scalar(value)).as_bytes());
         }
     }
+    out.extend_from_slice(tail);
     out
+}
+
+/// Finds the root key `projects` in a block mapping: the range of its lines, and whether it is
+/// the last root key. `None` without one.
+fn projects_key(scan: &Scanner) -> Option<(Range<usize>, bool)> {
+    let start = if scan.text.starts_with(BOM) {
+        BOM.len_utf8()
+    } else {
+        0
+    };
+    let mut keys = scan.block_keys(scan.first_key(start, true)?)?;
+    // The first document ends at a marker, and the parser reads no further.
+    let end =
+        |k: &Range<usize>| scan.is_indicator(k.start, "---") || scan.is_indicator(k.start, "...");
+    if let Some(n) = keys.iter().position(end) {
+        keys.truncate(n);
+    }
+    let i = keys.iter().position(|k| scan.is_key(k.start, "projects"))?;
+    Some((keys[i].clone(), i + 1 == keys.len()))
 }
 
 /// Returns the text of `config.yml` with the keys of `changes` set in the entry of project `name`,
@@ -458,12 +486,7 @@ fn entry_change(
     value: Option<&str>,
 ) -> Option<(Range<usize>, String)> {
     let scan = Scanner { text };
-    let start = if text.starts_with(BOM) {
-        BOM.len_utf8()
-    } else {
-        0
-    };
-    let projects = scan.key_end(scan.first_key(start, true)?)?;
+    let projects = scan.key_end(projects_key(&scan)?.0.start)?;
     let projects = scan.block_keys(scan.first_key(projects, false)?)?;
     let project = projects.iter().find(|k| scan.is_key(k.start, name))?;
     let first = scan.first_key(scan.key_end(project.start)?, false)?;
@@ -513,14 +536,8 @@ fn config_indent(text: &str) -> (usize, usize, bool) {
         return (2, 2, true);
     }
     let scan = Scanner { text };
-    let start = if text.starts_with(BOM) {
-        BOM.len_utf8()
-    } else {
-        0
-    };
-    let Some(name) = scan
-        .first_key(start, true)
-        .and_then(|root_key| scan.key_end(root_key))
+    let Some(name) = projects_key(&scan)
+        .and_then(|(key, _)| scan.key_end(key.start))
         .and_then(|value| scan.first_key(value, false))
     else {
         return (2, 2, true);
