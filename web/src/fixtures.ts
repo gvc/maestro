@@ -1,11 +1,9 @@
 // Data for the tests.
 
-import type { Can, Launch, Look, Page, Task } from './types';
+import type { Can, Launch, Look, Page, Plugin, Task } from './types';
 
 const NOTHING: Can = {
   start: null,
-  grill: false,
-  junji: false,
   sleep: null,
   pr: false,
   merge: false,
@@ -33,6 +31,7 @@ export function aTask(id: string, change: Partial<Omit<Task, 'can'>> & { can?: P
     agent: null,
     launch: null,
     cannot,
+    plugins: { grilling: `no grilling`, junji: `no junji` },
     ...change,
     can: { ...NOTHING, ...change.can },
   };
@@ -52,6 +51,12 @@ export function anAgent(): Launch {
   };
 }
 
+/** The built-in plugins. */
+export const PLUGINS: Plugin[] = [
+  { name: 'grilling', key: 'g', label: 'grill', help: 'launch to grill' },
+  { name: 'junji', key: 'J', label: 'junji', help: 'launch to plan' },
+];
+
 export function page(tasks: Task[], look: Look = 'plain'): Page {
   const project = (name: string) => ({
     name,
@@ -66,5 +71,5 @@ export function page(tasks: Task[], look: Look = 'plain'): Page {
     issues: false,
     counts: {},
   });
-  return { error: null, look, projects: [project('a'), project('b')], tasks };
+  return { error: null, look, plugins: PLUGINS, projects: [project('a'), project('b')], tasks };
 }

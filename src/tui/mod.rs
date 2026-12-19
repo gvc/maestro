@@ -39,7 +39,8 @@ pub use crate::watch::{AgentCheck, PrState, SkillCheck};
 
 use crate::error::{Error, Result};
 use crate::exec::Deadline;
-use crate::launch::{self, Check, Skill};
+use crate::launch::{self, Check};
+use crate::plugin::{Plugin, Plugins};
 use crate::store::{Agent, Config, Draft, Launch, Project, Task};
 use crate::{gh, usage};
 
@@ -65,13 +66,18 @@ impl<T: AsRef<[u8]> + Send + 'static> Input for io::Cursor<T> {}
 /// real one; see its methods for what each does.
 pub trait Launcher: Send + Sync {
     fn launch(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch>;
-    fn skills(&self, deadline: Deadline, p: &Project) -> (Vec<Skill>, Option<Error>);
+    fn skills(
+        &self,
+        deadline: Deadline,
+        p: &Project,
+        skills: &[String],
+    ) -> (Vec<String>, Option<Error>);
     fn launch_with(
         &self,
         deadline: Deadline,
         p: &Project,
         id: &str,
-        skill: Skill,
+        plugin: &Plugin,
     ) -> Result<Launch>;
     fn focus(&self, deadline: Deadline, rec: &Launch) -> Result<()>;
     fn check(&self, deadline: Deadline, rec: &Launch) -> Result<Check>;
@@ -88,17 +94,22 @@ impl Launcher for launch::Launcher {
     fn launch(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch> {
         self.launch(deadline, p, id)
     }
-    fn skills(&self, deadline: Deadline, p: &Project) -> (Vec<Skill>, Option<Error>) {
-        self.skills(deadline, p)
+    fn skills(
+        &self,
+        deadline: Deadline,
+        p: &Project,
+        skills: &[String],
+    ) -> (Vec<String>, Option<Error>) {
+        self.skills(deadline, p, skills)
     }
     fn launch_with(
         &self,
         deadline: Deadline,
         p: &Project,
         id: &str,
-        skill: Skill,
+        plugin: &Plugin,
     ) -> Result<Launch> {
-        self.launch_with(deadline, p, id, skill)
+        self.launch_with(deadline, p, id, plugin)
     }
     fn focus(&self, deadline: Deadline, rec: &Launch) -> Result<()> {
         self.focus(deadline, rec)
@@ -177,6 +188,9 @@ pub struct Loaded {
     pub(crate) launches: Vec<Launch>,
     /// The projects, as `config.yml` has them now. `None` without a file that can be read.
     pub(crate) config: Option<Config>,
+    /// The plugins, as the plugin folders and `config.yml` have them now. `None` when
+    /// `config.yml` cannot be read.
+    pub(crate) plugins: Option<Plugins>,
     pub(crate) err: Option<String>,
     /// The write generation when the read was requested.
     pub(crate) generation: u64,

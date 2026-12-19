@@ -13,6 +13,7 @@ mod keys;
 mod launch;
 mod list;
 mod moves;
+mod plugins;
 mod pr;
 mod project;
 mod projects;
@@ -84,6 +85,7 @@ pub(super) fn fixture() -> (TempDir, Store, Config) {
     create(&s, &workbench(), "Clean the inbox", Status::Todo); // WOR-1
     let cfg = Config {
         projects: vec![maestro(), project("quiet", "QUI"), workbench()],
+        ..Config::default()
     };
     (dir, s, cfg)
 }
@@ -92,7 +94,8 @@ pub(super) fn fixture() -> (TempDir, Store, Config) {
 pub(super) fn find_grilling(m: &mut Model) {
     for p in &m.config {
         let check = SkillCheck {
-            found: vec![Skill::Grilling],
+            found: vec!["grilling".into()],
+            sought: vec!["grilling".into(), "junji".into()],
             err: None,
             at: fixed_now().timestamp(),
             repo: p.repo.clone(),

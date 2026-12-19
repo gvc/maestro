@@ -359,7 +359,7 @@ impl Model {
 
     /// Whether the key help has a frame: only when its columns still fit side by side in it.
     fn help_framed(&self) -> bool {
-        self.framed() && self.theme.help_width() + 4 <= self.size().0
+        self.framed() && self.theme.help_width(&self.plugins) + 4 <= self.size().0
     }
 
     /// The width of the key help.

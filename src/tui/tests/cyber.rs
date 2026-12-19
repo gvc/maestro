@@ -45,6 +45,7 @@ pub(super) fn cyber_fixture() -> (TempDir, Store, Config) {
     s.set_look(Look::Cyber).unwrap();
     let cfg = Config {
         projects: vec![maestro(), workbench()],
+        ..Config::default()
     };
     (dir, s, cfg)
 }
@@ -522,6 +523,7 @@ fn test_the_strip_lies_in_the_middle_of_the_list() {
             s.set_look(Look::Cyber).unwrap();
             let cfg = Config {
                 projects: vec![maestro()],
+                ..Config::default()
             };
             let mut m = open(&s, &cfg, 120, height);
             press(&mut m, &[view]);

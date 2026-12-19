@@ -11,7 +11,8 @@ use crate::error::{Error, Result};
 use crate::exec::Deadline;
 use crate::gh;
 use crate::launch;
-use crate::launch::{Check, Skill};
+use crate::launch::Check;
+use crate::plugin::Plugin;
 use crate::store::{Cleanup, Launch, PrPane, Project, RexPane, Status, Store};
 use crate::testkit;
 use crate::tui::Launcher;
@@ -25,11 +26,14 @@ pub(super) struct Calls {
     pub launched: Vec<String>, // project/ID
     pub grilled: Vec<String>,
     pub planned: Vec<String>,
+    /// The launches with another plugin: plugin:project/ID.
+    pub with: Vec<String>,
     /// The projects without the grilling skill, those with the junji skill, and the projects whose
-    /// skills were looked for.
+    /// skills were looked for, with the skills sought.
     pub no_grilling: Vec<String>,
     pub junji: Vec<String>,
     pub skill_checks: Vec<String>,
+    pub sought: Vec<Vec<String>>,
     pub skill_err: Option<String>,
     pub focused: Vec<String>,
     pub err: Option<String>,
@@ -114,25 +118,26 @@ impl Launcher for Fake {
         self.start(&calls.err, p, id)
     }
 
-    fn skills(&self, _: Deadline, p: &Project) -> (Vec<Skill>, Option<Error>) {
+    fn skills(&self, _: Deadline, p: &Project, skills: &[String]) -> (Vec<String>, Option<Error>) {
         let mut calls = self.calls();
         calls.skill_checks.push(p.name.clone());
-        let mut found = Vec::new();
-        if !calls.no_grilling.contains(&p.name) {
-            found.push(Skill::Grilling);
-        }
-        if calls.junji.contains(&p.name) {
-            found.push(Skill::Junji);
-        }
+        calls.sought.push(skills.to_vec());
+        let has = |skill: &String| match skill.as_str() {
+            "grilling" => !calls.no_grilling.contains(&p.name),
+            "junji" => calls.junji.contains(&p.name),
+            _ => false,
+        };
+        let found = skills.iter().filter(|s| has(s)).cloned().collect();
         (found, fail(&calls.skill_err).err())
     }
 
-    fn launch_with(&self, _: Deadline, p: &Project, id: &str, skill: Skill) -> Result<Launch> {
+    fn launch_with(&self, _: Deadline, p: &Project, id: &str, plugin: &Plugin) -> Result<Launch> {
         let mut calls = self.calls();
         let task = format!("{}/{id}", p.name);
-        match skill {
-            Skill::Grilling => calls.grilled.push(task),
-            Skill::Junji => calls.planned.push(task),
+        match plugin.name.as_str() {
+            "grilling" => calls.grilled.push(task),
+            "junji" => calls.planned.push(task),
+            name => calls.with.push(format!("{name}:{task}")),
         }
         self.start(&calls.err, p, id)
     }
@@ -274,6 +279,7 @@ pub(super) fn start_pr_at(mut m: Model, width: u16, height: u16) -> PrModel {
 pub(super) fn open_pr(f: &Arc<Fake>) -> PrModel {
     let cfg = Config {
         projects: vec![maestro(), workbench()],
+        ..Config::default()
     };
     f.store
         .create_launch(&Launch {
@@ -640,6 +646,7 @@ fn test_enter_runs_the_real_launcher() {
     let l = real_launcher(&s, &rex, &claude, &gh_fake);
     let cfg = Config {
         projects: vec![p.clone()],
+        ..Config::default()
     };
     let mut m = open_with_launcher(&s, &cfg, Arc::new(l));
 

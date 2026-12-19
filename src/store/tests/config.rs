@@ -264,3 +264,28 @@ fn a_new_project_writes_its_agent_unless_claude() {
     let cfg = s.config().unwrap();
     assert_eq!(cfg.project("two").unwrap().agent, AgentCli::Opencode);
 }
+
+#[test]
+fn plugins_are_on_unless_config_turns_them_off() {
+    let config = |plugins: &str| {
+        let data = format!("projects:\n  a:\n    repo: /a\n{plugins}");
+        parse_config(data.as_bytes(), "").map_err(|e| e.to_string())
+    };
+    assert!(config("").unwrap().plugins.is_empty());
+    let cfg = config(
+        "plugins:\n  junji:\n    enabled: false\n  grilling:\n    enabled: true\n  \
+         review:\n  audit: {}\n  notes:\n    enabled:\n",
+    )
+    .unwrap();
+    let on = |name: &str| cfg.plugins[name].enabled;
+    assert!(!on("junji"));
+    assert!(on("grilling") && on("review") && on("audit") && on("notes"));
+    assert_eq!(cfg.plugins.len(), 5);
+    assert_eq!(cfg.projects.len(), 1);
+    assert!(config("plugins:\n").unwrap().plugins.is_empty());
+
+    let err = config("plugins:\n  junji:\n    key: x\n").unwrap_err();
+    assert!(err.contains("unknown field `key`"), "{err}");
+    let err = config("plugins:\n  junji:\n    enabled: maybe\n").unwrap_err();
+    assert!(err.contains("plugins.junji.enabled"), "{err}");
+}

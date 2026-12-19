@@ -329,6 +329,7 @@ fn a_move_stays_in_files_or_in_issues() {
     projects.push(files.clone());
     s.open_backends(&Config {
         projects: projects.clone(),
+        ..Config::default()
     });
     let path = put_fixture(&s, "maestro", "MAE-9", "hand-written.md");
     s.set_status("MAE-9", Status::Todo).unwrap();
@@ -362,6 +363,7 @@ fn an_issue_belongs_to_one_project() {
     };
     s.open_backends(&Config {
         projects: vec![a, b.clone()],
+        ..Config::default()
     });
     new_task(&s, "Task");
     let want = "project maestro has the issues of gvc/maestro already";
@@ -383,6 +385,7 @@ fn without_a_key_the_issues_are_in_the_repo_of_the_project() {
     };
     s.open_backends(&Config {
         projects: vec![p.clone()],
+        ..Config::default()
     });
     let made = s.create(&p, "Task", "", Status::Todo).unwrap();
     assert!(made.issue.unwrap().in_repo);

@@ -276,6 +276,7 @@ fn test_sleep_with_git_and_rex() {
     let l = Arc::new(real_launcher(&s, &rex, &claude, &gh_fake));
     let cfg = Config {
         projects: vec![project],
+        ..Config::default()
     };
     let mut p = start_pr(Model::new(s.clone(), cfg.clone(), "", Some(l.clone())));
     p.press("enter");

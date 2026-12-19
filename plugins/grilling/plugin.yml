@@ -1,0 +1,7 @@
+# The agent grills the user about the task before it builds. maestro carries the rules in rules.md
+# and does not call the grilling skill: the skill only decides whether g is there.
+key: g
+label: grill
+verb: grills
+help: launch to grill
+skill: grilling

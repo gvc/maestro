@@ -100,6 +100,7 @@ fn test_p_key_refusals() {
     .unwrap();
     let only = Config {
         projects: cfg.projects[..1].to_vec(), // maestro
+        ..Config::default()
     };
     let tests: [(&Config, &[&str], &str); 3] = [
         (

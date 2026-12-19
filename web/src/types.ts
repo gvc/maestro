@@ -18,8 +18,19 @@ export interface Page {
   error: string | null;
   /** The look that the TUI and the pages of pull requests have too. */
   look: Look;
+  /** The plugins that are on, in the order of their keys. */
+  plugins: Plugin[];
   projects: Project[];
   tasks: Task[];
+}
+
+/** A key that launches a task with the rules of a plugin. */
+export interface Plugin {
+  name: string;
+  key: string;
+  label: string;
+  /** Its line in the key help, as `launch to grill`. */
+  help: string;
 }
 
 export interface Project {
@@ -61,6 +72,9 @@ export interface Task {
   can: Can;
   /** Why the actions that are not in `can` do not apply now. */
   cannot: Partial<Record<keyof Can, string>>;
+  /** For each plugin that is on, by name: null when the task can launch with it now, else why
+   * not. */
+  plugins: Partial<Record<string, string | null>>;
 }
 
 export interface Item {
@@ -98,8 +112,6 @@ export interface Pr {
 
 export interface Can {
   start: 'launch' | 'focus' | 'resume' | null;
-  grill: boolean;
-  junji: boolean;
   /** `ask` when the agent may be in the middle of a turn. */
   sleep: 'now' | 'ask' | null;
   pr: boolean;

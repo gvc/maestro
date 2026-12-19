@@ -163,6 +163,31 @@ impl Project {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Config {
     pub projects: Vec<Project>,
+    /// The settings of the plugins, by name. A plugin without an entry is on.
+    pub plugins: BTreeMap<String, PluginSetting>,
+}
+
+/// One entry of `plugins:` in `config.yml`. A key set to null reads as unset.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PluginSetting {
+    /// False turns the plugin off: its key does nothing, and the hints and the help leave it out.
+    #[serde(deserialize_with = "or_true")]
+    pub enabled: bool,
+}
+
+impl Default for PluginSetting {
+    fn default() -> PluginSetting {
+        PluginSetting { enabled: true }
+    }
+}
+
+/// Reads a flag that may be null; null reads as true.
+fn or_true<'de, D>(deserializer: D) -> std::result::Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<bool>::deserialize(deserializer)?.unwrap_or(true))
 }
 
 impl Config {
@@ -232,6 +257,7 @@ pub(crate) fn valid_prefix(prefix: &str) -> bool {
 #[serde(default, deny_unknown_fields)]
 struct ConfigFile {
     projects: Option<BTreeMap<String, Option<Project>>>,
+    plugins: Option<BTreeMap<String, Option<PluginSetting>>>,
 }
 
 /// Reads `config.yml` from the maestro home. `user_home` replaces a leading `~` in paths. A
@@ -324,6 +350,9 @@ pub fn parse_config(data: &[u8], user_home: &str) -> Result<Config> {
         prefixes.insert(p.prefix.clone(), name.clone());
         p.name = name;
         cfg.projects.push(p);
+    }
+    for (name, setting) in raw.plugins.unwrap_or_default() {
+        cfg.plugins.insert(name, setting.unwrap_or_default());
     }
     Ok(cfg)
 }

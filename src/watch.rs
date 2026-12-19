@@ -6,7 +6,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 
 use crate::gh;
-use crate::launch::{Check, Skill};
+use crate::launch::Check;
 use crate::store::{Agent, AgentState, Launch, Project, RexPane};
 
 /// How often maestro checks the pull request of each launched task. A task whose agent turns ready
@@ -111,11 +111,14 @@ impl AgentCheck {
     }
 }
 
-/// The last check of the skills of a project.
+/// The last check of the skills of a project: those that the plugins need.
 #[derive(Clone, Debug)]
 pub struct SkillCheck {
-    /// The skills that the project's agents have. With `err`, they may have more.
-    pub(crate) found: Vec<Skill>,
+    /// The skills, of those in `sought`, that the project's agents have. With `err`, they may have
+    /// more.
+    pub(crate) found: Vec<String>,
+    /// The skills that the check looked for.
+    pub(crate) sought: Vec<String>,
     /// Why the check failed.
     pub(crate) err: Option<String>,
     /// When the check started.
@@ -126,17 +129,32 @@ pub struct SkillCheck {
 }
 
 impl SkillCheck {
-    /// Whether the check looked where the agents of `p` look now.
-    pub(crate) fn covers(&self, p: &Project) -> bool {
+    /// Whether the check looked for `skill` where the agents of `p` look now.
+    pub(crate) fn covers(&self, p: &Project, skill: &str) -> bool {
+        self.looked_where(p) && self.sought.iter().any(|s| s == skill)
+    }
+
+    fn looked_where(&self, p: &Project) -> bool {
         self.repo == p.repo && self.claude_config_dir == p.claude_config_dir
     }
 
-    /// Whether project `p` with this `last` check needs a new one: it was never checked, or checked
-    /// for another repo or Claude config folder, or checked [`SKILL_INTERVAL`] ago or more. The
-    /// tasks of an archived project do not launch, so it is never due.
-    pub(crate) fn due(last: Option<&SkillCheck>, p: &Project, now: Timestamp) -> bool {
-        let fresh = |c: &SkillCheck| c.covers(p) && !elapsed(now, c.at, SKILL_INTERVAL);
-        !p.archived && !last.is_some_and(fresh)
+    /// Whether project `p` with this `last` check needs a new one for `skills`, those that the
+    /// plugins need: it was never checked, or checked for another repo or Claude config folder or
+    /// without one of `skills`, or checked [`SKILL_INTERVAL`] ago or more. The tasks of an archived
+    /// project do not launch, so it is never due, and neither is any project when no plugin needs a
+    /// skill.
+    pub(crate) fn due(
+        last: Option<&SkillCheck>,
+        p: &Project,
+        skills: &[String],
+        now: Timestamp,
+    ) -> bool {
+        let fresh = |c: &SkillCheck| {
+            c.looked_where(p)
+                && skills.iter().all(|s| c.sought.contains(s))
+                && !elapsed(now, c.at, SKILL_INTERVAL)
+        };
+        !p.archived && !skills.is_empty() && !last.is_some_and(fresh)
     }
 }
 

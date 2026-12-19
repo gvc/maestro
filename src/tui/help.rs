@@ -4,6 +4,7 @@ use ratatui::text::{Line, Span};
 
 use super::text::{fit, line_width, span, width};
 use super::theme::Theme;
+use crate::plugin::Plugins;
 
 /// One line of the key help: the keys and what they do.
 pub(super) type Key = (&'static str, &'static str);
@@ -11,9 +12,15 @@ pub(super) type Key = (&'static str, &'static str);
 /// A titled group of keys.
 pub(super) type Section = (&'static str, &'static [Key]);
 
-/// Every key of the TUI, column by column. The columns sit side by side when the screen is wide
-/// enough, and one under the other otherwise. Keep it in step with `Model::update`, the form keys
-/// and the keys table in `docs/maestro.md`.
+/// A titled group of keys, the plugins' among them.
+pub(super) type Group = (&'static str, Vec<(String, String)>);
+
+/// The keys of the plugins go right after this key of this section.
+const BEFORE_PLUGINS: (&str, &str) = ("List", "enter");
+
+/// Every key of the TUI but those of the plugins, column by column. The columns sit side by side
+/// when the screen is wide enough, and one under the other otherwise. Keep it in step with
+/// `Model::update`, the form keys and the keys table in `docs/maestro.md`.
 pub(super) static COLUMNS: [&[Section]; 2] = [
     &[(
         "List",
@@ -25,7 +32,6 @@ pub(super) static COLUMNS: [&[Section]; 2] = [
             ("n", "new task or project"),
             ("N", "new project"),
             ("enter", "launch, focus or resume"),
-            ("g, J", "launch to grill, to plan"),
             ("p", "show the PR here"),
             ("m", "merge the PR"),
             ("s", "put the agent to sleep"),
@@ -77,19 +83,43 @@ const INDENT: &str = "  ";
 const KEY_GAP: &str = "  ";
 const GAP: &str = "   ";
 
+/// Every key of the TUI, column by column: [`COLUMNS`] with a line for the key of each plugin of
+/// `plugins`, in their order.
+pub(super) fn columns(plugins: &Plugins) -> Vec<Vec<Group>> {
+    COLUMNS
+        .iter()
+        .map(|sections| {
+            let groups = sections.iter().map(|(title, keys)| {
+                let mut lines = Vec::new();
+                for (keys, does) in keys.iter() {
+                    lines.push(((*keys).to_owned(), (*does).to_owned()));
+                    if (*title, *keys) == BEFORE_PLUGINS {
+                        lines.extend(plugins.iter().map(|p| (p.key.clone(), p.help.clone())));
+                    }
+                }
+                (*title, lines)
+            });
+            groups.collect()
+        })
+        .collect()
+}
+
 impl Theme {
     /// The width of the key help with its columns side by side.
-    pub(crate) fn help_width(&self) -> usize {
-        let columns = COLUMNS.iter().map(|c| self.help_column(c).1);
-        columns.sum::<usize>() + width(GAP) * (COLUMNS.len() - 1)
+    pub(crate) fn help_width(&self, plugins: &Plugins) -> usize {
+        let columns = columns(plugins);
+        let widths = columns.iter().map(|c| self.help_column(c).1);
+        widths.sum::<usize>() + width(GAP) * (columns.len() - 1)
     }
 
     /// The key help on a screen of the given width: its columns side by side when they fit, else
     /// one under the other with a blank line between them.
-    pub(crate) fn help_lines(&self, cells: usize) -> Vec<Line<'static>> {
-        let columns: Vec<(Vec<Line<'static>>, usize)> =
-            COLUMNS.iter().map(|c| self.help_column(c)).collect();
-        if self.help_width() > cells {
+    pub(crate) fn help_lines(&self, cells: usize, plugins: &Plugins) -> Vec<Line<'static>> {
+        let columns: Vec<(Vec<Line<'static>>, usize)> = columns(plugins)
+            .iter()
+            .map(|c| self.help_column(c))
+            .collect();
+        if self.help_width(plugins) > cells {
             let mut lines = Vec::new();
             for (i, (column, _)) in columns.into_iter().enumerate() {
                 if i > 0 {
@@ -126,7 +156,7 @@ impl Theme {
 
     /// Sections one under the other, a blank line between them, with their keys lined up. Returns
     /// the lines and the width of the widest.
-    fn help_column(&self, sections: &[Section]) -> (Vec<Line<'static>>, usize) {
+    fn help_column(&self, sections: &[Group]) -> (Vec<Line<'static>>, usize) {
         let key_width = sections
             .iter()
             .flat_map(|(_, keys)| keys.iter())
@@ -141,12 +171,12 @@ impl Theme {
             }
             lines.push(Line::from(span(*title, self.heading)));
             widest = widest.max(width(title));
-            for (keys, does) in *keys {
+            for (keys, does) in keys {
                 let line = Line::from(vec![
                     Span::raw(INDENT),
                     span(fit(keys, key_width), self.key),
                     Span::raw(KEY_GAP),
-                    span(*does, self.muted),
+                    span(does.clone(), self.muted),
                 ]);
                 widest = widest.max(line_width(&line));
                 lines.push(line);

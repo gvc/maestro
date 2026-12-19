@@ -17,12 +17,13 @@ use super::page::Page;
 use crate::error::{Error, ErrorKind};
 use crate::exec::{self, Deadline};
 use crate::gh;
-use crate::launch::{Launcher, Skill};
+use crate::launch::Launcher;
+use crate::plugin::{Plugin, Plugins};
 use crate::review;
 use crate::rules::{self, Busy, Delete, Done, Facts, Start};
 use crate::store::{
-    Agent, AgentCli, CHECKLIST_HEADING, Config, Launch, Look, Project, ProjectEdit, Status, Store,
-    Task, TaskEdit,
+    Agent, AgentCli, CHECKLIST_HEADING, Launch, Look, Project, ProjectEdit, Status, Store, Task,
+    TaskEdit,
 };
 use crate::watch::{
     AgentCheck, CHECK_TIMEOUT, CLEANUP_TIMEOUT, FOCUS_TIMEOUT, LAUNCH_TIMEOUT, MERGE_TIMEOUT,
@@ -88,6 +89,8 @@ pub(super) struct State {
     checking: HashSet<Key>,
     pub prs: HashMap<Key, PrState>,
     pr_checking: HashSet<Key>,
+    /// The plugins that are on. Each read of the store reads them again.
+    pub plugins: Plugins,
     pub skills: HashMap<String, SkillCheck>,
     skill_checking: HashSet<String>,
     /// The done tasks whose cleanup runs, and those whose cleanup ran here, with its error. A task
@@ -115,6 +118,7 @@ impl State {
             checking: HashSet::new(),
             prs: HashMap::new(),
             pr_checking: HashSet::new(),
+            plugins: Plugins::builtin(),
             skills: HashMap::new(),
             skill_checking: HashSet::new(),
             cleaning: HashSet::new(),
@@ -162,15 +166,16 @@ impl State {
         }
     }
 
-    /// Why the agents of task `t` cannot start with `skill`, or `None` when they have it.
-    pub fn lacks(&self, t: &Task, skill: Skill) -> Option<String> {
+    /// Why the agents of task `t` cannot start with `plugin`, or `None` when they have the skill
+    /// that it needs.
+    pub fn lacks(&self, t: &Task, plugin: &Plugin) -> Option<String> {
         let p = self.project(&t.project)?;
         let check = self.skills.get(&p.name);
-        if rules::has_skill(check, p, skill) {
+        if rules::can_use(check, p, plugin) {
             return None;
         }
-        let why = rules::skill_problem(check, p, skill)
-            .unwrap_or_else(|| format!("the agents of {} have no {} skill", p.name, skill.name()));
+        let why = rules::skill_problem(check, p, plugin)
+            .unwrap_or_else(|| format!("the agents of {} have no {} skill", p.name, plugin.skill));
         Some(format!("{}: {why}", t.id))
     }
 
@@ -256,19 +261,33 @@ impl Board {
     pub fn refresh(&self) {
         let _one_at_a_time = self.reading.lock().unwrap_or_else(|e| e.into_inner());
         let config = self.state().store.config();
-        let mut errs = Vec::new();
+        let home = Some(self.launcher.store.home.as_path());
+        // Without the settings of config.yml, the plugins stay as they are.
+        let plugins = match &config {
+            Ok(config) => Some(Plugins::load(home, &config.plugins)),
+            Err(err) if err.kind() == ErrorKind::NotExist => {
+                Some(Plugins::load(home, &Default::default()))
+            }
+            Err(_) => None,
+        };
+        let mut errs: Vec<Error> = plugins
+            .as_ref()
+            .and_then(Plugins::err)
+            .into_iter()
+            .collect();
         let store = {
             let mut st = self.state();
             match config {
-                Ok(Config { projects }) if projects != st.config => {
-                    st.store.open_backends(&Config {
-                        projects: projects.clone(),
-                    });
-                    st.config = projects;
+                Ok(config) if config.projects != st.config => {
+                    st.store.open_backends(&config);
+                    st.config = config.projects;
                 }
                 Ok(_) => {}
                 Err(err) if err.kind() == ErrorKind::NotExist => {}
-                Err(err) => errs.push(err),
+                Err(err) => errs.insert(0, err),
+            }
+            if let Some(plugins) = plugins {
+                st.plugins = plugins;
             }
             st.store.clone()
         };
@@ -424,12 +443,13 @@ impl Board {
     fn check_skills(self: &Arc<Board>) {
         let now = self.now();
         let mut st = self.state();
+        let skills = st.plugins.skills();
         let due: Vec<Project> = st
             .config
             .iter()
             .filter(|p| {
                 !st.skill_checking.contains(&p.name)
-                    && SkillCheck::due(st.skills.get(&p.name), p, now)
+                    && SkillCheck::due(st.skills.get(&p.name), p, &skills, now)
             })
             .cloned()
             .collect();
@@ -437,11 +457,13 @@ impl Board {
         drop(st);
         // Each project has its own thread, so a slow check holds up no other.
         for p in due {
-            let board = Arc::clone(self);
+            let (board, skills) = (Arc::clone(self), skills.clone());
             thread::spawn(move || {
-                let (found, err) = board.launcher.skills(Deadline::after(SKILL_TIMEOUT), &p);
+                let deadline = Deadline::after(SKILL_TIMEOUT);
+                let (found, err) = board.launcher.skills(deadline, &p, &skills);
                 let check = SkillCheck {
                     found,
+                    sought: skills,
                     err: err.map(|e| e.to_string()),
                     at: now,
                     repo: p.repo,
@@ -479,18 +501,25 @@ impl Board {
 
     // What the user asks for. Each call returns when it is done, and the page shows it then.
 
-    /// Shows the agent tab of the task, resumes its agent, or launches it, with `skill` if one is
-    /// given. An agent that slept then shows its new tab.
-    pub fn start(&self, id: &str, skill: Option<Skill>) -> Outcome {
-        let (start, wakes, k, rec, project) = self.change(|st| {
+    /// Shows the agent tab of the task, resumes its agent, or launches it, with the plugin named
+    /// `plugin` if one is given. An agent that slept then shows its new tab.
+    pub fn start(&self, id: &str, plugin: Option<&str>) -> Outcome {
+        let (start, wakes, k, rec, project, plugin) = self.change(|st| {
             let t = st.task(id)?;
+            let plugin =
+                match plugin {
+                    Some(name) => Some(st.plugins.get(name).cloned().ok_or_else(|| {
+                        Failure::Refused(format!("no plugin named {name} is on"))
+                    })?),
+                    None => None,
+                };
             let facts = st.facts(t);
-            let start = facts.start(skill).map_err(Failure::Refused)?;
+            let start = facts.start(plugin.as_ref()).map_err(Failure::Refused)?;
             let wakes = facts.asleep();
             let k = key_of(t);
             let rec = st.launches.get(&k).cloned();
             let project = st.project(&t.project).cloned();
-            if let Some(why) = skill.and_then(|skill| st.lacks(t, skill)) {
+            if let Some(why) = plugin.as_ref().and_then(|plugin| st.lacks(t, plugin)) {
                 return Err(Failure::Refused(why));
             }
             match start {
@@ -498,7 +527,7 @@ impl Board {
                 Start::Resume => drop(st.resuming.insert(k.clone())),
                 Start::Launch => drop(st.launching.insert(k.clone())),
             }
-            Ok::<_, Failure>((start, wakes, k, rec, project))
+            Ok::<_, Failure>((start, wakes, k, rec, project, plugin))
         })?;
         let deadline = Deadline::after(LAUNCH_TIMEOUT);
         let ran = match (start, rec, project) {
@@ -508,8 +537,8 @@ impl Board {
                 .resume(deadline, &p, id)
                 .map_err(failed("resume", id))
                 .and_then(|rec| if wakes { self.focus(&rec) } else { Ok(()) }),
-            (Start::Launch, _, Some(p)) => match skill {
-                Some(skill) => self.launcher.launch_with(deadline, &p, id, skill),
+            (Start::Launch, _, Some(p)) => match &plugin {
+                Some(plugin) => self.launcher.launch_with(deadline, &p, id, plugin),
                 None => self.launcher.launch(deadline, &p, id),
             }
             .map(drop)

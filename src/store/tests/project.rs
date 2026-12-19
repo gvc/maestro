@@ -377,6 +377,66 @@ projects:
     assert_eq!(names, ["app", "beta", "zeta"]);
 }
 
+/// The edits find the projects among the other keys, and leave `plugins:` as it is.
+#[test]
+fn the_edits_keep_the_plugins() {
+    let ps = project_store();
+    let s = &ps.s;
+    let before = "plugins:   # off
+  junji:
+    enabled: false
+projects:
+  beta:
+    repo: /src/beta
+
+# the plugins of the user
+";
+    write_config(s, before, 0o644);
+    let edit = ProjectEdit {
+        model: Some("sonnet".into()),
+        ..ProjectEdit::default()
+    };
+    let cfg = s.edit_project("beta", edit).unwrap();
+    let edited = before.replace("/src/beta\n", "/src/beta\n    model: sonnet\n");
+    assert_eq!(read_config(s), edited);
+    assert!(!cfg.plugins["junji"].enabled);
+
+    let cfg = s.add_project(app("~/code/app")).unwrap();
+    assert_eq!(
+        read_config(s),
+        edited.clone() + "  app:\n    repo: ~/code/app\n    prefix: APP\n"
+    );
+    assert!(!cfg.plugins["junji"].enabled);
+
+    // With plugins after the projects, a new project goes right after the projects.
+    let before = "projects:
+  beta:
+    repo: /src/beta
+    model: haiku
+
+# turned off
+plugins:
+  junji:
+    enabled: false
+";
+    write_config(s, before, 0o644);
+    let cfg = s.add_project(app("~/code/app")).unwrap();
+    let want = before.replace(
+        "model: haiku\n",
+        "model: haiku\n  app:\n    repo: ~/code/app\n    prefix: APP\n",
+    );
+    assert_eq!(read_config(s), want);
+    assert_eq!(cfg.projects.len(), 2);
+    assert!(!cfg.plugins["junji"].enabled);
+    let edit = ProjectEdit {
+        archived: Some(true),
+        ..ProjectEdit::default()
+    };
+    s.edit_project("app", edit).unwrap();
+    let archived = want.replace("prefix: APP\n", "prefix: APP\n    archived: true\n");
+    assert_eq!(read_config(s), archived);
+}
+
 #[test]
 fn edit_project_archives_and_restores() {
     let ps = project_store();

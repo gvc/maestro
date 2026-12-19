@@ -9,7 +9,8 @@ use crate::error::ErrorKind;
 use crate::gh;
 use crate::launch::git::{branch_key, same_path};
 use crate::launch::name::MAX_TAB_TITLE;
-use crate::launch::{Skill, branch_name, grill_rules, junji_rules, prompt, tab_label};
+use crate::launch::{branch_name, prompt, tab_label};
+use crate::plugin::Plugins;
 use crate::store::{self, Launch, RexPane};
 use crate::testkit::Gh;
 
@@ -616,16 +617,15 @@ fn test_grill_puts_the_grilling_rules_after_the_prompt() {
         "Keep ?next= on redirect.",
         Status::Backlog,
     );
-    let grill = || {
-        e.launcher
-            .launch_with(CTX, &e.project, &task.id, Skill::Grilling)
-    };
+    let plugins = Plugins::builtin();
+    let grilling = plugins.get("grilling").unwrap();
+    let grill = || e.launcher.launch_with(CTX, &e.project, &task.id, grilling);
     let rec = grill().unwrap();
     let runs = e.claude.runs();
     assert_eq!(runs.len(), 1);
     let task = e.store.get(&task.id).unwrap();
     let got = runs[0].args.last().unwrap();
-    let want = prompt(&task, &rec.branch, MAESTRO_BIN) + &grill_rules(&task.id, MAESTRO_BIN);
+    let want = prompt(&task, &rec.branch, MAESTRO_BIN) + &grilling.rules(&task.id, MAESTRO_BIN);
     assert_eq!(*got, want);
     assert_eq!(e.status(&task.id), Status::InProgress);
     let err = grill().unwrap_err();
@@ -647,6 +647,8 @@ fn test_launch_has_no_grilling_rules() {
 // go: internal/launch TestGrillRules
 #[test]
 fn test_grill_rules() {
+    let plugins = Plugins::builtin();
+    let grill_rules = |id: &str, maestro: &str| plugins.get("grilling").unwrap().rules(id, maestro);
     let got = grill_rules("MAE-12", "/opt/maestro tools/maestro");
     assert!(
         got.starts_with("\nGrilling rules: before you build, grill the user"),
@@ -678,21 +680,27 @@ fn test_grill_rules() {
 fn junji_rules_come_after_the_prompt() {
     let e = Env::new();
     let task = e.task("Port the store", "Keep the files.", Status::Todo);
+    let plugins = Plugins::builtin();
+    let junji = plugins.get("junji").unwrap();
     let rec = e
         .launcher
-        .launch_with(CTX, &e.project, &task.id, Skill::Junji)
+        .launch_with(CTX, &e.project, &task.id, junji)
         .unwrap();
     let runs = e.claude.runs();
     assert_eq!(runs.len(), 1);
     let task = e.store.get(&task.id).unwrap();
-    let want = prompt(&task, &rec.branch, MAESTRO_BIN) + &junji_rules(&task.id, MAESTRO_BIN);
+    let want = prompt(&task, &rec.branch, MAESTRO_BIN) + &junji.rules(&task.id, MAESTRO_BIN);
     assert_eq!(*runs[0].args.last().unwrap(), want);
     assert_eq!(e.status(&task.id), Status::InProgress);
 }
 
 #[test]
 fn junji_rules_plan_and_stop_before_the_build() {
-    let got = junji_rules("MAE-12", "/opt/maestro tools/maestro");
+    let plugins = Plugins::builtin();
+    let got = plugins
+        .get("junji")
+        .unwrap()
+        .rules("MAE-12", "/opt/maestro tools/maestro");
     assert!(
         got.starts_with("\nJunji rules: before you build, plan this task with the junji skill."),
         "{got}"

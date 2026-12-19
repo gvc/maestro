@@ -121,6 +121,7 @@ fn test_start_reconciles_every_record() {
     }
     let cfg = Config {
         projects: vec![maestro()],
+        ..Config::default()
     };
     let mut p = start_pr(Model::new(s.clone(), cfg, "", Some(f.clone())));
 
@@ -394,6 +395,7 @@ fn test_resume_needs_a_configured_project() {
         .insert("other/OTH-1".into(), Check::default());
     let cfg = Config {
         projects: vec![maestro()],
+        ..Config::default()
     };
     let mut p = start_pr(Model::new(s.clone(), cfg, "", Some(f.clone())));
     p.press("enter");
@@ -433,6 +435,7 @@ fn test_recovery_with_git_and_rex() {
 
     let cfg = Config {
         projects: vec![p.clone()],
+        ..Config::default()
     };
     let mut m = start_pr(Model::new(s.clone(), cfg, "", Some(l)));
     assert!(row_of(&m.m, "MAE-1").contains("● working"));

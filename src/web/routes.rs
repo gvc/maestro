@@ -17,7 +17,6 @@ use tokio_stream::wrappers::WatchStream;
 
 use super::board::{Board, Failure, Outcome};
 use super::{assets, guard};
-use crate::launch::Skill;
 use crate::store::{AgentCli, Change, ChecklistItem, Look, Project, ProjectEdit, Status, TaskEdit};
 
 type Shared = State<Arc<Board>>;
@@ -240,25 +239,12 @@ async fn move_task(
 
 #[derive(Deserialize)]
 struct Start {
-    skill: Option<StartSkill>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum StartSkill {
-    Grilling,
-    Junji,
+    /// The name of the plugin to launch with.
+    plugin: Option<String>,
 }
 
 async fn start(State(board): Shared, Path(id): Path<String>, Json(how): Json<Start>) -> Response {
-    run(board, move |board| {
-        let skill = how.skill.map(|skill| match skill {
-            StartSkill::Grilling => Skill::Grilling,
-            StartSkill::Junji => Skill::Junji,
-        });
-        board.start(&id, skill)
-    })
-    .await
+    run(board, move |board| board.start(&id, how.plugin.as_deref())).await
 }
 
 #[derive(Deserialize)]

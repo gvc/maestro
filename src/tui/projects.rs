@@ -336,6 +336,7 @@ impl Model {
         // The IDs of issues have the prefix of the project.
         self.store.open_backends(&Config {
             projects: config.clone(),
+            ..Config::default()
         });
         self.config = config;
         self.stats.at = None;

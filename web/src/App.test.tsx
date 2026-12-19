@@ -74,6 +74,20 @@ test('the keys select and launch a task', async () => {
   expect(posts).toEqual([['/api/tasks/A-2/start', {}]]);
 });
 
+test('the key of a plugin launches with it, and the help lists it', async () => {
+  const plugins = { grilling: null, junji: 'no junji skill' };
+  send([aTask('A-1', { can: { start: 'launch' }, plugins })]);
+  press('J');
+  expect(screen.getByRole('status').textContent).toBe('no junji skill');
+  press('g');
+  await settle();
+  expect(posts).toEqual([['/api/tasks/A-1/start', { plugin: 'grilling' }]]);
+  press('?');
+  const help = screen.getByRole('dialog').textContent ?? '';
+  expect(help).toContain('glaunch to grill');
+  expect(help.indexOf('launch to grill')).toBeLessThan(help.indexOf('launch to plan'));
+});
+
 test('the selection stays on its task, and never moves to a new one', () => {
   send([todo('A-1'), todo('A-2'), todo('A-3')]);
   press('j');
