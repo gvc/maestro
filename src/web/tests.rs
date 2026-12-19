@@ -16,7 +16,8 @@ use super::{Options, serve};
 use crate::gh;
 use crate::launch::{Launcher, Skill};
 use crate::store::{
-    AgentState, CONFIG_FILE, Change, Launch, Look, Project, RexPane, Status, Store, Task, TaskEdit,
+    AgentCli, AgentState, CONFIG_FILE, Change, Launch, Look, Project, RexPane, Status, Store, Task,
+    TaskEdit,
 };
 use crate::testkit::{self, Claude, Gh, Rex, Tool};
 
@@ -218,7 +219,7 @@ fn the_page_leaves_out_archived_projects_and_old_done_tasks() {
     assert!(ids(&board).is_empty());
     assert_eq!(page(&board)["projects"][1]["archived"], true);
     assert_eq!(
-        refusal(board.create("notes", "More", "", &[], Status::Todo)),
+        refusal(board.create("notes", "More", "", &[], Status::Todo, None)),
         "project notes is archived"
     );
 }
@@ -468,7 +469,7 @@ fn tasks_move_between_lists_and_projects() {
     let e = Env::new();
     let board = e.board();
     let items = ["One".to_owned(), "Two".to_owned()];
-    let made = board.create("maestro", " Sort ", "All.", &items, Status::Todo);
+    let made = board.create("maestro", " Sort ", "All.", &items, Status::Todo, None);
     let id = made.unwrap();
     let t = task(&board, &id);
     assert_eq!(
@@ -491,6 +492,29 @@ fn tasks_move_between_lists_and_projects() {
     board.delete(&moved).unwrap();
     assert!(page(&board)["tasks"].as_array().unwrap().is_empty());
     assert!(matches!(board.delete(&moved), Err(Failure::NotFound(_))));
+}
+
+#[test]
+fn a_launched_task_keeps_its_agent_cli() {
+    let e = Env::new();
+    let board = e.board();
+    let t = e.launched("Fix it");
+    board.refresh();
+    let shown = task(&board, &t.id);
+    assert_eq!(shown["agentCli"], json!(null));
+    assert_eq!(shown["launch"]["agentCli"], "claude");
+    let edit = TaskEdit {
+        agent: Some(Change {
+            from: None,
+            to: Some(AgentCli::Opencode),
+        }),
+        ..TaskEdit::default()
+    };
+    assert_eq!(
+        refusal(board.edit(&t.id, &edit)),
+        format!("{} is launched: its agent keeps its CLI", t.id)
+    );
+    assert_eq!(e.store.get(&t.id).unwrap().agent, None);
 }
 
 #[test]
@@ -592,6 +616,30 @@ fn the_server_streams_the_page_and_takes_json() {
     assert_eq!(made, (200, "\"MAE-1\"".into()));
     assert!(pages.any(|p| p["tasks"][0]["id"] == "MAE-1"));
 
+    // A task with its own agent CLI, then back to the project's.
+    let body = r#"{"project": "maestro", "title": "Port", "status": "backlog", "agent": "codex"}"#;
+    assert_eq!(
+        answer(send(host, "POST", "/api/tasks", json, body)),
+        (200, "\"MAE-2\"".into())
+    );
+    assert!(pages.any(|p| {
+        let port = p["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == "MAE-2")
+            .cloned();
+        port.is_some_and(|t| t["agentCli"] == "codex") && p["projects"][0]["agentCli"] == "claude"
+    }));
+    let body = r#"{"project": "maestro", "title": "X", "status": "todo", "agent": "gemini"}"#;
+    assert_eq!(answer(send(host, "POST", "/api/tasks", json, body)).0, 422);
+    let body = r#"{"agent": {"from": "codex", "to": null}}"#;
+    assert_eq!(
+        answer(send(host, "POST", "/api/tasks/MAE-2/edit", json, body)).0,
+        200
+    );
+    assert_eq!(e.store.get("MAE-2").unwrap().agent, None);
+
     let refused = answer(send(host, "POST", "/api/tasks/MAE-1/sleep", json, "{}"));
     let why = r#"{"error":"MAE-1 is todo: only in progress tasks sleep"}"#;
     assert_eq!(refused, (409, why.into()));
@@ -613,7 +661,7 @@ fn the_server_streams_the_page_and_takes_json() {
     assert_eq!(answer(send(host, "POST", "/api/tasks", form, body)).0, 415);
     let other = "Content-Type: application/json\r\nOrigin: https://evil.example\r\n";
     assert_eq!(answer(send(host, "POST", "/api/tasks", other, body)).0, 403);
-    assert_eq!(e.store.list().0.len(), 1);
+    assert_eq!(e.store.list().0.len(), 2);
 
     assert_eq!(answer(send(host, "GET", "/", "", "")).0, 200);
     assert_eq!(answer(send(host, "GET", "/nothing", "", "")).0, 404);

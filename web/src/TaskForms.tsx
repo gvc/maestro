@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 
 import { FormModal } from './Modal';
 import { post, taskPath } from './server';
-import type { Item, Project, Task } from './types';
+import { AGENT_CLIS, cliTitle, type AgentCli, type Item, type Project, type Task } from './types';
 
 interface Fields {
   title: string;
@@ -128,6 +128,35 @@ function ChecklistField({ items, onChange }: ChecklistFieldProps) {
   );
 }
 
+interface AgentFieldProps {
+  /** The CLI of the task's project. */
+  project: AgentCli;
+  value: AgentCli;
+  onChange: (cli: AgentCli) => void;
+  /** Why the CLI cannot change, if it cannot. */
+  locked?: string;
+}
+
+/** The agent CLI of a task. The project's one says so. */
+function AgentField({ project, value, onChange, locked }: AgentFieldProps) {
+  return (
+    <label title={locked}>
+      Agent
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value as AgentCli)}
+        disabled={!!locked}
+      >
+        {AGENT_CLIS.map(({ cli, title }) => (
+          <option key={cli} value={cli}>
+            {cli === project ? `${title} (the project's)` : title}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 interface NewTaskProps {
   /** The projects that take new tasks. */
   projects: Project[];
@@ -142,10 +171,16 @@ export function NewTask({ projects, onMade, onClose, ...start }: NewTaskProps) {
   const [fields, setFields] = useState<Fields>({ title: '', description: '', checklist: [] });
   const [project, setProject] = useState(start.project || (projects[0]?.name ?? ''));
   const [status, setStatus] = useState<string>(start.status);
+  // Until the user chooses one, the CLI is the project's.
+  const [chosen, setChosen] = useState<AgentCli | null>(null);
+  const projectCli = projects.find((p) => p.name === project)?.agentCli ?? 'claude';
+  const agent = chosen ?? projectCli;
   const { title, description, checklist } = clean(fields);
   const save = async (launch: boolean) => {
     const texts = checklist.map((item) => item.text);
-    const task = { project, title, description, checklist: texts, status };
+    // The project's CLI makes no override: the task follows its project.
+    const own = agent === projectCli ? null : agent;
+    const task = { project, title, description, checklist: texts, status, agent: own };
     onMade(await post<string>('/api/tasks', task), project, status, launch);
   };
   return (
@@ -174,6 +209,7 @@ export function NewTask({ projects, onMade, onClose, ...start }: NewTaskProps) {
             <option value="backlog">Backlog</option>
           </select>
         </label>
+        <AgentField project={projectCli} value={agent} onChange={setChosen} />
       </div>
     </FormModal>
   );
@@ -182,24 +218,39 @@ export function NewTask({ projects, onMade, onClose, ...start }: NewTaskProps) {
 interface EditTaskProps {
   /** The task as it is now. Its agent may change it while the form is open. */
   task: Task;
+  /** The CLI of the task's project. */
+  projectCli: AgentCli;
   onClose: () => void;
 }
 
-export function EditTask({ task, onClose }: EditTaskProps) {
-  const [start] = useState<Fields>(task);
+/** Why the agent CLI of `task` cannot change now, if it cannot. */
+function agentLocked(task: Task): string | undefined {
+  if (task.launch) return `Its agent runs ${cliTitle(task.launch.agentCli)}.`;
+  if (task.agent === 'launching') return 'It is launching.';
+  return undefined;
+}
+
+export function EditTask({ task, projectCli, onClose }: EditTaskProps) {
+  const [start] = useState<Fields & { agentCli: AgentCli | null }>(task);
   const [mine, setMine] = useState<Fields>(task);
+  const [agent, setAgent] = useState<AgentCli>(task.agentCli ?? projectCli);
   const [over, setOver] = useState(false);
   const edit = taskEdit(start, mine, over ? task : start);
+  // The project's CLI follows the project.
+  const own = agent === projectCli ? null : agent;
+  if (own !== start.agentCli) edit.agent = { from: over ? task.agentCli : start.agentCli, to: own };
   const changed = FIELDS.filter((name) => name in edit);
   const lost = changed.filter((name) => !same(clean(start)[name], clean(task)[name]));
+  const dirty = Object.keys(edit).length > 0;
   const save = async () => {
-    if (changed.length > 0) await post(taskPath(task.id, 'edit'), edit);
+    if (dirty) await post(taskPath(task.id, 'edit'), edit);
   };
+  const locked = agentLocked(task);
   return (
     <FormModal
       title={`Edit ${task.id}`}
       save="Save"
-      dirty={changed.length > 0}
+      dirty={dirty}
       onSave={save}
       onClose={onClose}
       onError={
@@ -220,6 +271,14 @@ export function EditTask({ task, onClose }: EditTaskProps) {
       }
     >
       <TaskFields value={mine} onChange={setMine} />
+      <div className="row">
+        <AgentField
+          project={projectCli}
+          value={locked && task.launch ? task.launch.agentCli : agent}
+          onChange={setAgent}
+          locked={locked}
+        />
+      </div>
     </FormModal>
   );
 }

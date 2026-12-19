@@ -341,7 +341,13 @@ function Main({ page, online }: { page: Page; online: boolean }) {
             <Buttons {...buttons} actions={actions.filter((a) => a.key === 'm')} />
           </PrPage>
         ) : task ? (
-          <TaskDetails key={task.id} task={task} onError={setNotice} {...buttons} />
+          <TaskDetails
+            key={task.id}
+            task={task}
+            projectCli={page.projects.find((p) => p.name === task.project)?.agentCli ?? 'claude'}
+            onError={setNotice}
+            {...buttons}
+          />
         ) : chosenProject ? (
           <ProjectDetails
             key={chosenProject.name}
@@ -373,6 +379,9 @@ function Main({ page, online }: { page: Page; online: boolean }) {
       {dialog?.kind === 'editTask' && (
         <EditTask
           task={page.tasks.find((t) => t.id === dialog.task.id) ?? dialog.task}
+          projectCli={
+            page.projects.find((p) => p.name === dialog.task.project)?.agentCli ?? 'claude'
+          }
           onClose={close}
         />
       )}

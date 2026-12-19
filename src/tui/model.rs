@@ -17,7 +17,7 @@ use super::{Cmd, Launcher, Loaded, Msg, Wrote};
 use crate::error::{Error, ErrorKind};
 use crate::launch::Skill;
 use crate::rules;
-use crate::store::{Agent, Clock, Config, Launch, Project, Status, Store, Task};
+use crate::store::{Agent, AgentCli, Clock, Config, Launch, Project, Status, Store, Task};
 use crate::watch::{AgentCheck, Merge, PrState, SkillCheck};
 
 /// How often the TUI re-reads the task store.
@@ -692,6 +692,18 @@ impl Model {
     /// The configured project named `name`.
     pub(crate) fn project(&self, name: &str) -> Option<&Project> {
         self.config.iter().find(|p| p.name == name)
+    }
+
+    /// The agent CLI of task `t`: the one its agent runs, once launched, else its own or its
+    /// project's.
+    pub(crate) fn task_cli(&self, t: &Task) -> AgentCli {
+        if let Some(rec) = self.launches.get(&key_of(t)) {
+            return rec.agent;
+        }
+        match self.project(&t.project) {
+            Some(p) => t.agent_cli(p),
+            None => t.agent.unwrap_or_default(),
+        }
     }
 
     /// The non-empty groups of the current view, in view order. Inside a group, tasks keep the

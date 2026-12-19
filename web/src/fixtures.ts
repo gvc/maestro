@@ -29,6 +29,7 @@ export function aTask(id: string, change: Partial<Omit<Task, 'can'>> & { can?: P
     comments: [],
     issue: null,
     kept: false,
+    agentCli: null,
     agent: null,
     launch: null,
     cannot,
@@ -39,6 +40,7 @@ export function aTask(id: string, change: Partial<Omit<Task, 'can'>> & { can?: P
 
 export function anAgent(): Launch {
   return {
+    agentCli: 'claude',
     branch: 'dev/a',
     worktree: '/w',
     agentError: null,
@@ -54,6 +56,7 @@ export function page(tasks: Task[], look: Look = 'plain'): Page {
   const project = (name: string) => ({
     name,
     prefix: name.toUpperCase(),
+    agentCli: 'claude' as const,
     repo: `~/${name}`,
     claudeConfigDir: '',
     permissionMode: '',

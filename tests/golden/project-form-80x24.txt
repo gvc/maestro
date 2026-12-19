@@ -15,10 +15,10 @@ new project · tab field  ←/→ cursor  enter create  esc cancel
 
 
 
-
 ────────────────────────────────────────────────────────────────────────────────
 › Name         new-app
   Repo         required, e.g. ~/code/app
   Prefix       default NEW
+  Agent        Claude Code
   Claude dir   optional, e.g. ~/.claude-work
   Permissions  optional, e.g. acceptEdits

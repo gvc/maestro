@@ -1,11 +1,12 @@
 //! `config.yml`: the projects maestro knows.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::fs;
 use std::path::Path;
 
 use jiff::SignedDuration;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::Backend;
 use crate::error::{Error, ErrorKind, Result, quote};
@@ -24,6 +25,77 @@ pub(crate) const PROJECT_NAME_PATTERN: &str = "^[A-Za-z0-9][A-Za-z0-9._-]*$";
 /// The pattern a task ID prefix must match, as error messages print it.
 pub(crate) const PREFIX_PATTERN: &str = "^[A-Z][A-Z0-9]*$";
 
+/// The command line program that runs the agents of a project, or of one task: the `agent` key of
+/// an entry of `config.yml` and of a task. Its name is the name of its command.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentCli {
+    /// Claude Code.
+    #[default]
+    Claude,
+    /// OpenAI's Codex CLI.
+    Codex,
+    /// opencode.
+    Opencode,
+}
+
+impl AgentCli {
+    /// Every agent CLI, the default first.
+    pub const ALL: [AgentCli; 3] = [AgentCli::Claude, AgentCli::Codex, AgentCli::Opencode];
+
+    /// The name of the CLI, as `config.yml` and a task write it. It is the name of its command too.
+    pub fn name(self) -> &'static str {
+        match self {
+            AgentCli::Claude => "claude",
+            AgentCli::Codex => "codex",
+            AgentCli::Opencode => "opencode",
+        }
+    }
+
+    /// The name of the program, for messages.
+    pub fn title(self) -> &'static str {
+        match self {
+            AgentCli::Claude => "Claude Code",
+            AgentCli::Codex => "Codex",
+            AgentCli::Opencode => "opencode",
+        }
+    }
+
+    /// Returns the CLI named `name`.
+    pub fn parse(name: &str) -> Result<AgentCli> {
+        AgentCli::ALL
+            .into_iter()
+            .find(|cli| cli.name() == name)
+            .ok_or_else(|| {
+                Error::other(format!(
+                    "unknown agent {}: want {}",
+                    quote(name),
+                    AgentCli::choices()
+                ))
+            })
+    }
+
+    /// The names of the CLIs, as "claude, codex or opencode".
+    pub fn choices() -> String {
+        let names = AgentCli::ALL.map(AgentCli::name);
+        let (last, rest) = names.split_last().unwrap_or((&"", &[]));
+        format!("{} or {last}", rest.join(", "))
+    }
+
+    /// Reports whether this is the CLI of a project that names none.
+    pub fn is_default(&self) -> bool {
+        *self == AgentCli::default()
+    }
+}
+
+impl fmt::Display for AgentCli {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 /// One entry of `config.yml`. A key set to null reads as unset, as in Go.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -37,14 +109,18 @@ pub struct Project {
     /// Starts every task ID of the project, as in MAE-12.
     #[serde(deserialize_with = "or_zero")]
     pub prefix: String,
+    /// The CLI that runs the agents of the project's tasks, unless a task names another.
+    #[serde(deserialize_with = "or_zero")]
+    pub agent: AgentCli,
     /// The `CLAUDE_CONFIG_DIR` given to the project's agents. Empty means the agent inherits the
     /// environment unchanged.
     #[serde(deserialize_with = "or_zero")]
     pub claude_config_dir: String,
-    /// Passed to Claude Code as `--permission-mode` when set.
+    /// Passed to Claude Code as `--permission-mode` when set. Only Claude Code agents get it.
     #[serde(deserialize_with = "or_zero")]
     pub permission_mode: String,
-    /// Passed to Claude Code as `--model`. Empty means the launcher's default, opus.
+    /// The model of the agents that run the project's own CLI, [`Project::agent`]. Empty means the
+    /// CLI's default: for Claude Code, the launcher's, opus.
     #[serde(deserialize_with = "or_zero")]
     pub model: String,
     /// How many days a done task stays in the Done view. Zero means [`DEFAULT_KEEP_DONE_DAYS`].

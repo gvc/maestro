@@ -6,7 +6,7 @@ use super::*;
 use crate::error::ErrorKind;
 use crate::store::backend::{Change, TaskEdit};
 use crate::store::memory::{MemoryProjects, MemoryTasks};
-use crate::store::{ChecklistItem, Launch, ProjectEdit, Status, Task};
+use crate::store::{AgentCli, ChecklistItem, Launch, ProjectEdit, Status, Task};
 
 fn workbench_project() -> Project {
     Project {
@@ -262,6 +262,79 @@ fn a_todo_or_backlog_task_is_deleted() {
 }
 
 #[test]
+fn a_task_overrides_the_agent_of_its_project() {
+    on_each_task_backend(|s| {
+        let p = maestro_project();
+        let follows = s
+            .create_with(&p, "Follows", "", Status::Todo, Some(AgentCli::Claude))
+            .unwrap();
+        assert_eq!(
+            (follows.agent, follows.agent_cli(&p)),
+            (None, AgentCli::Claude)
+        );
+        let own = s
+            .create_with(&p, "Own", "", Status::Todo, Some(AgentCli::Codex))
+            .unwrap();
+        assert_eq!(own.agent, Some(AgentCli::Codex));
+        assert_eq!(s.get(&own.id).unwrap().agent, Some(AgentCli::Codex));
+        let mut codex_project = p.clone();
+        codex_project.agent = AgentCli::Codex;
+        assert_eq!(follows.agent_cli(&codex_project), AgentCli::Codex);
+        assert_eq!(own.agent_cli(&codex_project), AgentCli::Codex);
+
+        let change = |from, to| TaskEdit {
+            agent: Some(Change { from, to }),
+            ..TaskEdit::default()
+        };
+        s.edit_task(
+            &own.id,
+            &change(Some(AgentCli::Codex), Some(AgentCli::Opencode)),
+        )
+        .unwrap();
+        assert_eq!(s.get(&own.id).unwrap().agent, Some(AgentCli::Opencode));
+        // Someone else changed it since: the edit fails.
+        let err = s
+            .edit_task(&own.id, &change(Some(AgentCli::Codex), None))
+            .unwrap_err();
+        assert!(err.to_string().contains("agent"), "{err}");
+        s.edit_task(&own.id, &change(Some(AgentCli::Opencode), None))
+            .unwrap();
+        let back = s.get(&own.id).unwrap();
+        assert_eq!(back.agent, None);
+        // The text stays as it was.
+        assert_eq!(
+            (back.title.as_str(), back.description.as_str()),
+            ("Own", "")
+        );
+
+        // A launched task keeps its CLI, and its other fields still change.
+        s.create_launch(&Launch {
+            project: "maestro".into(),
+            id: follows.id.clone(),
+            ..Launch::default()
+        })
+        .unwrap();
+        let err = s
+            .edit_task(&follows.id, &change(None, Some(AgentCli::Codex)))
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Launched, "{err}");
+        let retitle = TaskEdit {
+            title: Some(Change {
+                from: "Follows".into(),
+                to: "Renamed".into(),
+            }),
+            agent: Some(Change {
+                from: None,
+                to: None,
+            }),
+            ..TaskEdit::default()
+        };
+        s.edit_task(&follows.id, &retitle).unwrap();
+        assert_eq!(s.get(&follows.id).unwrap().title, "Renamed");
+    });
+}
+
+#[test]
 fn each_project_has_its_own_back_end() {
     let (_home, mut s) = new_test_store();
     new_task(&s, "In a file");
@@ -308,7 +381,14 @@ impl TaskBackend for Broken {
     fn get(&self, _: &str, _: &str) -> Result<Task> {
         unreachable!()
     }
-    fn create(&self, _: &Project, _: &str, _: &str, _: &Status) -> Result<Task> {
+    fn create(
+        &self,
+        _: &Project,
+        _: &str,
+        _: &str,
+        _: &Status,
+        _: Option<AgentCli>,
+    ) -> Result<Task> {
         unreachable!()
     }
     fn set_status(&self, _: &str, _: &str, _: &Status) -> Result<()> {

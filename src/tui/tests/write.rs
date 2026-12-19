@@ -115,7 +115,7 @@ fn test_hints_list_the_keys_of_the_selected_task() {
         dialog(&m, "Create"),
         ["Create enter", "Create and launch ctrl+enter", "Cancel esc"]
     );
-    press(&mut m, &["shift+tab"]);
+    press(&mut m, &["shift+tab", "shift+tab"]);
     assert_eq!(
         dialog(&m, "New backlog task"),
         [
@@ -151,7 +151,10 @@ fn test_create_task_from_form() {
         field(&m, "Project"),
         [row("  MAE maestro  QUI quiet  WOR workbench")]
     );
-    press(&mut m, &["right", "tab"]); // project quiet, then the title
+    press(&mut m, &["right", "tab"]); // project quiet, then the agent
+    assert_eq!(field(&m, "Agent"), [row("Claude Code  Codex  opencode")]);
+    press(&mut m, &["tab"]); // around to the title
+    assert_eq!(field(&m, "Agent"), [" Claude Code · the project's"]);
     assert_eq!(field(&m, "Title"), [row("Add a create form")]);
     assert_eq!(field(&m, "Description")[0], " One line about it.");
     assert_eq!(field(&m, "Project"), [" QUI quiet"]);
@@ -209,7 +212,7 @@ fn test_form_preselects_project() {
 
     // Change the project in the form: the filter follows the new task.
     type_text(&mut m, "Elsewhere");
-    press(&mut m, &["shift+tab", "left"]); // maestro
+    press(&mut m, &["shift+tab", "shift+tab", "left"]); // maestro
     press_run(&mut m, "enter");
     assert_eq!(m.filter, "maestro");
     assert!(selected_line(&m).contains("Elsewhere"));
@@ -276,8 +279,8 @@ fn test_form_takes_list_keys_as_text() {
 fn test_form_focus_and_editing() {
     let (_dir, s, cfg) = fixture();
     let mut m = open(&s, &cfg, 80, 24);
-    press(&mut m, &["n", "shift+tab"]);
-    assert_eq!(m.form.focus, TASK_PROJECT, "shift+tab from title");
+    press(&mut m, &["n", "shift+tab", "shift+tab"]);
+    assert_eq!(m.form.focus, TASK_PROJECT, "shift+tab twice from title");
     press(&mut m, &["up", "up", "down"]);
     assert_eq!(m.form.focus, TASK_DESCRIPTION);
     press(&mut m, &["down"]);
@@ -285,7 +288,7 @@ fn test_form_focus_and_editing() {
     press(&mut m, &["backspace", "backspace", "backspace"]);
     assert_eq!(m.form.inputs[TASK_PROJECT].value, "");
     assert_eq!(m.form.project, Some(0), "after clearing the filter");
-    press(&mut m, &["down"]);
+    press(&mut m, &["down", "down"]); // past the agent, around to the title
     type_text(&mut m, "café👍🏽");
     press(&mut m, &["backspace"]);
     assert_eq!(title(&m), "café");
@@ -294,7 +297,7 @@ fn test_form_focus_and_editing() {
     assert_eq!(description(&m), "");
     press(&mut m, &["left", "alt+left"]); // on a text field: the cursor moves, not the project
     assert_eq!(m.form.project, Some(0));
-    press(&mut m, &["up", "alt+right", "alt+left"]);
+    press(&mut m, &["up", "up", "alt+right", "alt+left"]);
     assert_eq!(m.form.project, Some(0), "alt+arrows on the project field");
 }
 
@@ -355,7 +358,7 @@ fn test_form_jumps_and_deletes_words() {
         field_cursor_is(&m, "Title", cursor, 0);
     }
 
-    press(&mut m, &["shift+tab"]);
+    press(&mut m, &["shift+tab", "shift+tab"]);
     type_text(&mut m, "test");
     assert_eq!(chosen(&m), "maestro-test");
     press(&mut m, &["ctrl+a"]); // on the project field: the cursor moves, not the project
@@ -371,7 +374,7 @@ fn test_form_jumps_and_deletes_words() {
 fn test_form_wraps_long_fields() {
     let (_dir, s, cfg) = fixture();
     const CELLS: u16 = 40; // 31 columns of text
-    let mut m = open(&s, &cfg, CELLS, 12); // 4 lines for the title and the description
+    let mut m = open(&s, &cfg, CELLS, 14); // 4 lines for the title and the description
     press(&mut m, &["n"]);
     type_text(&mut m, "alpha bravo charlie delta echo foxtrot golf");
     let row = |text: &str| format!("▌{text:<32}▐");
@@ -393,7 +396,7 @@ fn test_form_wraps_long_fields() {
     let lines = field(&m, "Description");
     assert_eq!(lines.len(), 3, "{lines:?}");
     field_cursor_is(&m, "Description", 20, 2);
-    check_widths(&m, CELLS.into(), 12);
+    check_widths(&m, CELLS.into(), 14);
 }
 
 // go: internal/tui TestFormWrapsAt80Columns
@@ -417,21 +420,21 @@ fn test_form_wraps_at_80_columns() {
 #[test]
 fn test_form_long_field_scrolls() {
     let (_dir, s, cfg) = fixture();
-    let mut m = open(&s, &cfg, 40, 24); // 31 columns of text, 9 lines for the description
+    let mut m = open(&s, &cfg, 40, 24); // 31 columns of text, 6 lines for the description
     press(&mut m, &["n", "tab"]);
     for i in 0..13 {
         type_text(&mut m, &format!("line {i:02} of this longer text ")); // 28 columns: one line each
     }
     let row = |text: &str| format!("▌{text:<32}▐");
     let lines = field(&m, "Description");
-    assert_eq!(lines.len(), 9);
-    assert_eq!(lines[0], row("…line 04 of this longer text"));
-    assert_eq!(lines[8], row("line 12 of this longer text"));
-    field_cursor_is(&m, "Description", 28, 8);
+    assert_eq!(lines.len(), 6);
+    assert_eq!(lines[0], row("…line 07 of this longer text"));
+    assert_eq!(lines[5], row("line 12 of this longer text"));
+    field_cursor_is(&m, "Description", 28, 5);
     press(&mut m, &["alt+left"; 60]); // to the start of line 03, six words a line
     let lines = field(&m, "Description");
     assert_eq!(lines[0], row("…line 03 of this longer text"));
-    assert_eq!(lines[8], row("line 11 of this longer text…"));
+    assert_eq!(lines[5], row("line 08 of this longer text…"));
     field_cursor_is(&m, "Description", 1, 0);
     check_widths(&m, 40, 24);
 }
@@ -452,7 +455,7 @@ fn test_form_cursor() {
     field_cursor_is(&m, "Project", 2, 0);
     press(&mut m, &["esc", "N"]);
     type_text(&mut m, "abc");
-    cursor_is(&m, 3, 19);
+    cursor_is(&m, 3, 18);
 }
 
 // go: internal/tui TestFormLongTitleShowsItsEnd
@@ -460,10 +463,10 @@ fn test_form_cursor() {
 fn test_form_long_title_shows_its_end() {
     let (_dir, s, cfg) = fixture();
     for cells in [80, 24] {
-        let mut m = open(&s, &cfg, cells, 12);
+        let mut m = open(&s, &cfg, cells, 14);
         press(&mut m, &["n"]);
         type_text(&mut m, &("abcdefghij".repeat(10) + "END"));
-        check_widths(&m, cells.into(), 12);
+        check_widths(&m, cells.into(), 14);
         let lines = field(&m, "Title");
         let last = lines.last().unwrap().trim_matches(['▌', '▐', ' ']);
         assert!(last.ends_with("END"), "width {cells}: {lines:?}");

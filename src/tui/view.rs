@@ -10,7 +10,8 @@ use super::actions::Question;
 use super::anim::Target;
 use super::cyber::{DETAIL_GAUGE_WIDTH, progress};
 use super::form::{
-    EDIT_PREFIX, FORM_LABEL_WIDTH, FORM_VALUE_COL, Kind, PROJECT_NAME, PROJECT_PREFIX, field_width,
+    EDIT_CLAUDE_DIR, EDIT_MODEL, EDIT_PERMISSIONS, EDIT_PREFIX, FORM_LABEL_WIDTH, FORM_VALUE_COL,
+    Kind, PROJECT_CLAUDE_DIR, PROJECT_NAME, PROJECT_PERMISSIONS, PROJECT_PREFIX, field_width,
 };
 use super::model::{DETAIL_ROWS, ListLine, Model, VIEWS, View, key_of};
 use super::text::{ELLIPSIS, clean, first_line, fit, line_width, span, truncate_line, width};
@@ -18,7 +19,7 @@ use super::theme::{Look, Theme, pr_look, status_look};
 use crate::gh;
 use crate::launch::Skill;
 use crate::rules::{Delete, launchable};
-use crate::store::{Project, Status, Task, default_prefix};
+use crate::store::{AgentCli, Project, Status, Task, default_prefix};
 
 // The column widths of a task row. The title takes the rest of the line.
 pub(super) const MARKER_WIDTH: usize = 2;
@@ -212,6 +213,12 @@ impl Model {
                 lines.push(Line::from_iter(label.into_iter().chain(value)));
                 continue;
             }
+            if field.agent {
+                // No cursor: the field has no text to edit.
+                let value = self.agent_value(focused, room);
+                lines.push(Line::from_iter(label.into_iter().chain(value)));
+                continue;
+            }
             let input = &form.inputs[i];
             let (shown, x, y, _) = input.boxed(field_width(field, room), rows[i]);
             if focused {
@@ -235,7 +242,8 @@ impl Model {
     }
 
     /// The muted text of empty field `i`. The prefix of a project shows the default it gets from
-    /// the name.
+    /// the name. The fields that only Claude Code reads say so when the project runs another CLI,
+    /// and the model says whose default it gets.
     pub(super) fn placeholder(&self, i: usize) -> String {
         let form = &self.form;
         let name = match form.kind {
@@ -247,7 +255,39 @@ impl Model {
         if !prefix.is_empty() {
             return format!("default {prefix}");
         }
+        let agent = form.agent().unwrap_or_default();
+        let claude_only = match form.kind {
+            Kind::Project => [PROJECT_CLAUDE_DIR, PROJECT_PERMISSIONS].contains(&i),
+            Kind::EditProject => [EDIT_CLAUDE_DIR, EDIT_PERMISSIONS].contains(&i),
+            _ => false,
+        };
+        if claude_only && agent != AgentCli::Claude {
+            return format!("unused: {} reads it", AgentCli::Claude.title());
+        }
+        if form.kind == Kind::EditProject && i == EDIT_MODEL && agent != AgentCli::Claude {
+            return format!("optional, default {}'s", agent.title());
+        }
         form.kind.fields()[i].placeholder.into()
+    }
+
+    /// The value of the agent CLI field of the form. Focused, it shows every CLI with the choice in
+    /// the accent color. Otherwise it shows the choice alone, and in the task form whether it is
+    /// the project's.
+    pub(super) fn agent_value(&self, focused: bool, cells: usize) -> Vec<Span<'static>> {
+        let th = &self.theme;
+        let form = &self.form;
+        let chosen = form.agent().unwrap_or_default();
+        if focused {
+            let titles: Vec<String> = AgentCli::ALL.iter().map(|c| c.title().into()).collect();
+            let active = AgentCli::ALL.iter().position(|c| *c == chosen).unwrap_or(0);
+            return th.choices(&titles, active, cells);
+        }
+        let mut value = vec![span(chosen.title(), th.accent)];
+        let project = form.project.and_then(|i| self.config.get(i));
+        if form.kind == Kind::Task && project.is_some_and(|p| p.agent == chosen) {
+            value.push(span(" · the project's", th.muted));
+        }
+        value
     }
 
     /// The value of project field `i` of the form in `cells` cells. Focused, it shows the filter
@@ -377,6 +417,8 @@ impl Model {
         }
         if self.form.field().picker {
             keys.extend(["type filter", "←/→ project"]);
+        } else if self.form.field().agent {
+            keys.push("←/→ agent");
         } else {
             keys.push("←/→ cursor");
         }
@@ -629,6 +671,11 @@ impl Model {
         }
         meta.push(sep.clone());
         meta.push(span(clean(&t.project), th.muted));
+        // Claude Code goes without saying.
+        let cli = self.task_cli(t);
+        if cli != AgentCli::Claude {
+            meta.extend([sep.clone(), span(cli.title(), th.muted)]);
+        }
         let agent = self.agent_shown(&key_of(t));
         if !agent.glyph.is_empty() {
             meta.push(sep.clone());

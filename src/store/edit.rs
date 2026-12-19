@@ -33,7 +33,29 @@ pub(crate) fn set_time(raw: &[u8], key: &str, t: &ZonedDateTime) -> Result<Vec<u
 fn set_scalar(raw: &[u8], key: &str, scalar: &str) -> Result<Vec<u8>> {
     let (fm_start, fm_end, _) = split_front_matter(raw)?;
     let new_line = format!("{key}: {scalar}\n");
+    let (start, end) = key_span(raw, fm_start, fm_end, key).unwrap_or((fm_end, fm_end));
+    let mut out = Vec::with_capacity(raw.len() + new_line.len());
+    out.extend_from_slice(&raw[..start]);
+    out.extend_from_slice(new_line.as_bytes());
+    out.extend_from_slice(&raw[end..]);
+    Ok(out)
+}
 
+/// Takes a top-level front matter key out: its line and its indented continuation lines. Every
+/// other byte of `raw` is kept, and `raw` without the key comes back as it is.
+pub(crate) fn remove_field(raw: &[u8], key: &str) -> Result<Vec<u8>> {
+    let (fm_start, fm_end, _) = split_front_matter(raw)?;
+    let Some((start, end)) = key_span(raw, fm_start, fm_end, key) else {
+        return Ok(raw.to_vec());
+    };
+    let mut out = raw[..start].to_vec();
+    out.extend_from_slice(&raw[end..]);
+    Ok(out)
+}
+
+/// Returns the bytes of the line of top-level key `key` in the front matter between `fm_start` and
+/// `fm_end`, with its indented continuation lines. `None` when the key is absent.
+fn key_span(raw: &[u8], fm_start: usize, fm_end: usize, key: &str) -> Option<(usize, usize)> {
     let mut span: Option<(usize, usize)> = None;
     let mut off = fm_start;
     while off < fm_end {
@@ -59,12 +81,7 @@ fn set_scalar(raw: &[u8], key: &str, scalar: &str) -> Result<Vec<u8>> {
         }
         off = next;
     }
-    let (start, end) = span.unwrap_or((fm_end, fm_end));
-    let mut out = Vec::with_capacity(raw.len() + new_line.len());
-    out.extend_from_slice(&raw[..start]);
-    out.extend_from_slice(new_line.as_bytes());
-    out.extend_from_slice(&raw[end..]);
-    Ok(out)
+    span
 }
 
 /// Appends a comment, dated `t`, at the end of `raw`. It adds the "## Comments" heading first

@@ -3,7 +3,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import type { Action } from './actions';
 import { AgentState, Gauge } from './List';
 import { post, taskPath } from './server';
-import type { Project, Task } from './types';
+import { cliTitle, type AgentCli, type Project, type Task } from './types';
 import { PR_GLYPHS, STATUS_GLYPHS, statusWord } from './views';
 
 /** Tells the user why an action failed. */
@@ -45,12 +45,16 @@ export function Caption({ children }: { children: ReactNode }) {
 
 interface TaskDetailsProps extends ButtonsProps {
   task: Task;
+  /** The CLI of the task's project. */
+  projectCli: AgentCli;
   onError: Report;
 }
 
-export function TaskDetails({ task, onError, ...buttons }: TaskDetailsProps) {
+export function TaskDetails({ task, projectCli, onError, ...buttons }: TaskDetailsProps) {
   const { issue, checklist, comments } = task;
   const ticked = checklist.filter((item) => item.done).length;
+  // The CLI that its agent runs, else the one it would run. Claude Code goes without saying.
+  const cli = task.launch?.agentCli ?? task.agentCli ?? projectCli;
   return (
     <article className="details" aria-label={task.id}>
       <Caption>{task.id}</Caption>
@@ -58,6 +62,7 @@ export function TaskDetails({ task, onError, ...buttons }: TaskDetailsProps) {
         <p className="meta">
           <span className="id">{task.id}</span>
           <span>{task.project}</span>
+          {cli !== 'claude' && <span>{cliTitle(cli)}</span>}
           <span>
             {STATUS_GLYPHS[task.status] ?? '?'} {statusWord(task.status)}
           </span>
@@ -252,6 +257,7 @@ export function ProjectDetails({ project: p, onEdit, onArchive }: ProjectDetails
   const rows: [string, ReactNode][] = [
     ['Repo', <code>{p.repo}</code>],
     ['Prefix', <code>{p.prefix}</code>],
+    ['Agent', cliTitle(p.agentCli)],
     ['Claude dir', p.claudeConfigDir ? <code>{p.claudeConfigDir}</code> : 'default'],
     ['Permissions', p.permissionMode || 'default'],
     ['Model', p.model || 'default'],

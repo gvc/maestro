@@ -102,6 +102,7 @@ fn test_payload_from_json() {
         session_id: "abc123".into(),
         event: "Notification".into(),
         notification_type: "idle_prompt".into(),
+        cwd: "/r/maestro".into(),
         ..Payload::default()
     };
     assert_eq!(p, want);

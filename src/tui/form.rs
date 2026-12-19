@@ -1,5 +1,8 @@
 //! The forms: new task, new project, edit a project, move a task, filter by project. The new-task
 //! form is a [dialog](super::dialog) over the page. The others replace the detail area.
+//!
+//! The task and project forms choose the agent CLI. A new task's follows its project until the
+//! user chooses another.
 
 use super::fuzzy::match_projects;
 use super::input::{Input, graphemes, wrap};
@@ -9,7 +12,7 @@ use super::text::clean;
 use super::{Cmd, Msg, Wrote};
 use crate::error::quote;
 use crate::rules::takes;
-use crate::store::{Project, Status};
+use crate::store::{AgentCli, Project, Status};
 
 /// Which form is open.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,6 +38,9 @@ pub(crate) struct Field {
     /// The project field of the task, move and filter forms. Its text filters the projects, and
     /// ←/→ choose among the matches.
     pub picker: bool,
+    /// The agent CLI field of the task and project forms. Its text is the name of a CLI, which
+    /// ←/→ change; typing does not.
+    pub agent: bool,
 }
 
 const fn text_field(label: &'static str, placeholder: &'static str) -> Field {
@@ -42,6 +48,7 @@ const fn text_field(label: &'static str, placeholder: &'static str) -> Field {
         label,
         placeholder,
         picker: false,
+        agent: false,
     }
 }
 
@@ -50,6 +57,16 @@ const fn picker_field(label: &'static str) -> Field {
         label,
         placeholder: "",
         picker: true,
+        agent: false,
+    }
+}
+
+const fn agent_field() -> Field {
+    Field {
+        label: "Agent",
+        placeholder: "",
+        picker: false,
+        agent: true,
     }
 }
 
@@ -62,34 +79,40 @@ pub(crate) const TASK_PROJECT: usize = 2;
 pub(crate) const PROJECT_NAME: usize = 0;
 pub(crate) const PROJECT_REPO: usize = 1;
 pub(crate) const PROJECT_PREFIX: usize = 2;
-pub(crate) const PROJECT_CLAUDE_DIR: usize = 3;
-pub(crate) const PROJECT_PERMISSIONS: usize = 4;
+pub(crate) const PROJECT_CLAUDE_DIR: usize = 4;
+pub(crate) const PROJECT_PERMISSIONS: usize = 5;
 
-/// The prefix in the edit form. `Model::open_edit_form` has the order of its fields.
+// Fields of the edit form. `Model::open_edit_form` has the order of its fields.
 pub(crate) const EDIT_PREFIX: usize = 1;
+pub(crate) const EDIT_CLAUDE_DIR: usize = 3;
+pub(crate) const EDIT_PERMISSIONS: usize = 4;
+pub(crate) const EDIT_MODEL: usize = 5;
 
 /// The one field of the move form, and of the filter form.
 const ONLY_FIELD: usize = 0;
 
-static TASK_FIELDS: [Field; 3] = [
+static TASK_FIELDS: [Field; 4] = [
     text_field("Title", "required"),
     text_field("Description", "optional"),
     picker_field("Project"),
+    agent_field(),
 ];
 
 // The prefix placeholder shows the default prefix once a name is typed.
-static PROJECT_FIELDS: [Field; 5] = [
+static PROJECT_FIELDS: [Field; 6] = [
     text_field("Name", "required"),
     text_field("Repo", "required, e.g. ~/code/app"),
     text_field("Prefix", "optional"),
+    agent_field(),
     text_field("Claude dir", "optional, e.g. ~/.claude-work"),
     text_field("Permissions", "optional, e.g. acceptEdits"),
 ];
 
 // The name is not here: it cannot change.
-static EDIT_FIELDS: [Field; 6] = [
+static EDIT_FIELDS: [Field; 7] = [
     text_field("Repo", "required, e.g. ~/code/app"),
     text_field("Prefix", "optional"),
+    agent_field(),
     text_field("Claude dir", "optional, e.g. ~/.claude-work"),
     text_field("Permissions", "optional, e.g. acceptEdits"),
     text_field("Model", "optional, default opus"),
@@ -143,17 +166,23 @@ pub(crate) struct Form {
     pub options: Vec<Project>,
     /// Filter form only: the project filter to restore on esc.
     pub before: String,
+    /// Task form only: whether the user chose the agent CLI. Until then, it is the project's.
+    pub agent_chosen: bool,
 }
 
 impl Form {
+    /// Returns a form of `kind` with no text, whose project is `project`. Its agent CLI, if it has
+    /// that field, is the default one.
     pub fn new(kind: Kind, project: Option<usize>) -> Form {
-        Form {
+        let mut form = Form {
             kind,
             inputs: vec![Input::default(); kind.fields().len()],
             project,
             unfiltered: project,
             ..Form::default()
-        }
+        };
+        form.set_agent(AgentCli::default());
+        form
     }
 
     pub fn open(&self) -> bool {
@@ -178,6 +207,36 @@ impl Form {
     /// The text of field `i`, trimmed.
     pub fn value(&self, i: usize) -> &str {
         self.inputs[i].value.trim()
+    }
+
+    /// The index of the agent CLI field, when the form has one.
+    fn agent_field(&self) -> Option<usize> {
+        self.kind.fields().iter().position(|f| f.agent)
+    }
+
+    /// The agent CLI of the form, when it has that field.
+    pub fn agent(&self) -> Option<AgentCli> {
+        let i = self.agent_field()?;
+        AgentCli::parse(self.value(i)).ok()
+    }
+
+    /// Makes `cli` the agent CLI of the form, when it has that field.
+    pub fn set_agent(&mut self, cli: AgentCli) {
+        if let Some(i) = self.agent_field() {
+            self.inputs[i] = Input {
+                value: cli.name().into(),
+                ..Input::default()
+            };
+        }
+    }
+
+    /// Moves the agent CLI of the form by `delta` among the CLIs, wrapping around.
+    fn cycle_agent(&mut self, delta: isize) {
+        let at = self.agent().unwrap_or_default();
+        let i = AgentCli::ALL.iter().position(|c| *c == at).unwrap_or(0) as isize;
+        let next = (i + delta).rem_euclid(AgentCli::ALL.len() as isize) as usize;
+        self.set_agent(AgentCli::ALL[next]);
+        self.agent_chosen = true;
     }
 
     /// Moves the focus by `delta`, wrapping around.
@@ -274,12 +333,17 @@ impl Model {
             "tab" | "down" => self.form.move_focus(1),
             "shift+tab" | "up" => self.form.move_focus(-1),
             "left" | "right" => {
+                let delta = if name == "left" { -1 } else { 1 };
                 if self.form.field().picker {
-                    self.cycle_project(if name == "left" { -1 } else { 1 });
+                    self.cycle_project(delta);
+                } else if self.form.field().agent {
+                    self.form.cycle_agent(delta);
                 } else {
                     self.form.move_cursor(name);
                 }
             }
+            // The agent field has no text to edit.
+            _ if self.form.field().agent => {}
             "alt+left" | "alt+right" | "alt+b" | "alt+f" | "ctrl+a" | "ctrl+e" => {
                 self.form.move_cursor(name);
             }
@@ -307,7 +371,7 @@ impl Model {
             let cells = field_width(field, room);
             if field.picker {
                 input.start = input.layout(cells).2;
-            } else {
+            } else if !field.agent {
                 input.top = input.boxed(cells, rows[i]).3;
             }
         }
@@ -342,7 +406,7 @@ impl Model {
             .iter()
             .zip(&form.inputs)
             .map(|(field, input)| {
-                if field.picker {
+                if field.picker || field.agent {
                     return 1;
                 }
                 let cells = field_width(field, room);
@@ -387,7 +451,19 @@ impl Model {
         } else {
             self.picker_matches().first().copied()
         };
+        self.follow_project_agent();
         self.preview_filter();
+    }
+
+    /// Gives the task form the agent CLI of its project, until the user chooses one.
+    fn follow_project_agent(&mut self) {
+        if self.form.kind != Kind::Task || self.form.agent_chosen {
+            return;
+        }
+        if let Some(p) = self.form.project.and_then(|i| self.config.get(i)) {
+            let cli = p.agent;
+            self.form.set_agent(cli);
+        }
     }
 
     /// Moves the form's project choice by `delta` among the projects that match its filter,
@@ -409,6 +485,7 @@ impl Model {
         if self.form.value(picker).is_empty() {
             self.form.unfiltered = self.form.project;
         }
+        self.follow_project_agent();
         self.preview_filter();
     }
 
@@ -513,8 +590,10 @@ impl Model {
         let store = self.store.clone();
         let project = self.config[project].clone();
         let description = self.form.inputs[TASK_DESCRIPTION].value.clone();
+        // The project's CLI makes no override: the task follows the project.
+        let agent = self.form.agent();
         vec![Cmd::run(move || {
-            let made = store.create(&project, &title, &description, status);
+            let made = store.create_with(&project, &title, &description, status, agent);
             let task = made.as_ref().ok().map(key_of);
             Msg::Wrote(Box::new(Wrote {
                 submit: true,
@@ -555,6 +634,7 @@ impl Model {
             name: self.form.value(PROJECT_NAME).into(),
             repo: self.form.value(PROJECT_REPO).into(),
             prefix: self.form.value(PROJECT_PREFIX).to_uppercase(),
+            agent: self.form.agent().unwrap_or_default(),
             claude_config_dir: self.form.value(PROJECT_CLAUDE_DIR).into(),
             permission_mode: self.form.value(PROJECT_PERMISSIONS).into(),
             ..Project::default()
@@ -605,6 +685,7 @@ impl Model {
         let mut form = Form::new(Kind::Task, Some(project));
         form.status = Some(status);
         self.form = form;
+        self.follow_project_agent();
     }
 
     /// The index in the config of the filter's project, else of the selected task's project, else

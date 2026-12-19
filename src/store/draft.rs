@@ -13,7 +13,9 @@ use super::task::{
     CHECKLIST_HEADING, COMMENTS_HEADING, ChecklistItem, body_lines, check_item, split_front_matter,
     trimmed,
 };
-use super::{Status, Store, Task, check_status, check_title, create_dir_all, create_temp, yaml};
+use super::{
+    AgentCli, Status, Store, Task, check_status, check_title, create_dir_all, create_temp, yaml,
+};
 use crate::error::{Error, Result, quote};
 use crate::gotime::format_rfc3339;
 
@@ -98,6 +100,7 @@ impl Store {
         if edit.is_empty() {
             return Ok(());
         }
+        self.check_agent_change(&task.project, &task.id, &edit)?;
         self.tasks_of(&task.project)
             .edit(&task.project, &task.id, &edit)
     }
@@ -123,17 +126,22 @@ impl Store {
 struct FrontMatter {
     title: String,
     status: String,
+    #[serde(default)]
+    agent: Option<String>,
 }
 
 /// Returns the Markdown copy of `t`.
 fn render(t: &Task) -> String {
+    let agent = t.agent.map_or("", AgentCli::name);
     let mut out = format!(
-        "---\n# {} in {}. Comments are read-only.\ntitle: {}\nstatus: {} # {}\n---\n",
+        "---\n# {} in {}. Comments are read-only.\ntitle: {}\nstatus: {} # {}\nagent: {agent}{}# {}; empty: the project's\n---\n",
         t.id,
         t.project,
         yaml::scalar(&t.title),
         yaml::scalar(t.status.as_str()),
         Status::ALL.each_ref().map(Status::as_str).join(" | "),
+        if agent.is_empty() { "" } else { " " },
+        AgentCli::ALL.map(AgentCli::name).join(" | "),
     );
     if !t.description.is_empty() {
         out.push_str(&format!("\n{}\n", t.description));
@@ -186,6 +194,10 @@ fn read(text: &[u8], task: &Task) -> Result<Task> {
         .map_err(|e| e.wrap("front matter"))?;
     let title = front.title.trim();
     let status = Status::parse(&front.status);
+    let agent = match front.agent.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(name) => Some(AgentCli::parse(name).map_err(|e| e.wrap("front matter"))?),
+    };
     if title != task.title {
         check_title(title)?;
     }
@@ -245,6 +257,7 @@ fn read(text: &[u8], task: &Task) -> Result<Task> {
         status,
         description: trimmed(&body[..description_end]),
         checklist,
+        agent,
         ..task.clone()
     })
 }

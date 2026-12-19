@@ -8,8 +8,8 @@ use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
 use super::backend::{TaskBackend, TaskEdit, check_deletable, next_id};
 use super::{
-    Clock, DirLock, Project, Status, Task, config, create_dir_all, edit, id_order, parse, read_dir,
-    task, valid_id, write_atomic, yaml,
+    AgentCli, Clock, DirLock, Project, Status, Task, config, create_dir_all, edit, id_order, parse,
+    read_dir, task, valid_id, write_atomic, yaml,
 };
 use crate::error::{Error, ErrorKind, Result};
 
@@ -117,13 +117,21 @@ impl TaskBackend for Files {
         read_task(&self.path(project, id), id, project)
     }
 
-    fn create(&self, p: &Project, title: &str, description: &str, status: &Status) -> Result<Task> {
+    fn create(
+        &self,
+        p: &Project,
+        title: &str,
+        description: &str,
+        status: &Status,
+        agent: Option<AgentCli>,
+    ) -> Result<Task> {
         let dir = self.dir(&p.name);
         create_dir_all(&dir)?;
         let _lock = DirLock::new(&dir)?;
 
         let id = next_id(&self.used_ids(&p.name)?, &p.prefix);
-        let content = render_task(title, status, &p.name, &super::now(&self.now), description);
+        let now = super::now(&self.now);
+        let content = render_task(title, status, &p.name, &now, description, agent);
         let path = new_file(&dir, &id)?;
         write_atomic(&path, &content, 0o644)?;
         read_task(&path, &id, &p.name)
@@ -167,6 +175,12 @@ impl TaskBackend for Files {
             }
             if let Some(checklist) = &changes.checklist {
                 out = edit::set_checklist(&out, &checklist.to)?;
+            }
+            if let Some(agent) = &changes.agent {
+                out = match agent.to {
+                    Some(cli) => edit::set_field(&out, AGENT_KEY, cli.name())?,
+                    None => edit::remove_field(&out, AGENT_KEY)?,
+                };
             }
             let mut want = current;
             changes.apply(&mut want);
@@ -263,6 +277,9 @@ pub(super) fn new_file(dir: &Path, id: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// The front matter key of the CLI of a task's agent, when it is not its project's.
+const AGENT_KEY: &str = "agent";
+
 /// Returns the file of a new task. `title` is a single line.
 fn render_task(
     title: &str,
@@ -270,6 +287,7 @@ fn render_task(
     project: &str,
     created: &ZonedDateTime,
     description: &str,
+    agent: Option<AgentCli>,
 ) -> Vec<u8> {
     let created = crate::gotime::format_rfc3339(created);
     let mut out = format!(
@@ -278,6 +296,9 @@ fn render_task(
     );
     if *status == Status::Done {
         out.push_str(&format!("done: {created}\n"));
+    }
+    if let Some(agent) = agent {
+        out.push_str(&format!("{AGENT_KEY}: {agent}\n"));
     }
     out.push_str("---\n");
     if !description.is_empty() {

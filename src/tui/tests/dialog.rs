@@ -163,7 +163,8 @@ fn the_dialog_shows_only_its_own_error() {
 /// With no room for a line of its own, the error takes the place of the buttons.
 #[test]
 fn an_error_shows_on_a_short_screen() {
-    let (_dir, _s, mut m) = open_dialog(60, 10, false);
+    // Just the rows of the dialog with one line of text each.
+    let (_dir, _s, mut m) = open_dialog(60, 12, false);
     index_of(&screen(&m), "Create enter");
     press(&mut m, &["enter"]);
     index_of(&screen(&m), "│  title is required ");

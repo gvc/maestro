@@ -5,7 +5,7 @@ use jiff::tz::{Offset, TimeZone};
 
 use super::*;
 use crate::store::edit::{append_comment, set_field};
-use crate::store::{ChecklistItem, Status, parse};
+use crate::store::{AgentCli, ChecklistItem, Status, parse};
 
 fn noon_utc() -> ZonedDateTime {
     date(2026, 12, 8)
@@ -165,4 +165,28 @@ fn test_comments_heading_inside_fence_is_ignored() {
     let task = parse("MAE-1", &got).unwrap();
     assert_eq!(task.comments.len(), 1, "comments = {:?}", task.comments);
     assert_eq!(task.comments[0].text, "hi");
+}
+
+#[test]
+fn a_task_file_names_its_agent() {
+    let (_home, s) = new_test_store();
+    let p = maestro_project();
+    let t = s
+        .create_with(&p, "Task", "", Status::Todo, Some(AgentCli::Opencode))
+        .unwrap();
+    let raw = String::from_utf8(t.raw.clone()).unwrap();
+    assert!(raw.contains("\nagent: opencode\n"), "{raw}");
+    assert_eq!(
+        parse("MAE-1", raw.as_bytes()).unwrap().agent,
+        Some(AgentCli::Opencode)
+    );
+
+    let wrong = raw.replace("agent: opencode", "agent: gemini");
+    let err = parse("MAE-1", wrong.as_bytes()).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        r#"task MAE-1: front matter: unknown agent "gemini": want claude, codex or opencode"#
+    );
+    let empty = raw.replace("agent: opencode", "agent:");
+    assert_eq!(parse("MAE-1", empty.as_bytes()).unwrap().agent, None);
 }

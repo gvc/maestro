@@ -68,6 +68,36 @@ fn options_work_in_any_place() {
 }
 
 #[test]
+fn agent_picks_the_cli_of_the_task() {
+    let e = new_configured_env();
+    let task = e.new_task("", &["maestro", "--agent", "codex", "Port it"]);
+    assert_eq!(
+        (task.title.as_str(), task.agent),
+        ("Port it", Some(AgentCli::Codex))
+    );
+    // The project's CLI makes no override.
+    let task = e.new_task("", &["maestro", "Plain", "--agent", "claude"]);
+    assert_eq!(task.agent, None);
+    for (args, in_stderr) in [
+        (
+            &["new", "maestro", "Task", "--agent"][..],
+            "--agent needs a CLI",
+        ),
+        (
+            &["new", "maestro", "Task", "--agent", "gemini"],
+            r#"unknown agent "gemini": want claude, codex or opencode"#,
+        ),
+    ] {
+        let (code, out, err_out) = e.run("", args);
+        assert!(
+            code == 2 && out.is_empty() && err_out.contains(in_stderr),
+            "{args:?}: exit {code}, stdout {out:?}, stderr {err_out:?}"
+        );
+    }
+    assert_eq!(e.tasks().len(), 2);
+}
+
+#[test]
 fn takes_the_name_or_the_prefix_of_the_project() {
     let e = new_configured_env();
     for project in ["faststore-build", "FSBU", "fsbu", "FastStore-Build"] {
