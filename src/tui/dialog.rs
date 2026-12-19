@@ -14,6 +14,9 @@
 //! │  Project                                                 │
 //! │   MAE maestro                                            │
 //! │                                                          │
+//! │  Agent                                                   │
+//! │   Claude Code · the project's                            │
+//! │                                                          │
 //! │   Create enter   Launch ctrl+enter   Cancel esc          │
 //! ╰──────────────────────────────────────────────────────────╯
 //! ```
@@ -30,13 +33,15 @@ use super::text::{clean, line_width, span, truncate_line, width};
 use super::theme::{Theme, mix, status_look};
 use super::view::{HINT_GAP, fit_hints};
 
-/// The lines of the title and the description together. A longer title takes lines from the
+/// The lines of the title and the description together: one for the title, and as many for the
+/// description as a field below the list has at most. A longer title takes lines from the
 /// description, and so does an error, so the dialog holds still while the user types.
-const TEXT_ROWS: usize = 10;
-/// The other lines: the frame, the name of the dialog, the labels, the project and the buttons.
-const FIXED_ROWS: usize = 8;
+const TEXT_ROWS: usize = 1 + MAX_FIELD_ROWS;
+/// The other lines: the frame, the name of the dialog, the labels, the project, the agent and the
+/// buttons.
+const FIXED_ROWS: usize = 10;
 /// The blank lines between the parts.
-const GAPS: usize = 4;
+const GAPS: usize = 5;
 /// A screen with fewer rows has no blank lines in the dialog: the text gets them. With this many,
 /// a line of the page shows above and below it.
 const ROOMY_HEIGHT: usize = FIXED_ROWS + GAPS + TEXT_ROWS + 2;
@@ -63,7 +68,7 @@ pub(super) struct Dialog {
     /// Whether it has blank lines between its parts.
     gaps: bool,
     /// The lines of the text of each field.
-    pub rows: [usize; 3],
+    pub rows: [usize; 4],
     /// The lines of the error. None when the screen has no room for them: the error then takes the
     /// place of the buttons.
     error: Vec<String>,
@@ -104,7 +109,7 @@ impl Model {
         let mut dialog = Dialog {
             area: Rect::new(x as u16, y as u16, w as u16, h as u16),
             gaps,
-            rows: [1; 3],
+            rows: [1; 4],
             error: Vec::new(),
         };
 
@@ -193,13 +198,15 @@ impl Model {
             let (mut lines, x, y) = if field.picker {
                 let (value, x) = self.picker_value(i, focused, cells);
                 (vec![Line::from(value)], x, 0)
+            } else if field.agent {
+                (vec![Line::from(self.agent_value(focused, cells))], 0, 0)
             } else {
                 let input = &form.inputs[i];
                 let (shown, x, y, _) = input.boxed(field_width(field, cells), dialog.rows[i]);
                 let text = |s| Line::from(span(s, th.text));
                 (shown.into_iter().map(text).collect(), x, y)
             };
-            if !field.picker && form.inputs[i].value.is_empty() {
+            if !field.picker && !field.agent && form.inputs[i].value.is_empty() {
                 lines = vec![Line::from(span(self.placeholder(i), th.muted))];
             }
             lines.resize(dialog.rows[i], Line::default());

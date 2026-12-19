@@ -24,7 +24,9 @@ use jiff::tz::{Offset, TimeZone};
 use jiff::{SignedDuration, ZonedDateTime};
 use tempfile::TempDir;
 
-use super::{AgentState, Backend, Clock, Config, PROJECTS_DIR, Project, Store, TaskBackend};
+use super::{
+    AgentCli, AgentState, Backend, Clock, Config, PROJECTS_DIR, Project, Store, TaskBackend,
+};
 use crate::error::{Error, Result};
 use crate::testkit::github::Github;
 

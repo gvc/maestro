@@ -21,8 +21,8 @@ use crate::launch::{Launcher, Skill};
 use crate::review;
 use crate::rules::{self, Busy, Delete, Done, Facts, Start};
 use crate::store::{
-    Agent, CHECKLIST_HEADING, Config, Launch, Look, Project, ProjectEdit, Status, Store, Task,
-    TaskEdit,
+    Agent, AgentCli, CHECKLIST_HEADING, Config, Launch, Look, Project, ProjectEdit, Status, Store,
+    Task, TaskEdit,
 };
 use crate::watch::{
     AgentCheck, CHECK_TIMEOUT, CLEANUP_TIMEOUT, FOCUS_TIMEOUT, LAUNCH_TIMEOUT, MERGE_TIMEOUT,
@@ -737,6 +737,7 @@ impl Board {
         description: &str,
         checklist: &[String],
         status: Status,
+        agent: Option<AgentCli>,
     ) -> Outcome<String> {
         let (store, project) = {
             let st = self.state();
@@ -759,13 +760,23 @@ impl Board {
                 text += &format!("- [ ] {}\n", words.join(" "));
             }
         }
-        let task = store.create(&project, title, &text, status)?;
+        let task = store.create_with(&project, title, &text, status, agent)?;
         self.refresh();
         Ok(task.id)
     }
 
-    /// Saves the user's changes of the title, the description and the checklist.
+    /// Saves the user's changes of the title, the description, the checklist and the agent CLI. A
+    /// task that launches, or has launched, keeps its CLI.
     pub fn edit(&self, id: &str, edit: &TaskEdit) -> Outcome {
+        if edit.agent.as_ref().is_some_and(|c| c.from != c.to) {
+            let st = self.state();
+            let k = key_of(st.task(id)?);
+            if st.launching.contains(&k) || st.launches.contains_key(&k) {
+                return Err(Failure::Refused(format!(
+                    "{id} is launched: its agent keeps its CLI"
+                )));
+            }
+        }
         let store = self.store_of(id)?;
         let edited = store.edit_task(id, edit);
         self.refresh();

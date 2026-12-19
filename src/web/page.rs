@@ -10,7 +10,7 @@ use crate::gotime::format_rfc3339;
 use crate::launch::Skill;
 use crate::review::markdown::to_html_with_links;
 use crate::rules::{self, Delete, Done, Start};
-use crate::store::{self, Backend, Look, Status};
+use crate::store::{self, AgentCli, Backend, Look, Status};
 
 /// The whole page. The server sends it again when it changes.
 #[derive(Serialize)]
@@ -30,6 +30,8 @@ pub(super) struct Page<'a> {
 struct Project<'a> {
     name: &'a str,
     prefix: &'a str,
+    /// The CLI of its agents: `claude`, `codex` or `opencode`.
+    agent_cli: AgentCli,
     /// The paths have `~` for the home folder.
     repo: String,
     claude_config_dir: String,
@@ -60,6 +62,8 @@ struct Task<'a> {
     issue: Option<Issue<'a>>,
     /// The done task is inside its keep period.
     kept: bool,
+    /// The task's own agent CLI. None follows the project.
+    agent_cli: Option<AgentCli>,
     /// What its agent does, or what maestro does with it: `working`, `waiting`, `ready`, `stopped`,
     /// `sleeping`, `launching`, `resuming` or `merging`.
     agent: Option<&'a str>,
@@ -93,6 +97,8 @@ struct Issue<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Launch<'a> {
+    /// The CLI that the agent runs.
+    agent_cli: AgentCli,
     branch: &'a str,
     worktree: &'a str,
     /// Why the last check of the agent failed.
@@ -188,6 +194,7 @@ impl<'a> Project<'a> {
         Project {
             name: &p.name,
             prefix: &p.prefix,
+            agent_cli: p.agent,
             repo: st.store.tilde(&p.repo),
             claude_config_dir: st.store.tilde(&p.claude_config_dir),
             permission_mode: &p.permission_mode,
@@ -235,6 +242,7 @@ impl<'a> Task<'a> {
                 mine: i.mine,
             }),
             kept: t.status == Status::Done && rules::kept(t, st.project(&t.project), now),
+            agent_cli: t.agent,
             agent: agent(st, t),
             launch: launch(st, t),
             can,
@@ -270,6 +278,7 @@ fn launch<'a>(st: &'a State, t: &'a store::Task) -> Option<Launch<'a>> {
     let pr = st.prs.get(&k);
     let done = t.status == Status::Done;
     Some(Launch {
+        agent_cli: rec.agent,
         branch: &rec.branch,
         worktree: &rec.worktree,
         agent_error: check.and_then(|c| c.err.as_deref()).filter(|_| !done),

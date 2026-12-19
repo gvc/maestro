@@ -1,5 +1,6 @@
 //! Ports of the Go tests of `internal/launch`, one file per Go test file.
 
+mod agents;
 mod cleanup;
 mod launch;
 mod pr;

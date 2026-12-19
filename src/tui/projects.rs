@@ -13,7 +13,7 @@ use super::theme::{Look, project_look, status_look};
 use super::view::{COL_GAP, ID_WIDTH, MARKER_WIDTH};
 use super::{Cmd, Msg, Wrote};
 use crate::launch::DEFAULT_MODEL;
-use crate::store::{Config, Project, ProjectEdit, Status};
+use crate::store::{AgentCli, Config, Project, ProjectEdit, Status};
 
 // The column widths of a project row. The repo takes the rest of the line.
 const MIN_NAME: usize = 10;
@@ -170,13 +170,18 @@ impl Model {
             place.push(muted(format!("Claude dir {dir}")));
         }
 
+        // Claude Code agents get a model of maestro's. Another CLI has a default of its own.
         let mut settings = Vec::new();
-        let model = if p.model.is_empty() {
-            DEFAULT_MODEL
-        } else {
-            &p.model
+        if p.agent != AgentCli::Claude {
+            settings.push(muted(p.agent.title().into()));
+        }
+        let model = match (p.model.as_str(), p.agent) {
+            ("", AgentCli::Claude) => DEFAULT_MODEL,
+            (model, _) => model,
         };
-        settings.push(muted(format!("model {model}")));
+        if !model.is_empty() {
+            settings.push(muted(format!("model {model}")));
+        }
         if !p.permission_mode.is_empty() {
             settings.push(muted(format!("permissions {}", p.permission_mode)));
         }
@@ -224,6 +229,7 @@ impl Model {
         let values = [
             self.store.tilde(&p.repo),
             p.prefix.clone(),
+            p.agent.name().to_owned(),
             self.store.tilde(&p.claude_config_dir),
             p.permission_mode.clone(),
             p.model.clone(),
@@ -248,7 +254,7 @@ impl Model {
         let form = &self.form;
         let changed =
             |i: usize| (form.value(i) != form.opened[i]).then(|| form.value(i).to_string());
-        let [repo, prefix, dir, permissions, model, days] = std::array::from_fn(changed);
+        let [repo, prefix, agent, dir, permissions, model, days] = std::array::from_fn(changed);
         let keep_done_days = match days.as_deref() {
             None => None,
             Some("") => Some(0),
@@ -267,6 +273,7 @@ impl Model {
         let edit = ProjectEdit {
             repo,
             prefix: prefix.map(|p| p.to_uppercase()),
+            agent: agent.and_then(|name| AgentCli::parse(&name).ok()),
             claude_config_dir: dir,
             permission_mode: permissions,
             model,

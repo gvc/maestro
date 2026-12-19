@@ -6,7 +6,7 @@ use super::*;
 use crate::store::backend::TaskEdit;
 use crate::store::edit::{set_checklist, set_description};
 use crate::store::memory::MemoryTasks;
-use crate::store::{ChecklistItem, Draft, EDITS_DIR, Status};
+use crate::store::{ChecklistItem, Draft, EDITS_DIR, Launch, Status};
 
 /// A store whose project maestro is in memory, with the task MAE-1.
 fn memory_store(description: &str) -> (TempDir, Store) {
@@ -53,6 +53,7 @@ fn a_copy_saves_what_the_user_changed() {
 # MAE-1 in maestro. Comments are read-only.
 title: 'Fix: it'
 status: todo # backlog | todo | in-progress | done
+agent: # claude | codex | opencode; empty: the project's
 ---
 
 Intro.
@@ -64,6 +65,7 @@ Intro.
     );
     rewrite(&draft, "'Fix: it'", "Fixed");
     rewrite(&draft, "status: todo", "status: backlog");
+    rewrite(&draft, "agent: #", "agent: codex #");
     rewrite(
         &draft,
         "1. Open it.\n",
@@ -74,6 +76,7 @@ Intro.
 
     let t = s.get("MAE-1").unwrap();
     assert_eq!((t.title.as_str(), t.status), ("Fixed", Status::Backlog));
+    assert_eq!(t.agent, Some(AgentCli::Codex));
     assert_eq!(t.description, "Intro.\n\n## Steps\n\n1. Close it.");
     let checklist: Vec<_> = t.checklist.iter().map(|i| (&*i.text, i.done)).collect();
     assert_eq!(checklist, [("one", false), ("two", true)]);
@@ -83,9 +86,12 @@ Intro.
     // With a checklist and a comment in the copy.
     let draft = s.draft("maestro", "MAE-1").unwrap();
     rewrite(&draft, "- [ ] one\n", "");
+    // An empty agent follows the project again.
+    rewrite(&draft, "agent: codex #", "agent: #");
     s.save_draft(&draft, None).unwrap();
     let t = s.get("MAE-1").unwrap();
     assert_eq!((t.checklist.len(), t.comments.len()), (1, 1));
+    assert_eq!(t.agent, None);
 }
 
 #[test]
@@ -109,6 +115,11 @@ fn a_copy_that_cannot_be_saved_stays() {
     for (i, (from, to, want)) in [
         ("'Fix: it'", "''", "title is required"),
         ("status: todo", "status: later", r#"invalid status "later""#),
+        (
+            "agent: #",
+            "agent: codx #",
+            r#"front matter: unknown agent "codx": want claude, codex or opencode"#,
+        ),
         ("status: todo", "state: todo", "front matter: "),
         ("First.", "Second.", "comments cannot change in an edit"),
         (
@@ -165,6 +176,26 @@ fn a_copy_does_not_undo_the_change_of_an_agent() {
     assert_eq!(s.get("MAE-1").unwrap().description, "Text.");
     let kept = fs::read_to_string(&draft.path).unwrap();
     assert!(kept.contains("Better text."), "{kept}");
+}
+
+#[test]
+fn a_copy_keeps_the_agent_of_a_launched_task() {
+    let (_home, s) = memory_store("Text.");
+    s.create_launch(&Launch {
+        project: "maestro".into(),
+        id: "MAE-1".into(),
+        ..Launch::default()
+    })
+    .unwrap();
+    let draft = s.draft("maestro", "MAE-1").unwrap();
+    rewrite(&draft, "agent: #", "agent: codex #");
+    let err = s.save_draft(&draft, None).unwrap_err().to_string();
+    assert!(
+        err.ends_with(": MAE-1 is launched: its agent keeps its CLI"),
+        "{err}"
+    );
+    assert_eq!(s.get("MAE-1").unwrap().agent, None);
+    assert_eq!(copies(&s), 1, "the copy with the change stays");
 }
 
 #[test]

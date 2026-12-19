@@ -39,7 +39,8 @@ use jiff::ZonedDateTime;
 pub use agent::{AGENTS_DIR, Agent, AgentState};
 pub use backend::{Backend, Change, ProjectBackend, ProjectCheck, TaskBackend, TaskEdit};
 pub use config::{
-    CONFIG_FILE, Config, DEFAULT_KEEP_DONE_DAYS, Project, default_prefix, load_config, parse_config,
+    AgentCli, CONFIG_FILE, Config, DEFAULT_KEEP_DONE_DAYS, Project, default_prefix, load_config,
+    parse_config,
 };
 pub use draft::{Draft, EDITS_DIR};
 pub use files::{DELETED_DIR, PROJECTS_DIR};
@@ -251,7 +252,8 @@ impl Store {
         (tasks, Error::join(errs))
     }
 
-    /// Makes a task in the project and returns it, with the ID that its back-end gave it.
+    /// Makes a task in the project and returns it, with the ID that its back-end gave it. Its agent
+    /// runs the project's CLI.
     pub fn create(
         &self,
         p: &Project,
@@ -259,11 +261,25 @@ impl Store {
         description: &str,
         status: Status,
     ) -> Result<Task> {
+        self.create_with(p, title, description, status, None)
+    }
+
+    /// Makes a task as [`Store::create`] does, whose agent runs `agent`, or the project's CLI with
+    /// `None`. A task that names the project's CLI follows the project, as one that names none.
+    pub fn create_with(
+        &self,
+        p: &Project,
+        title: &str,
+        description: &str,
+        status: Status,
+        agent: Option<AgentCli>,
+    ) -> Result<Task> {
         let title = title.trim();
         check_title(title)?;
         check_status(&status)?;
+        let agent = agent.filter(|cli| *cli != p.agent);
         self.tasks_of(&p.name)
-            .create(p, title, description.trim(), &status)
+            .create(p, title, description.trim(), &status, agent)
     }
 
     /// Changes the status of the task. A task that becomes done gets the time, so the Done view knows
@@ -288,6 +304,9 @@ impl Store {
 
     /// Makes the changes of `edit` to the task. It fails when a field to change is no longer what the
     /// user saw (see [`TaskEdit::check`]).
+    ///
+    /// A task with a launch record keeps its agent CLI: its agent runs that one, and resumes the
+    /// session of that one.
     pub fn edit_task(&self, id: &str, edit: &TaskEdit) -> Result<()> {
         if let Some(title) = &edit.title {
             check_title(&title.to)?;
@@ -299,7 +318,19 @@ impl Store {
             return Ok(());
         }
         let project = self.find(id)?;
+        self.check_agent_change(&project, id, edit)?;
         self.tasks_of(&project).edit(&project, id, edit)
+    }
+
+    /// Refuses an edit that changes the agent CLI of a task with a launch record.
+    fn check_agent_change(&self, project: &str, id: &str, edit: &TaskEdit) -> Result<()> {
+        if edit.agent.as_ref().is_some_and(|c| c.from != c.to) && self.has_launch(project, id)? {
+            return Err(Error::new(
+                ErrorKind::Launched,
+                format!("{id} is launched: its agent keeps its CLI"),
+            ));
+        }
+        Ok(())
     }
 
     /// Moves the todo or backlog task `id` from project `from` to project `to`, and returns the

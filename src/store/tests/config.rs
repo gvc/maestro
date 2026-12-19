@@ -196,3 +196,71 @@ fn the_issues_repo_belongs_to_the_github_back_end() {
         );
     }
 }
+
+#[test]
+fn the_agent_of_a_project_is_claude_by_default() {
+    let data = "projects:
+  a: {repo: /a}
+  b: {repo: /b, agent: codex}
+  c: {repo: /c, agent: opencode}
+  d: {repo: /d, agent: claude}
+  e: {repo: /e, agent: }
+";
+    let cfg = parse_config(data.as_bytes(), "/Users/u").unwrap();
+    let agents: Vec<_> = cfg
+        .projects
+        .iter()
+        .map(|p| (p.name.as_str(), p.agent))
+        .collect();
+    assert_eq!(
+        agents,
+        [
+            ("a", AgentCli::Claude),
+            ("b", AgentCli::Codex),
+            ("c", AgentCli::Opencode),
+            ("d", AgentCli::Claude),
+            ("e", AgentCli::Claude),
+        ]
+    );
+
+    let err = parse_config(b"projects:\n  a: {repo: /a, agent: gemini}\n", "/Users/u").unwrap_err();
+    assert!(err.to_string().contains("gemini"), "{err}");
+}
+
+#[test]
+fn agent_cli_names() {
+    for cli in AgentCli::ALL {
+        assert_eq!(AgentCli::parse(cli.name()).unwrap(), cli);
+        assert_eq!(cli.to_string(), cli.name());
+    }
+    assert_eq!(AgentCli::default(), AgentCli::Claude);
+    assert_eq!(
+        AgentCli::parse("Codex").unwrap_err().to_string(),
+        r#"unknown agent "Codex": want claude, codex or opencode"#
+    );
+}
+
+#[test]
+fn a_new_project_writes_its_agent_unless_claude() {
+    let (_home, s) = new_test_store();
+    let repo = tempfile::tempdir().unwrap();
+    let repo = repo.path().to_str().unwrap();
+    for (name, agent) in [("one", AgentCli::Claude), ("two", AgentCli::Opencode)] {
+        s.add_project(Project {
+            name: name.into(),
+            repo: repo.into(),
+            agent,
+            ..Project::default()
+        })
+        .unwrap();
+    }
+    let data = fs::read_to_string(s.home.join(crate::store::CONFIG_FILE)).unwrap();
+    assert_eq!(
+        data,
+        format!(
+            "projects:\n  one:\n    repo: {repo}\n    prefix: ONE\n  two:\n    repo: {repo}\n    prefix: TWO\n    agent: opencode\n"
+        )
+    );
+    let cfg = s.config().unwrap();
+    assert_eq!(cfg.project("two").unwrap().agent, AgentCli::Opencode);
+}

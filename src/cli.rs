@@ -7,17 +7,18 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::claude::{self, Payload};
+use crate::agents::{self, TASK_ENV};
+use crate::claude::Payload;
 use crate::error::{Error, ErrorKind, Result, quote};
 use crate::exec::{self, Deadline};
 use crate::launch::Launcher;
-use crate::store::{self, Config, Status, Store, valid_id};
+use crate::store::{self, AgentCli, Config, Status, Store, valid_id};
 use crate::{gh, rex, tui, usage, web};
 
 /// The usage text, printed by `maestro help` and after a usage error.
 pub const USAGE_TEXT: &str = "usage:
   maestro                          open the task list
-  maestro new <project> <title> [--backlog] [-]
+  maestro new <project> <title> [--backlog] [--agent <CLI>] [-]
                                    create a task and print its ID (with -, its description is read from stdin)
   maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
   maestro check <ID> <N>           tick checklist item N of the task
@@ -27,6 +28,8 @@ pub const USAGE_TEXT: &str = "usage:
   maestro waiting <ID>             show the task's agent as waiting for the user when its turn ends
   maestro web [--port <N>]         serve a web page with the tasks on this computer, until ctrl+c
   maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
+  maestro hook --agent <CLI> [<ID>]
+                                   the same from a hook of codex or opencode; without an ID, $MAESTRO_TASK's
 ";
 
 // Exit codes.
@@ -102,10 +105,19 @@ fn run(
             // Stdin is read only on request. The stdin of an agent's shell can be a socket that
             // never ends, and in a shell loop it can be the list that the loop reads.
             let mut from_stdin = false;
+            let mut agent = None;
             let mut words = Vec::new();
-            for &arg in rest {
+            let mut args = rest.iter();
+            while let Some(&arg) = args.next() {
                 match arg {
                     "--backlog" => status = Status::Backlog,
+                    "--agent" => {
+                        let Some(&name) = args.next() else {
+                            return Err(Failure::Usage("--agent needs a CLI".into()));
+                        };
+                        agent =
+                            Some(AgentCli::parse(name).map_err(|e| Failure::Usage(e.to_string()))?);
+                    }
                     "-" => from_stdin = true,
                     // A mistyped option must not become the title of a task.
                     _ if arg.starts_with('-') => {
@@ -137,7 +149,7 @@ fn run(
             } else {
                 String::new()
             };
-            let task = store.create(project, title, &description, status)?;
+            let task = store.create_with(project, title, &description, status, agent)?;
             // The task exists even when its ID cannot be printed, so the error names it.
             print(&mut stdout, &format!("{}\n", task.id))
                 .map_err(|err| err.wrap(format_args!("created {}", task.id)))?;
@@ -296,22 +308,41 @@ fn print(stdout: &mut impl Write, text: &str) -> Result<()> {
         .map_err(|e| Error::path("write", Path::new("/dev/stdout"), &e))
 }
 
-/// Records the agent state that a Claude Code hook payload reports for the task. Claude Code
-/// runs it for every hook event in [`claude::settings`], so it must not disturb the agent: it
-/// writes nothing on stdout (Claude Code adds the stdout of some events to the agent's context),
+/// Records the agent state that a hook payload of an agent CLI reports for the task. The CLI runs
+/// it for every hook event that maestro registers, so it must not disturb the agent: it writes
+/// nothing on stdout (Claude Code and Codex add the stdout of some events to the agent's context),
 /// and every error, usage mistakes included, exits 1, never 2 (exit 2 blocks a prompt or a tool
 /// call, or keeps the agent from stopping).
+///
+/// `--agent` names the CLI, Claude Code by default. Without an ID, the task is the one in
+/// [`TASK_ENV`], else the one whose worktree the payload names as its folder.
 fn run_hook(args: &[&str], mut stdin: impl Read, getenv: &impl Fn(&str) -> String) -> Result<()> {
-    let &[id] = args else {
-        return Err(Error::other("hook needs exactly one task ID"));
-    };
-    if !valid_id(id) {
+    let mut cli = AgentCli::Claude;
+    let mut id = None;
+    let mut rest = args;
+    while let Some((&arg, more)) = rest.split_first() {
+        rest = more;
+        match arg {
+            "--agent" => {
+                let Some((&name, more)) = rest.split_first() else {
+                    return Err(Error::other("hook --agent needs a CLI"));
+                };
+                cli = AgentCli::parse(name)?;
+                rest = more;
+            }
+            _ if id.is_none() && !arg.starts_with('-') => id = Some(arg.to_owned()),
+            _ => return Err(Error::other("hook needs exactly one task ID")),
+        }
+    }
+    if let Some(id) = &id
+        && !valid_id(id)
+    {
         return Err(Error::new(
             ErrorKind::InvalidId,
             format!("invalid task ID {}", quote(id)),
         ));
     }
-    // Reading to the end lets Claude Code finish its write. Go stopped reading at the end of the
+    // Reading to the end lets the CLI finish its write. Go stopped reading at the end of the
     // first value, so a read error after a whole value does not count.
     let mut data = Vec::new();
     let read = stdin.read_to_end(&mut data);
@@ -321,10 +352,33 @@ fn run_hook(args: &[&str], mut stdin: impl Read, getenv: &impl Fn(&str) -> Strin
             _ => err,
         })
         .map_err(|err| err.wrap("hook payload"))?;
-    let Some(state) = claude::state_for(&p) else {
+    let id = match id {
+        Some(id) => id,
+        None => hook_task(&p, getenv)?,
+    };
+    let Some(state) = agents::state_for(cli, &p) else {
         return Ok(());
     };
-    open_store(getenv)?.set_agent(id, state, &p.event, &p.session_id, claude::starts_turn(&p))
+    let starts_turn = agents::starts_turn(cli, &p);
+    open_store(getenv)?.set_agent(&id, state, &p.event, &p.session_id, starts_turn)
+}
+
+/// Returns the task of a hook that names none: the one in [`TASK_ENV`], else the one whose worktree
+/// is the payload's folder.
+fn hook_task(p: &Payload, getenv: &impl Fn(&str) -> String) -> Result<String> {
+    let id = getenv(TASK_ENV);
+    if id.is_empty() {
+        return agents::task_of_worktree(&p.cwd)
+            .map(str::to_owned)
+            .ok_or_else(|| Error::other("hook needs exactly one task ID"));
+    }
+    if !valid_id(&id) {
+        return Err(Error::new(
+            ErrorKind::InvalidId,
+            format!("invalid task ID {} in {TASK_ENV}", quote(&id)),
+        ));
+    }
+    Ok(id)
 }
 
 /// Reports whether a payload error says the input ended before a whole value.

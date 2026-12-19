@@ -570,6 +570,114 @@ fn test_hook_failures_exit_one() {
     }
 }
 
+impl Env {
+    /// Runs the command line as [`Env::run`] does, with `MAESTRO_TASK` set to `task`.
+    fn run_in_task(&self, task: &str, stdin: &str, args: &[&str]) -> (i32, String, String) {
+        let (mut out, mut err_out) = (Vec::new(), Vec::new());
+        let code = main(
+            args,
+            Cursor::new(stdin.to_owned()),
+            &mut out,
+            &mut err_out,
+            |k| match k {
+                crate::agents::TASK_ENV => task.to_owned(),
+                _ => self.getenv(k),
+            },
+        );
+        (
+            code,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err_out).unwrap(),
+        )
+    }
+}
+
+/// Codex and opencode hooks name the CLI, and the task through `MAESTRO_TASK` or the worktree.
+#[test]
+fn hooks_of_codex_and_opencode() {
+    let e = new_env();
+    let task = e.create("maestro", "MAE", "Task");
+    let state = || {
+        let agents = e.agents();
+        assert_eq!(agents.len(), 1, "{agents:?}");
+        (agents[0].state.clone(), agents[0].session_id.clone())
+    };
+    let ok = |(code, out, err_out): (i32, String, String)| {
+        assert!(
+            code == 0 && out.is_empty() && err_out.is_empty(),
+            "exit {code}, stdout {out:?}, stderr {err_out:?}"
+        );
+    };
+
+    let prompt =
+        r#"{"session_id":"019b-codex","hook_event_name":"UserPromptSubmit","turn_id":"t1"}"#;
+    ok(e.run_in_task(&task.id, prompt, &["hook", "--agent", "codex"]));
+    assert_eq!(state(), (AgentState::Working, "019b-codex".into()));
+
+    // No MAESTRO_TASK: the folder of the payload is the task's worktree.
+    let ask = format!(
+        r#"{{"session_id":"019b-codex","hook_event_name":"PermissionRequest","cwd":"/r/.claude/worktrees/{}/src","tool_name":"Bash"}}"#,
+        task.id
+    );
+    ok(e.run(&ask, &["hook", "--agent", "codex"]));
+    assert_eq!(state().0, AgentState::Waiting);
+
+    let done = r#"{"session_id":"ses_4c8a91bffffe0123456789ABCD","hook_event_name":"session.execution.succeeded"}"#;
+    ok(e.run_in_task(&task.id, done, &["hook", "--agent", "opencode"]));
+    assert_eq!(
+        state(),
+        (AgentState::Ready, "ses_4c8a91bffffe0123456789ABCD".into())
+    );
+    // An ID on the command line wins over MAESTRO_TASK.
+    let started = r#"{"session_id":"s","hook_event_name":"session.execution.started"}"#;
+    ok(e.run_in_task(
+        "MAE-99",
+        started,
+        &["hook", "--agent", "opencode", &task.id],
+    ));
+    assert_eq!(state().0, AgentState::Working);
+    // An event of another CLI changes nothing.
+    ok(e.run_in_task(&task.id, STOP_PAYLOAD, &["hook", "--agent", "opencode"]));
+    assert_eq!(state().0, AgentState::Working);
+
+    for (name, task_env, stdin, args, want) in [
+        (
+            "unknown CLI",
+            "",
+            prompt,
+            &["hook", "--agent", "gemini", "MAE-1"][..],
+            "unknown agent \"gemini\": want claude, codex or opencode",
+        ),
+        (
+            "no CLI",
+            "",
+            prompt,
+            &["hook", "--agent"][..],
+            "hook --agent needs a CLI",
+        ),
+        (
+            "no task",
+            "",
+            prompt,
+            &["hook", "--agent", "codex"][..],
+            "hook needs exactly one task ID",
+        ),
+        (
+            "bad env",
+            "../x",
+            prompt,
+            &["hook", "--agent", "codex"][..],
+            "invalid task ID \"../x\" in MAESTRO_TASK",
+        ),
+    ] {
+        let (code, out, err_out) = e.run_in_task(task_env, stdin, args);
+        assert!(
+            code == 1 && out.is_empty() && err_out == format!("maestro: {want}\n"),
+            "{name}: exit {code}, stdout {out:?}, stderr {err_out:?}"
+        );
+    }
+}
+
 /// Parallel tool calls run hooks at the same time for one task.
 // go: internal/cli TestParallelHooksOnOneTask
 #[test]

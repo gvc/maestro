@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde::de::MapAccess;
 
 use super::record::{Fill, GoStruct, read_record, read_time, read_value, write_record, write_time};
-use super::{Store, config, read_dir, valid_id};
+use super::{AgentCli, Store, config, read_dir, valid_id};
 use crate::error::{Error, ErrorKind, Result, quote};
 
 /// The directory, inside the maestro home, that holds one directory of launch records per
@@ -25,7 +25,8 @@ pub struct Launch {
     #[serde(skip)]
     pub id: String,
 
-    /// The Claude Code session ID given to the agent.
+    /// The session of the agent's CLI to resume: the ID given to a Claude Code or opencode agent,
+    /// or the one a Codex agent reported. Empty until a Codex agent reports one.
     pub session_id: String,
     /// The absolute path of the task's git worktree.
     pub worktree: String,
@@ -47,6 +48,10 @@ pub struct Launch {
     /// The user put the agent to sleep: its tab is closed until a resume wakes it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub asleep: bool,
+    /// The CLI that runs the agent, which a resume runs again. A record without it is of Claude
+    /// Code, the only CLI before maestro had others.
+    #[serde(skip_serializing_if = "AgentCli::is_default")]
+    pub agent: AgentCli,
 }
 
 impl GoStruct for Launch {
@@ -59,6 +64,7 @@ impl GoStruct for Launch {
         "launched",
         "cleanup",
         "asleep",
+        "agent",
     ];
 
     fn read_field<'de, A: MapAccess<'de>>(
@@ -74,7 +80,8 @@ impl GoStruct for Launch {
             4 => map.next_value_seed(Fill(&mut self.pr)),
             5 => read_time(map, &mut self.launched),
             6 => map.next_value_seed(Fill(&mut self.cleanup)),
-            _ => read_value(map, &mut self.asleep),
+            7 => read_value(map, &mut self.asleep),
+            _ => read_value(map, &mut self.agent),
         }
     }
 }

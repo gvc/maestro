@@ -5,7 +5,7 @@ use std::fs;
 use super::launch::{Fake, open_with_launcher};
 use super::recover::record;
 use super::*;
-use crate::store::{CONFIG_FILE, Cleanup, load_config};
+use crate::store::{AgentCli, CONFIG_FILE, Cleanup, load_config};
 use crate::tui::projects::{ProjectColumns, project_columns};
 use crate::tui::theme::MIDORI_DARK;
 
@@ -154,7 +154,7 @@ fn a_archives_and_restores_the_selected_project() {
     for k in ["n", "P"] {
         press(&mut m, &[k]);
         if k == "n" {
-            press(&mut m, &["shift+tab"]); // from the title to the project
+            press(&mut m, &["shift+tab", "shift+tab"]); // from the title to the project
         }
         type_text(&mut m, "work");
         assert_eq!(m.form.project, None, "{k} offers an archived project");
@@ -233,13 +233,14 @@ fn e_edits_the_selected_project() {
     );
     let form = |m: &Model| {
         let lines = screen(m);
-        lines[lines.len() - 6..].to_vec()
+        lines[lines.len() - 7..].to_vec()
     };
     assert_eq!(
         form(&m),
         [
             "› Repo         ~/code/maestro",
             "  Prefix       MAE",
+            "  Agent        Claude Code",
             "  Claude dir   optional, e.g. ~/.claude-work",
             "  Permissions  optional, e.g. acceptEdits",
             "  Model        sonnet",
@@ -259,7 +260,7 @@ fn e_edits_the_selected_project() {
     press(&mut m, &["tab", "ctrl+w"]);
     assert_eq!(form(&m)[1], "› Prefix       default MAE");
     type_text(&mut m, "mst");
-    press(&mut m, &["tab", "tab"]);
+    press(&mut m, &["tab", "tab", "tab"]); // past the agent and the Claude dir
     type_text(&mut m, "acceptEdits");
     press(&mut m, &["tab", "ctrl+w", "tab"]);
     type_text(&mut m, "30");
@@ -285,6 +286,73 @@ fn e_edits_the_selected_project() {
     press_run(&mut m, "enter");
     assert_eq!(s.get("MST-1").unwrap().project, "maestro");
     s.get("MAE-1").unwrap();
+}
+
+#[test]
+fn the_agent_of_a_project_is_picked_in_its_form_and_new_tasks_follow_it() {
+    let field_keys_line = |m: &Model| screen(m)[1].clone();
+    let (_dir, _home, s, cfg) = projects_fixture();
+    let before = read_config(&s);
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["5", "e", "tab", "tab"]); // to the agent
+    assert_eq!(
+        field_keys_line(&m),
+        "edit maestro · tab field  ←/→ agent  enter save  esc cancel"
+    );
+    type_text(&mut m, "opencode"); // typing changes nothing
+    press(&mut m, &["backspace"]);
+    assert_eq!(m.form.agent(), Some(AgentCli::Claude));
+    press(&mut m, &["right"]);
+    let lines = screen(&m);
+    let agent = lines.iter().find(|l| l.starts_with("› Agent")).unwrap();
+    assert_eq!(
+        agent.trim_end(),
+        "› Agent        Claude Code  Codex  opencode"
+    );
+    // The fields that only Claude Code reads say so.
+    assert!(
+        lines
+            .iter()
+            .any(|l| l == "  Claude dir   unused: Claude Code reads it"),
+        "{lines:?}"
+    );
+    press_run(&mut m, "enter");
+    assert_eq!(m.err_text(), "");
+    let want = before.replace(
+        "    model: sonnet\n",
+        "    model: sonnet\n    agent: codex\n",
+    );
+    assert_eq!(read_config(&s), want);
+    assert_eq!(m.project("maestro").unwrap().agent, AgentCli::Codex);
+    assert_eq!(
+        detail(&m)[2],
+        "Codex · model sonnet · done tasks stay 7 days"
+    );
+
+    // A new task of maestro runs Codex, unless the user picks another CLI.
+    press(&mut m, &["1", "n"]);
+    type_text(&mut m, "First");
+    assert_eq!(m.form.agent(), Some(AgentCli::Codex));
+    press(&mut m, &["shift+tab", "shift+tab", "right"]); // the project: quiet, which runs Claude Code
+    assert_eq!(m.form.agent(), Some(AgentCli::Claude));
+    press(&mut m, &["left", "tab", "right"]); // back to maestro, then opencode
+    assert_eq!(m.form.agent(), Some(AgentCli::Opencode));
+    press(&mut m, &["shift+tab", "right"]); // quiet: the choice stays
+    assert_eq!(m.form.agent(), Some(AgentCli::Opencode));
+    press_run(&mut m, "enter");
+    assert_eq!(m.err_text(), "");
+    let t = s.list().0.into_iter().find(|t| t.title == "First").unwrap();
+    assert_eq!(
+        (t.project.as_str(), t.agent),
+        ("quiet", Some(AgentCli::Opencode))
+    );
+    // The details name a CLI other than Claude Code.
+    assert!(selected_line(&m).contains("First"), "{}", selected_line(&m));
+    assert!(
+        detail(&m)[1].contains(" · quiet · opencode"),
+        "{:?}",
+        detail(&m)[1]
+    );
 }
 
 #[test]

@@ -296,7 +296,7 @@ fn test_resume_refusals() {
                 edit(e, |r| r.session_id = "--continue".into());
                 e.project.clone()
             },
-            "MAE-1: the launch record has no Claude session ID: ",
+            "MAE-1: the launch record has no Claude Code session ID: ",
         ),
         (
             "no record",
@@ -402,7 +402,7 @@ fn test_sleep_refusals() {
         (
             "no session ID",
             |e| edit(e, |r| r.session_id = "--continue".into()),
-            "MAE-1: the launch record has no Claude session ID: ",
+            "MAE-1: the launch record has no Claude Code session ID: ",
             0,
         ),
         (

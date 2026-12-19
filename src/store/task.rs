@@ -5,6 +5,7 @@ use std::fmt;
 use jiff::ZonedDateTime;
 use serde::Deserialize;
 
+use super::AgentCli;
 use crate::error::{Error, Result};
 use crate::gotime::parse_rfc3339;
 
@@ -104,6 +105,8 @@ pub struct Task {
     pub description: String,
     pub checklist: Vec<ChecklistItem>,
     pub comments: Vec<Comment>,
+    /// The CLI that runs the task's agent in place of its project's. `None` follows the project.
+    pub agent: Option<AgentCli>,
     /// The issue that the task is. `None` for a task in a file.
     pub issue: Option<IssueRef>,
     /// The file content the task was parsed from. Empty when its back-end has no file for it.
@@ -111,13 +114,20 @@ pub struct Task {
 }
 
 impl Task {
-    /// Reports whether `other` has the same title, status, description, checklist and comments.
+    /// Reports whether `other` has the same title, status, description, checklist, comments and
+    /// agent.
     pub(super) fn same_text(&self, other: &Task) -> bool {
         self.title == other.title
             && self.status == other.status
             && self.description == other.description
             && self.checklist == other.checklist
             && self.comments == other.comments
+            && self.agent == other.agent
+    }
+
+    /// The CLI that runs the agent of the task, which is in project `p`: its own, else `p`'s.
+    pub fn agent_cli(&self, p: &super::Project) -> AgentCli {
+        self.agent.unwrap_or(p.agent)
     }
 }
 
@@ -158,10 +168,12 @@ struct FrontMatter {
     project: Option<String>,
     created: Option<String>,
     done: Option<String>,
+    agent: Option<String>,
 }
 
 /// Parses the content of the task file for `id`. The front matter holds title, status, project,
-/// created and, for a done task, done; other keys are ignored. The body holds the description,
+/// created, for a done task done, and for a task with an agent CLI of its own agent; other keys are
+/// ignored. An agent that is not one of [`AgentCli::ALL`] is an error. The body holds the description,
 /// then a "## Checklist" section, then "## Comments", which runs to the end of the file. A status
 /// outside [`Status::ALL`] is kept as written.
 pub fn parse(id: &str, data: &[u8]) -> Result<Task> {
@@ -169,6 +181,12 @@ pub fn parse(id: &str, data: &[u8]) -> Result<Task> {
         split_front_matter(data).map_err(|e| e.wrap(format_args!("task {id}")))?;
     let fm = front_matter(&data[fm_start..fm_end])
         .map_err(|e| e.wrap(format_args!("task {id}: front matter")))?;
+    let agent = match fm.agent.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(name) => Some(
+            AgentCli::parse(name).map_err(|e| e.wrap(format_args!("task {id}: front matter")))?,
+        ),
+    };
     let status = Status::parse(fm.status.as_deref().unwrap_or_default());
     let created = fm.created.as_deref().and_then(parse_rfc3339);
     let done = match status {
@@ -185,6 +203,7 @@ pub fn parse(id: &str, data: &[u8]) -> Result<Task> {
         description: String::new(),
         checklist: Vec::new(),
         comments: Vec::new(),
+        agent,
         issue: None,
         raw: data.to_vec(),
     };

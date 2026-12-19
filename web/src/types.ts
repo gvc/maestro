@@ -2,6 +2,18 @@
 
 export type Look = 'plain' | 'cyber';
 
+/** The CLI that the agents of a project, or of a task, run. */
+export type AgentCli = 'claude' | 'codex' | 'opencode';
+
+/** Each CLI, by the name that it has on the page. */
+export const AGENT_CLIS: readonly { cli: AgentCli; title: string }[] = [
+  { cli: 'claude', title: 'Claude Code' },
+  { cli: 'codex', title: 'Codex' },
+  { cli: 'opencode', title: 'opencode' },
+];
+
+export const cliTitle = (cli: AgentCli) => AGENT_CLIS.find((c) => c.cli === cli)?.title ?? cli;
+
 export interface Page {
   error: string | null;
   /** The look that the TUI and the pages of pull requests have too. */
@@ -13,6 +25,7 @@ export interface Page {
 export interface Project {
   name: string;
   prefix: string;
+  agentCli: AgentCli;
   repo: string;
   claudeConfigDir: string;
   permissionMode: string;
@@ -40,6 +53,9 @@ export interface Task {
   issue: { number: number; url: string; mine: boolean } | null;
   /** The done task is inside its keep period. */
   kept: boolean;
+  /** The task's own agent CLI. Null follows the project. */
+  agentCli: AgentCli | null;
+  /** What its agent does: `working`, `waiting`, `ready`, `stopped`, `sleeping`, `launching`… */
   agent: string | null;
   launch: Launch | null;
   can: Can;
@@ -59,6 +75,8 @@ export interface Comment {
 }
 
 export interface Launch {
+  /** The CLI that the agent runs. */
+  agentCli: AgentCli;
   branch: string;
   worktree: string;
   agentError: string | null;

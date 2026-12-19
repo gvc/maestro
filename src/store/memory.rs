@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use super::backend::{
     ProjectBackend, ProjectCheck, TaskBackend, TaskEdit, check_deletable, check_movable, next_id,
 };
-use super::{Clock, Comment, Config, Project, ProjectEdit, Status, Task};
+use super::{AgentCli, Clock, Comment, Config, Project, ProjectEdit, Status, Task};
 use crate::error::{Error, ErrorKind, Result};
 
 /// Tasks in memory, by project.
@@ -83,6 +83,7 @@ impl TaskBackend for MemoryTasks {
         title: &str,
         description: &str,
         status: &Status,
+        agent: Option<AgentCli>,
     ) -> Result<Task> {
         let mut tasks = self.tasks.lock().unwrap();
         let tasks = tasks.entry(project.name.clone()).or_default();
@@ -97,6 +98,7 @@ impl TaskBackend for MemoryTasks {
             description: description.into(),
             checklist: Vec::new(),
             comments: Vec::new(),
+            agent,
             issue: None,
             raw: Vec::new(),
         };

@@ -1,12 +1,14 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { App } from './App';
 import { aTask, anAgent, page } from './fixtures';
-import type { Look, Task } from './types';
+import type { AgentCli, Look, Task } from './types';
 
 /** The server: what it sends to the page, and what the page posts. */
 let send: (tasks: Task[], look?: Look) => void;
+/** The agent CLI of a project, when it is not Claude Code. */
+let projectCli: Record<string, AgentCli>;
 let posts: [string, unknown][];
 let answer: () => Response;
 /** The system does not ask for less motion. */
@@ -16,14 +18,18 @@ class Events {
   static CLOSED = 2;
   onmessage?: (e: { data: string }) => void;
   constructor() {
-    send = (tasks, look) =>
-      act(() => this.onmessage?.({ data: JSON.stringify(page(tasks, look)) }));
+    send = (tasks, look) => {
+      const sent = page(tasks, look);
+      for (const p of sent.projects) p.agentCli = projectCli[p.name] ?? p.agentCli;
+      act(() => this.onmessage?.({ data: JSON.stringify(sent) }));
+    };
   }
   close() {}
 }
 
 beforeEach(() => {
   posts = [];
+  projectCli = {};
   moves = false;
   answer = () => Response.json(null);
   vi.stubGlobal('EventSource', Events);
@@ -172,6 +178,81 @@ test('a new task launches at once with ctrl+enter or its button, and not with âŒ
     expect(paths).toEqual(['/api/tasks', ...(launches ? ['/api/tasks/A-2/start'] : [])]);
     expect(screen.queryByRole('dialog')).toBeNull();
   }
+});
+
+test('a new task runs the CLI of its project until the user picks another', async () => {
+  projectCli = { b: 'codex' };
+  send([todo('A-1')]);
+  answer = () => Response.json('A-2');
+  const field = (label: string) =>
+    within(screen.getByRole('dialog')).getByLabelText<HTMLSelectElement>(label);
+  const agent = () => field('Agent');
+  const project = () => field('Project');
+  press('n');
+  fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Sort' } });
+  expect(agent().value).toBe('claude');
+  expect(agent().selectedOptions[0]?.textContent).toBe("Claude Code (the project's)");
+  fireEvent.change(project(), { target: { value: 'b' } });
+  expect(agent().value).toBe('codex');
+  fireEvent.change(agent(), { target: { value: 'opencode' } });
+  fireEvent.change(project(), { target: { value: 'a' } });
+  expect(agent().value).toBe('opencode');
+  fireEvent.click(screen.getByText('Create'));
+  await settle();
+  expect(posts[0]?.[1]).toMatchObject({ project: 'a', agent: 'opencode' });
+
+  // The project's CLI is no choice of the task's own: it follows its project.
+  press('n');
+  fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Sort' } });
+  fireEvent.change(agent(), { target: { value: 'codex' } });
+  fireEvent.change(project(), { target: { value: 'b' } });
+  fireEvent.click(screen.getByText('Create'));
+  await settle();
+  expect(posts[1]?.[1]).toMatchObject({ project: 'b', agent: null });
+});
+
+test('the edit form changes the CLI of a task, and not of a launched one', async () => {
+  const launched = { ...anAgent(), agentCli: 'opencode' as const };
+  send([
+    aTask('A-1', { agentCli: 'codex' }),
+    aTask('A-2', { status: 'in-progress', launch: launched }),
+  ]);
+  const agent = () => screen.getByLabelText<HTMLSelectElement>('Agent');
+  // In progress comes first. The details name a CLI other than Claude Code.
+  expect(selected()).toContain('A-2');
+  const meta = (id: string) =>
+    screen.getByRole('article', { name: id }).querySelector('.meta')?.textContent;
+  expect(meta('A-2')).toContain('opencode');
+  press('e');
+  expect(agent().disabled).toBe(true);
+  expect(agent().value).toBe('opencode');
+  expect(agent().closest('label')?.title).toBe('Its agent runs opencode.');
+  fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+
+  press('j');
+  expect(meta('A-1')).toContain('Codex');
+  press('e');
+  expect(agent().value).toBe('codex');
+  fireEvent.change(agent(), { target: { value: 'claude' } });
+  fireEvent.click(screen.getByText('Save'));
+  await settle();
+  expect(posts).toEqual([['/api/tasks/A-1/edit', { agent: { from: 'codex', to: null } }]]);
+});
+
+test('a project runs the CLI of its form, and the Claude settings say when they are unused', async () => {
+  send([]);
+  press('N');
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'app' } });
+  fireEvent.change(screen.getByLabelText('Repo'), { target: { value: '~/app' } });
+  const agent = screen.getByLabelText<HTMLSelectElement>('Agent');
+  expect(agent.value).toBe('claude');
+  const dir = screen.getByLabelText<HTMLInputElement>('Claude dir');
+  expect(dir.placeholder).toBe('optional, e.g. ~/.claude-work');
+  fireEvent.change(agent, { target: { value: 'opencode' } });
+  expect(dir.placeholder).toBe('unused: Claude Code reads it');
+  fireEvent.click(screen.getByText('Create'));
+  await settle();
+  expect(posts).toEqual([['/api/projects', { name: 'app', repo: '~/app', agent: 'opencode' }]]);
 });
 
 test('a launch that fails after the create says why, and the form closes', async () => {

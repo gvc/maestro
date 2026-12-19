@@ -23,7 +23,9 @@ use serde::{Deserialize, Serialize};
 use super::backend::{TaskBackend, TaskEdit, check_deletable, check_movable};
 use super::files::Files;
 use super::task::ISSUE_SUFFIX;
-use super::{DirLock, Project, Status, Task, create_dir_all, id_order, issue, write_atomic};
+use super::{
+    AgentCli, DirLock, Project, Status, Task, create_dir_all, id_order, issue, write_atomic,
+};
 use crate::error::{Error, ErrorKind, Result};
 use crate::exec::Deadline;
 use crate::gh::{
@@ -40,6 +42,10 @@ const CACHE_FILE: &str = "cache.json";
 /// The numbers of the issues whose ID has the suffix. Their IDs name worktrees and records, so they
 /// stay when the task file that had the ID goes away.
 const SUFFIXED_FILE: &str = "suffixed.json";
+
+/// The CLI of the agent of each issue whose task names one, by issue number. An issue has no place
+/// for it, and it is the user's choice on this computer, so it stays here.
+const AGENTS_FILE: &str = "agents.json";
 
 /// The time between two reads of the issues of a project while the TUI is open.
 pub(super) const READ_INTERVAL: Duration = Duration::from_secs(30);
@@ -202,6 +208,40 @@ impl Github {
         read_json(&self.dir(&p.name).join(SUFFIXED_FILE))
     }
 
+    /// Returns the agent CLIs of the issues of project `name`, by issue number. A name that is not
+    /// a CLI is left out.
+    fn agents(&self, name: &str) -> Result<BTreeMap<i64, AgentCli>> {
+        let names: BTreeMap<i64, String> = read_json(&self.dir(name).join(AGENTS_FILE))?;
+        Ok(names
+            .into_iter()
+            .filter_map(|(number, cli)| Some((number, AgentCli::parse(&cli).ok()?)))
+            .collect())
+    }
+
+    /// Sets the agent CLI of issue `number` of project `name`, whose directory is locked. `None`
+    /// takes it out.
+    fn set_agent(&self, name: &str, number: i64, agent: Option<AgentCli>) -> Result<()> {
+        let mut agents = self.agents(name)?;
+        let before = agents.clone();
+        match agent {
+            Some(cli) => agents.insert(number, cli),
+            None => agents.remove(&number),
+        };
+        if agents == before {
+            return Ok(());
+        }
+        let names: BTreeMap<i64, &str> = agents.iter().map(|(n, cli)| (*n, cli.name())).collect();
+        write_json(&self.dir(name).join(AGENTS_FILE), &names)
+    }
+
+    /// Returns `issue` as task `id` of `p`, with the agent CLI that the task names.
+    fn task(&self, issue: &Issue, id: &str, p: &Project, agents: &BTreeMap<i64, AgentCli>) -> Task {
+        Task {
+            agent: agents.get(&issue.number).copied(),
+            ..issue::task(issue, id, p)
+        }
+    }
+
     /// Returns the issues of `project`, each with its task ID.
     fn issues(&self, p: &Project) -> Result<Vec<(String, Issue)>> {
         let suffixed = self.suffixed(p)?;
@@ -262,6 +302,29 @@ impl Github {
         cache.changes += 1;
         cache.put(issue);
         self.save(&p, &cache)
+    }
+
+    /// Makes the changes of `edit` to the issue that is task `id` of `project`.
+    fn edit_issue(&self, project: &str, id: &str, edit: &TaskEdit) -> Result<()> {
+        self.update(project, id, |p, issue, repo| {
+            let current = issue::task(issue, id, p);
+            edit.check(&current)?;
+            let mut want = current;
+            edit.apply(&mut want);
+            let mut update = Update::default();
+            if let Some(status) = &edit.status {
+                self.need_label(repo, &status.to)?;
+                update = issue::status_update(issue, &status.to, &repo.labels);
+            }
+            if edit.title.is_some() && want.title != issue.title {
+                update.title = Some(want.title.clone());
+            }
+            if edit.description.is_some() || edit.checklist.is_some() {
+                let body = issue::edited_body(&issue.body, edit, &want)?;
+                update.body = (body != issue.body).then_some(body);
+            }
+            Ok(update)
+        })
     }
 
     /// Makes sure that `repo` has the label of an open issue with `status`.
@@ -374,8 +437,10 @@ impl TaskBackend for Github {
         match self.project(project) {
             Ok(p) => {
                 errs.extend(self.read_when_due(&p));
-                match self.issues(&p) {
-                    Ok(issues) => tasks.extend(issues.iter().map(|(id, i)| issue::task(i, id, &p))),
+                match self.issues(&p).and_then(|i| Ok((i, self.agents(&p.name)?))) {
+                    Ok((issues, agents)) => {
+                        tasks.extend(issues.iter().map(|(id, i)| self.task(i, id, &p, &agents)))
+                    }
                     Err(err) => errs.push(err),
                 }
             }
@@ -391,13 +456,22 @@ impl TaskBackend for Github {
         }
         let p = self.project(project)?;
         let issues = self.issues(&p)?;
+        let agents = self.agents(&p.name)?;
         let issue = issues.iter().find(|(i, _)| i == id);
         issue
-            .map(|(_, i)| issue::task(i, id, &p))
+            .map(|(_, i)| self.task(i, id, &p, &agents))
             .ok_or_else(|| unknown(project, id))
     }
 
-    fn create(&self, p: &Project, title: &str, description: &str, status: &Status) -> Result<Task> {
+    /// The agent CLI goes in [`AGENTS_FILE`] once GitHub has made the issue.
+    fn create(
+        &self,
+        p: &Project,
+        title: &str,
+        description: &str,
+        status: &Status,
+        agent: Option<AgentCli>,
+    ) -> Result<Task> {
         let p = self.project(&p.name)?;
         let (_lock, mut cache) = self.lock(&p)?;
         if cache.repo.id.is_empty() || issue::label_of(status).is_some() {
@@ -427,8 +501,12 @@ impl TaskBackend for Github {
         cache.changes += 1;
         cache.put(made.clone());
         self.save(&p, &cache)?;
+        self.set_agent(&p.name, number, agent)?;
         let id = id_of(&p, number, &self.suffixed(&p)?);
-        Ok(issue::task(&made, &id, &p))
+        Ok(Task {
+            agent,
+            ..issue::task(&made, &id, &p)
+        })
     }
 
     fn set_status(&self, project: &str, id: &str, status: &Status) -> Result<()> {
@@ -473,29 +551,33 @@ impl TaskBackend for Github {
         self.save(&p, &cache)
     }
 
+    /// The agent CLI changes in [`AGENTS_FILE`], after GitHub has the other changes.
     fn edit(&self, project: &str, id: &str, edit: &TaskEdit) -> Result<()> {
         if self.in_file(project, id) {
             return self.0.files.edit(project, id, edit);
         }
-        self.update(project, id, |p, issue, repo| {
-            let current = issue::task(issue, id, p);
-            edit.check(&current)?;
-            let mut want = current;
-            edit.apply(&mut want);
-            let mut update = Update::default();
-            if let Some(status) = &edit.status {
-                self.need_label(repo, &status.to)?;
-                update = issue::status_update(issue, &status.to, &repo.labels);
+        if let Some(agent) = &edit.agent {
+            let p = self.project(project)?;
+            let number = self.number(&p, id)?;
+            let (_lock, _) = self.lock(&p)?;
+            let now = self.agents(&p.name)?.get(&number).copied();
+            if agent.from != now && agent.to != now {
+                return Err(Error::other(format!(
+                    "task {id}: the agent changed during the edit"
+                )));
             }
-            if edit.title.is_some() && want.title != issue.title {
-                update.title = Some(want.title.clone());
-            }
-            if edit.description.is_some() || edit.checklist.is_some() {
-                let body = issue::edited_body(&issue.body, edit, &want)?;
-                update.body = (body != issue.body).then_some(body);
-            }
-            Ok(update)
-        })
+        }
+        let text = edit.text_only();
+        if !text.is_empty() {
+            self.edit_issue(project, id, &text)?;
+        }
+        let Some(agent) = &edit.agent else {
+            return Ok(());
+        };
+        let p = self.project(project)?;
+        let number = self.number(&p, id)?;
+        let (_lock, _) = self.lock(&p)?;
+        self.set_agent(&p.name, number, agent.to)
     }
 
     /// GitHub keeps the comments and the assignment, and gives the issue a number in its new
@@ -532,8 +614,14 @@ impl TaskBackend for Github {
             cache.changes += 1;
             self.save(p, cache)?;
         }
+        let agent = self.agents(&from.name)?.get(&number).copied();
+        self.set_agent(&to.name, moved.number, agent)?;
+        self.set_agent(&from.name, number, None)?;
         let id = id_of(&to, moved.number, &self.suffixed(&to)?);
-        Ok(issue::task(&moved, &id, &to))
+        Ok(Task {
+            agent,
+            ..issue::task(&moved, &id, &to)
+        })
     }
 
     /// An issue that the user wrote is closed as not planned. An issue of another person stays
@@ -551,7 +639,8 @@ impl TaskBackend for Github {
         gh.drop_issue(deadline(), &issue.id, &repo.me.id, issue.viewer_did_author)?;
         cache.changes += 1;
         cache.issues.retain(|i| i.number != number);
-        self.save(&p, &cache)
+        self.save(&p, &cache)?;
+        self.set_agent(&p.name, number, None)
     }
 
     fn file(&self, project: &str, id: &str) -> Option<PathBuf> {

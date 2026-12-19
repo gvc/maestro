@@ -1,5 +1,6 @@
-//! Connects maestro to Claude Code, its agent: the hook settings passed with `claude --settings`,
-//! and the hook payloads those hooks send to `maestro hook`.
+//! Connects maestro to Claude Code, its first agent CLI: the hook settings passed with
+//! `claude --settings`, and the hook payloads those hooks send to `maestro hook`. Codex sends
+//! payloads of the same form, and maestro's opencode plugin too (see [`crate::agents`]).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -23,16 +24,19 @@ pub struct Payload {
     pub tool_name: String,
     /// The kind of a Notification, such as idle_prompt.
     pub notification_type: String,
+    /// The folder the agent works in.
+    pub cwd: String,
 }
 
 impl Payload {
     /// The JSON names of the fields, in declaration order.
-    const FIELDS: [&'static str; 5] = [
+    const FIELDS: [&'static str; 6] = [
         "session_id",
         "hook_event_name",
         "source",
         "tool_name",
         "notification_type",
+        "cwd",
     ];
 
     fn field_mut(&mut self, i: usize) -> &mut String {
@@ -41,7 +45,8 @@ impl Payload {
             1 => &mut self.event,
             2 => &mut self.source,
             3 => &mut self.tool_name,
-            _ => &mut self.notification_type,
+            4 => &mut self.notification_type,
+            _ => &mut self.cwd,
         }
     }
 
@@ -235,14 +240,14 @@ impl<'de> Visitor<'de> for GoString {
 }
 
 /// Maps a hook event, and optionally one value of its matcher field, to an agent state.
-struct Rule {
-    event: &'static str,
+pub(crate) struct Rule {
+    pub event: &'static str,
     /// `""` matches any value.
-    matches: &'static str,
-    state: AgentState,
+    pub matches: &'static str,
+    pub state: AgentState,
 }
 
-const fn rule(event: &'static str, matches: &'static str, state: AgentState) -> Rule {
+pub(crate) const fn rule(event: &'static str, matches: &'static str, state: AgentState) -> Rule {
     Rule {
         event,
         matches,
@@ -276,8 +281,13 @@ const RULES: &[Rule] = &[
 
 /// Returns the agent state that a hook payload reports, or `None` when it reports none.
 pub fn state_for(p: &Payload) -> Option<AgentState> {
+    state_in(RULES, p)
+}
+
+/// Returns the state of the first rule of `rules` that matches a payload, or `None`.
+pub(crate) fn state_in(rules: &[Rule], p: &Payload) -> Option<AgentState> {
     let v = p.match_value();
-    RULES
+    rules
         .iter()
         .find(|r| r.event == p.event && (r.matches.is_empty() || r.matches == v))
         .map(|r| r.state.clone())
@@ -344,11 +354,11 @@ pub fn settings(maestro: &str, home: &str, id: &str) -> Result<String> {
         ),
         timeout: HOOK_TIMEOUT,
     };
-    let hooks = events()
+    let hooks = events(RULES)
         .into_iter()
         .map(|event| {
             let group = MatcherGroup {
-                matcher: matcher(event),
+                matcher: matcher(RULES, event),
                 hooks: [&cmd],
             };
             (event, [group])
@@ -357,10 +367,10 @@ pub fn settings(maestro: &str, home: &str, id: &str) -> Result<String> {
     marshal(&Settings { hooks })
 }
 
-/// Returns the events of [`RULES`], once each, in rule order.
-fn events() -> Vec<&'static str> {
+/// Returns the events of `rules`, once each, in rule order.
+pub(crate) fn events(rules: &[Rule]) -> Vec<&'static str> {
     let mut es: Vec<&'static str> = Vec::new();
-    for r in RULES {
+    for r in rules {
         if !es.contains(&r.event) {
             es.push(r.event);
         }
@@ -368,12 +378,12 @@ fn events() -> Vec<&'static str> {
     es
 }
 
-/// Returns the Claude Code matcher of `event`: the values of its rules joined with `|`, or `""`
+/// Returns the matcher of `event` in `rules`: the values of its rules joined with `|`, or `""`
 /// (match all) when one of them matches any value. The hook still decides the state from the
 /// payload.
-fn matcher(event: &str) -> String {
+pub(crate) fn matcher(rules: &[Rule], event: &str) -> String {
     let mut values = Vec::new();
-    for r in RULES.iter().filter(|r| r.event == event) {
+    for r in rules.iter().filter(|r| r.event == event) {
         if r.matches.is_empty() {
             return String::new();
         }
@@ -383,7 +393,7 @@ fn matcher(event: &str) -> String {
 }
 
 /// Quotes `s` as one word for a POSIX shell.
-fn shell_quote(s: &str) -> String {
+pub(crate) fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 

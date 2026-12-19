@@ -58,8 +58,11 @@ pub(super) static COLUMNS: [&[Section]; 2] = [
             ],
         ),
         (
-            "Project field",
-            &[("type", "filter the projects"), ("← →", "pick a project")],
+            "Project and agent fields",
+            &[
+                ("type", "filter the projects"),
+                ("← →", "pick a project, a CLI"),
+            ],
         ),
         (
             "Yes or no question",

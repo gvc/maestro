@@ -1,5 +1,5 @@
-//! Gives a task its agent: a git worktree and branch, a launch record, and a Rex tab that runs
-//! Claude Code in the worktree.
+//! Gives a task its agent: a git worktree and branch, a launch record, and a Rex tab that runs the
+//! agent's CLI in the worktree: Claude Code, Codex or opencode.
 
 mod cleanup;
 mod git;
@@ -18,12 +18,12 @@ pub use prompt::{grill_rules, junji_rules, prompt};
 pub use recover::Check;
 pub use skill::Skill;
 
-use crate::claude;
+use crate::agents::{BIN_ENV, TASK_ENV};
 use crate::error::{Error, Result, quote};
 use crate::exec::{self, Deadline};
-use crate::gh;
 use crate::rex;
-use crate::store::{self, Clock, Launch, PrPane, Project, RexPane, Status, Store};
+use crate::store::{self, AgentCli, Clock, Launch, PrPane, Project, RexPane, Status, Store};
+use crate::{claude, codex, gh, opencode};
 
 /// Launches tasks, focuses the tabs of launched tasks, shows and merges their pull requests, and
 /// cleans up done tasks.
@@ -41,6 +41,10 @@ pub struct Launcher {
     /// The claude binary. Empty means `claude`, looked up in `PATH` at launch. Rex gets an
     /// absolute path: a pane's `PATH` is the login profile's, which may lack claude.
     pub claude: String,
+    /// The codex binary, as `claude` is the claude one.
+    pub codex: String,
+    /// The opencode binary, as `claude` is the claude one.
+    pub opencode: String,
     /// The Claude config folder of the agents of projects that set no `claude_config_dir`. Empty
     /// means that it is not known.
     pub claude_dir: String,
@@ -56,12 +60,21 @@ pub struct Launcher {
     pub(crate) review: Mutex<()>,
 }
 
-/// The Claude model of agents whose project sets none. It is an alias, so agents get the latest
-/// Opus model.
+/// The Claude model of Claude Code agents whose project sets none. It is an alias, so agents get
+/// the latest Opus model.
 pub const DEFAULT_MODEL: &str = "opus";
 
+/// How an agent starts.
+enum Start<'a> {
+    /// In a new conversation: the session ID to give it, empty for a CLI that names its sessions
+    /// itself, and the first prompt.
+    New { session: &'a str, prompt: String },
+    /// In the conversation of a session.
+    Resume { session: &'a str },
+}
+
 impl Launcher {
-    /// Returns a launcher with no gh, claude from `PATH`, no user and the system clock.
+    /// Returns a launcher with no gh, the agent CLIs from `PATH`, no user and the system clock.
     pub fn new(store: Store, rex: rex::Client, maestro: impl Into<String>) -> Launcher {
         Launcher {
             store,
@@ -71,6 +84,8 @@ impl Launcher {
             terminal_browser: None,
             maestro: maestro.into(),
             claude: String::new(),
+            codex: String::new(),
+            opencode: String::new(),
             claude_dir: String::new(),
             user: String::new(),
             git_env: Vec::new(),
@@ -91,9 +106,9 @@ impl Launcher {
     ///
     /// 1. the git worktree and branch, from the project repository, with the branch recorded in
     ///    the repository's git config;
-    /// 2. the launch record (worktree, branch, Claude session ID);
-    /// 3. a Rex tab, in the session labelled with the project name, running claude with the hook
-    ///    settings and the launch prompt;
+    /// 2. the launch record (agent CLI, worktree, branch, session ID);
+    /// 3. a Rex tab, in the session labelled with the project name, running the task's agent CLI
+    ///    with maestro's hooks and the launch prompt;
     /// 4. the Rex pane, saved in the record;
     /// 5. the task status, in progress.
     ///
@@ -141,22 +156,19 @@ impl Launcher {
             return Err(store::launched_error(id));
         }
         check_repo(p)?;
-        let (claude, agent_args) = self.agent_args(p, id)?;
-        let session = uuid::Uuid::new_v4().to_string();
+        let cli = t.agent_cli(p);
+        // A missing CLI stops the launch before it changes anything.
+        let bin = self.bin(cli)?;
+        let session = match cli {
+            AgentCli::Claude => uuid::Uuid::new_v4().to_string(),
+            // Codex names the session itself, and its hooks report it.
+            AgentCli::Codex => String::new(),
+            AgentCli::Opencode => opencode::new_session_id(),
+        };
 
         let path = worktree_path(&p.repo, id);
         let base = branch_name(&self.user, &t.title);
         let branch = self.ensure_worktree(deadline, &p.repo, &path, id, &base)?;
-        let mut rec = Launch {
-            project: p.name.clone(),
-            id: id.to_owned(),
-            session_id: session.clone(),
-            worktree: path.clone(),
-            branch: branch.clone(),
-            launched: Some(self.now()),
-            ..Launch::default()
-        };
-        self.store.create_launch(&rec)?;
 
         let mut text = prompt(&t, &branch, &self.maestro);
         match skill {
@@ -164,15 +176,23 @@ impl Launcher {
             Some(Skill::Junji) => text.push_str(&junji_rules(id, &self.maestro)),
             None => {}
         }
-        let mut args = vec![claude, "--session-id".into(), session];
-        args.extend(agent_args);
-        args.push(text);
-        let cmd = rex::Command {
-            args,
-            env: self.agent_env(p),
-            dir: path,
-            keep_open: false,
+        let start = Start::New {
+            session: &session,
+            prompt: text,
         };
+        let cmd = self.agent_command(p, cli, bin, id, &path, start)?;
+        let mut rec = Launch {
+            project: p.name.clone(),
+            id: id.to_owned(),
+            session_id: session.clone(),
+            worktree: path.clone(),
+            branch: branch.clone(),
+            launched: Some(self.now()),
+            agent: cli,
+            ..Launch::default()
+        };
+        self.store.create_launch(&rec)?;
+
         let label = tab_label(id, &t.title);
         let pane = match self.rex.open(deadline, &p.name, &label, &cmd) {
             Ok(pane) => pane,
@@ -190,33 +210,91 @@ impl Launcher {
         Ok(rec)
     }
 
-    /// Returns the absolute path of claude and the arguments every agent of task `id` gets after
-    /// its session arguments: the hook settings, the model (`p`'s, else [`DEFAULT_MODEL`]), and
-    /// the permission mode when `p` sets one.
-    fn agent_args(&self, p: &Project, id: &str) -> Result<(String, Vec<String>)> {
-        let claude = self.claude_path()?;
-        let home = self.store.home.to_string_lossy();
-        let settings = claude::settings(&self.maestro, &home, id)?;
-        let model = if p.model.is_empty() {
-            DEFAULT_MODEL
+    /// Returns the command of a Rex tab, in the folder `dir`, that runs the agent of task `id` of
+    /// project `p` with `cli`, whose binary is `bin`, as `start` says: with the hooks that report
+    /// its state, the model, and for Claude Code the permission mode of the project.
+    fn agent_command(
+        &self,
+        p: &Project,
+        cli: AgentCli,
+        bin: String,
+        id: &str,
+        dir: &str,
+        start: Start,
+    ) -> Result<rex::Command> {
+        let home = self.store.home.to_string_lossy().into_owned();
+        let mut env = if cli == AgentCli::Claude {
+            self.claude_env(p)
         } else {
-            &p.model
+            vec![format!("{}={home}", store::HOME_ENV)]
         };
-        let mut args = vec![
-            "--settings".into(),
-            settings,
-            "--model".into(),
-            model.to_owned(),
-        ];
-        if !p.permission_mode.is_empty() {
-            args.extend(["--permission-mode".into(), p.permission_mode.clone()]);
+        let model = agent_model(p, cli);
+        let mut args = vec![bin];
+        match cli {
+            AgentCli::Claude => {
+                match start {
+                    Start::New { session, .. } => {
+                        args.extend(["--session-id".into(), session.into()])
+                    }
+                    Start::Resume { session } => args.extend(["--resume".into(), session.into()]),
+                }
+                let settings = claude::settings(&self.maestro, &home, id)?;
+                args.extend([
+                    "--settings".into(),
+                    settings,
+                    "--model".into(),
+                    model.into(),
+                ]);
+                if !p.permission_mode.is_empty() {
+                    args.extend(["--permission-mode".into(), p.permission_mode.clone()]);
+                }
+                if let Start::New { prompt, .. } = start {
+                    args.push(prompt);
+                }
+            }
+            AgentCli::Codex => {
+                if let Start::Resume { .. } = start {
+                    args.push("resume".into());
+                }
+                args.extend(codex::config_args(&self.maestro, &home)?);
+                if !model.is_empty() {
+                    args.extend(["--model".into(), model.into()]);
+                }
+                match start {
+                    // The prompt is never an option, nor the name of a command of codex.
+                    Start::New { prompt, .. } => args.extend(["--".into(), prompt]),
+                    Start::Resume { session } => args.push(session.into()),
+                }
+                env.push(format!("{TASK_ENV}={id}"));
+            }
+            AgentCli::Opencode => {
+                let plugin = opencode::write_plugin(&self.store.home)?;
+                let config = opencode::config(&plugin.to_string_lossy(), model)?;
+                let session = match &start {
+                    Start::New { session, .. } | Start::Resume { session } => *session,
+                };
+                args.extend(["--standalone".into(), "--session".into(), session.into()]);
+                if let Start::New { prompt, .. } = start {
+                    args.extend(["--prompt".into(), prompt]);
+                }
+                env.extend([
+                    format!("{TASK_ENV}={id}"),
+                    format!("{BIN_ENV}={}", self.maestro),
+                    format!("{}={config}", opencode::CONFIG_ENV),
+                ]);
+            }
         }
-        Ok((claude, args))
+        Ok(rex::Command {
+            args,
+            env,
+            dir: dir.to_owned(),
+            keep_open: false,
+        })
     }
 
-    /// Returns the environment of an agent of project `p`: the maestro home, and
+    /// Returns the environment of a claude of project `p`: the maestro home, and
     /// `CLAUDE_CONFIG_DIR` only when `p` sets it.
-    fn agent_env(&self, p: &Project) -> Vec<String> {
+    fn claude_env(&self, p: &Project) -> Vec<String> {
         let mut env = vec![format!(
             "{}={}",
             store::HOME_ENV,
@@ -228,11 +306,26 @@ impl Launcher {
         env
     }
 
-    fn claude_path(&self) -> Result<String> {
-        if !self.claude.is_empty() {
-            return exec::absolute(&self.claude);
+    /// Returns the absolute path of the binary of `cli`: the launcher's, else the one in `PATH`.
+    fn bin(&self, cli: AgentCli) -> Result<String> {
+        let set = match cli {
+            AgentCli::Claude => &self.claude,
+            AgentCli::Codex => &self.codex,
+            AgentCli::Opencode => &self.opencode,
+        };
+        if !set.is_empty() {
+            let path = exec::absolute(set)?;
+            let dir = std::path::Path::new(&path)
+                .parent()
+                .unwrap_or(std::path::Path::new("/"));
+            let name = std::path::Path::new(&path).file_name().unwrap_or_default();
+            return exec::look_in(&name.to_string_lossy(), dir.as_os_str())
+                .map(|found| found.to_string_lossy().into_owned())
+                .map_err(|_| {
+                    Error::other(format!("find {cli}: {path} is not an executable file"))
+                });
         }
-        let found = exec::look_path("claude").map_err(|e| e.wrap("find claude"))?;
+        let found = exec::look_path(cli.name()).map_err(|e| e.wrap(format_args!("find {cli}")))?;
         exec::absolute(&found.to_string_lossy())
     }
 
@@ -325,6 +418,19 @@ impl Launcher {
         self.gh
             .as_ref()
             .ok_or_else(|| Error::other("gh is not set up"))
+    }
+}
+
+/// Returns the model of an agent of project `p` that runs `cli`: the project's, for the project's
+/// own CLI, else [`DEFAULT_MODEL`] for Claude Code. Empty leaves the model to the CLI: a model of
+/// one CLI means nothing to another.
+fn agent_model(p: &Project, cli: AgentCli) -> &str {
+    if cli == p.agent && !p.model.is_empty() {
+        &p.model
+    } else if cli == AgentCli::Claude {
+        DEFAULT_MODEL
+    } else {
+        ""
     }
 }
 

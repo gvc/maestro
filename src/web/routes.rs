@@ -18,7 +18,7 @@ use tokio_stream::wrappers::WatchStream;
 use super::board::{Board, Failure, Outcome};
 use super::{assets, guard};
 use crate::launch::Skill;
-use crate::store::{Change, ChecklistItem, Look, Project, ProjectEdit, Status, TaskEdit};
+use crate::store::{AgentCli, Change, ChecklistItem, Look, Project, ProjectEdit, Status, TaskEdit};
 
 type Shared = State<Arc<Board>>;
 
@@ -108,6 +108,9 @@ struct NewTask {
     #[serde(default)]
     checklist: Vec<String>,
     status: String,
+    /// The agent CLI of the task. None, or the project's, follows the project.
+    #[serde(default)]
+    agent: Option<AgentCli>,
 }
 
 async fn create(State(board): Shared, Json(new): Json<NewTask>) -> Response {
@@ -119,6 +122,7 @@ async fn create(State(board): Shared, Json(new): Json<NewTask>) -> Response {
             &new.description,
             &new.checklist,
             status,
+            new.agent,
         )
     })
     .await
@@ -151,6 +155,8 @@ struct Edit {
     title: Option<Edited<String>>,
     description: Option<Edited<String>>,
     checklist: Option<Edited<Vec<Item>>>,
+    /// The task's own agent CLI; null follows the project.
+    agent: Option<Edited<Option<AgentCli>>>,
 }
 
 async fn edit(State(board): Shared, Path(id): Path<String>, Json(edit): Json<Edit>) -> Response {
@@ -168,6 +174,7 @@ async fn edit(State(board): Shared, Path(id): Path<String>, Json(edit): Json<Edi
             status: None,
             description: edit.description.map(|e| e.change(trimmed)),
             checklist: edit.checklist.map(|e| e.change(items)),
+            agent: edit.agent.map(|e| e.change(|cli| cli)),
         };
         board.edit(&id, &edit)
     })
@@ -358,6 +365,8 @@ struct NewProject {
     #[serde(default)]
     prefix: String,
     #[serde(default)]
+    agent: AgentCli,
+    #[serde(default)]
     claude_config_dir: String,
     #[serde(default)]
     permission_mode: String,
@@ -369,6 +378,7 @@ async fn add_project(State(board): Shared, Json(new): Json<NewProject>) -> Respo
             name: new.name.trim().into(),
             repo: new.repo.trim().into(),
             prefix: new.prefix.trim().to_uppercase(),
+            agent: new.agent,
             claude_config_dir: new.claude_config_dir.trim().into(),
             permission_mode: new.permission_mode.trim().into(),
             ..Project::default()
@@ -383,6 +393,7 @@ async fn add_project(State(board): Shared, Json(new): Json<NewProject>) -> Respo
 struct Settings {
     repo: Option<String>,
     prefix: Option<String>,
+    agent: Option<AgentCli>,
     claude_config_dir: Option<String>,
     permission_mode: Option<String>,
     model: Option<String>,
@@ -400,6 +411,7 @@ async fn edit_project(
         let edit = ProjectEdit {
             repo: text(s.repo),
             prefix: text(s.prefix).map(|p| p.to_uppercase()),
+            agent: s.agent,
             claude_config_dir: text(s.claude_config_dir),
             permission_mode: text(s.permission_mode),
             model: text(s.model),

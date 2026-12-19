@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use super::task::split_id;
-use super::{ChecklistItem, Config, Project, ProjectEdit, Status, Task};
+use super::{AgentCli, ChecklistItem, Config, Project, ProjectEdit, Status, Task};
 use crate::error::{Error, Result};
 
 /// Where the tasks of a project live: the `backend` key of its entry in `config.yml`.
@@ -49,13 +49,15 @@ pub trait TaskBackend: Send + Sync {
 
     fn get(&self, project: &str, id: &str) -> Result<Task>;
 
-    /// Makes a task, gives it an ID, and returns it.
+    /// Makes a task, gives it an ID, and returns it. `agent` is the CLI of the task's agent when it
+    /// is not the project's.
     fn create(
         &self,
         project: &Project,
         title: &str,
         description: &str,
         status: &Status,
+        agent: Option<AgentCli>,
     ) -> Result<Task>;
 
     /// Changes the status. A task that becomes done gets the time as its done time, and a task
@@ -127,6 +129,8 @@ pub struct TaskEdit {
     pub status: Option<Change<Status>>,
     pub description: Option<Change<String>>,
     pub checklist: Option<Change<Vec<ChecklistItem>>>,
+    /// The CLI of the task's agent. `None` in the change follows the project.
+    pub agent: Option<Change<Option<AgentCli>>>,
 }
 
 impl TaskEdit {
@@ -137,6 +141,7 @@ impl TaskEdit {
             status: Change::between(&from.status, &to.status),
             description: Change::between(&from.description, &to.description),
             checklist: Change::between(&from.checklist, &to.checklist),
+            agent: Change::between(&from.agent, &to.agent),
         }
     }
 
@@ -160,6 +165,7 @@ impl TaskEdit {
                 stale(&self.description, &current.description),
             ),
             ("checklist", stale(&self.checklist, &current.checklist)),
+            ("agent", stale(&self.agent, &current.agent)),
         ]
         .into_iter()
         .filter_map(|(field, stale)| stale.then_some(field))
@@ -186,6 +192,17 @@ impl TaskEdit {
         }
         if let Some(c) = &self.checklist {
             t.checklist.clone_from(&c.to);
+        }
+        if let Some(c) = &self.agent {
+            t.agent = c.to;
+        }
+    }
+
+    /// The edit without its change of the agent, which some back-ends keep apart from the text.
+    pub(super) fn text_only(&self) -> TaskEdit {
+        TaskEdit {
+            agent: None,
+            ..self.clone()
         }
     }
 }

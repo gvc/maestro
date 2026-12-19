@@ -10,7 +10,7 @@ tasks. maestro manages the worktrees, branches, terminal tabs and agents.
 The loop:
 
 ```
- create task ──> enter ──> worktree + branch + Rex tab + Claude Code
+ create task ──> enter ──> worktree + branch + Rex tab + agent
                                       │
           agent works, ticks the checklist, pushes, opens a PR
                                       │
@@ -20,10 +20,11 @@ The loop:
 The binary has three entry points. The TUI (`maestro` with no arguments) is where you create, launch
 and watch tasks, and where you see what their agents cost. `maestro web` does most of that in a
 browser on the same computer (see Web page). With the CLI, agents and scripts create tasks
-(`maestro new`), and agents and Claude Code hooks write back to a task (`maestro comment`, `check`,
+(`maestro new`), and agents and their hooks write back to a task (`maestro comment`, `check`,
 `done`, `review`, `waiting`, `hook`). All three use the same files.
 
-Each agent is a Claude Code process in a Rex tab, and `gh` finds and merges the pull requests. No
+Each agent is a Claude Code, Codex or opencode process in a Rex tab (see Agent CLIs), and `gh` finds
+and merges the pull requests. No
 maestro process runs while the TUI and `maestro web` are closed. Agents keep running in Rex, and
 the TUI rebuilds its view from disk, Rex, git and `gh` when it opens again.
 
@@ -44,6 +45,14 @@ On 2026-12-16 `maestro web` ran the loop from Chrome, again on the scratch repos
 Claude Code and `gh`. A launch, live agent state, the PR page, sleep and resume, Show in Rex, a
 refused merge after a late push, the merge and its cleanup all worked.
 
+On 2026-12-19 an opencode agent (v2.5.1, with the free model `opencode/big-pickle`) ran through
+`maestro web` on a scratch repository with real Rex: the launch, live agent state (working, then
+ready), sleep, a resume into the same conversation, and the state of a new turn after it. A Codex
+agent (0.179) then ran the same way, but with no model: Codex was not logged in, so it got a dummy
+key, an endpoint that refused every connection, and its hook trust bypassed. Its hooks reported
+working and ready under Codex's own session ID, sleep took that session, and resume reopened the
+conversation.
+
 ## Usage
 
 ### Setup
@@ -54,8 +63,8 @@ refused merge after a late push, the merge and its cleanup all worked.
    [Node](https://nodejs.org) with [pnpm](https://pnpm.io) for the web app. Claude Code hooks and
    the launch prompt call maestro by its absolute path, so use an installed binary: `cargo clean`
    deletes the one that `cargo run` starts. You can install a new version while agents run.
-2. Have `rex`, `claude`, `gh` and `git` on the PATH of the shell that starts the TUI. `gh` must be
-   logged in.
+2. Have `rex`, `gh`, `git` and the CLI of each project's agents (`claude`, `codex` or `opencode`) on
+   the PATH of the shell that starts the TUI. `gh` must be logged in.
 3. In each project repository, ignore the worktree folder: add `.claude/worktrees/` to
    `.gitignore` or `.git/info/exclude`. maestro does not edit either file.
 4. Write `~/.maestro/config.yml` (below), or add projects from the TUI with `N`.
@@ -65,7 +74,8 @@ refused merge after a late push, the merge and its cleanup all worked.
 
 The first launch in a repository opens Claude Code's workspace-trust dialog in the agent's tab.
 Answer it there. Saying yes trusts the whole repository, so later launches do not ask. Until it is
-answered, no hook runs and the task shows no agent state.
+answered, no hook runs and the task shows no agent state. Codex asks the same about the folder, and
+once more about maestro's hooks (see Agent CLIs).
 
 ### `config.yml`
 
@@ -74,9 +84,10 @@ projects:
   maestro:                             # project name: ^[A-Za-z0-9][A-Za-z0-9._-]*$
     repo: ~/code/maestro               # required; ~/ is expanded
     prefix: MAE                        # optional; default: first 3 letters of the name, upper-cased
-    claude_config_dir: ~/.claude-personal  # optional; empty: CLAUDE_CONFIG_DIR is not set
-    permission_mode: acceptEdits       # optional; passed to claude as --permission-mode
-    model: sonnet                      # optional; passed to claude as --model; default: opus
+    agent: codex                       # optional; the CLI of its agents: claude (default), codex or opencode
+    claude_config_dir: ~/.claude-personal  # optional; Claude Code only; empty: CLAUDE_CONFIG_DIR is not set
+    permission_mode: acceptEdits       # optional; Claude Code only; passed to claude as --permission-mode
+    model: sonnet                      # optional; the model of the project's CLI; Claude's default: opus
     keep_done_days: 14                 # optional; days done tasks stay in the Done view; default: 7
     archived: true                     # optional; hides the project and its tasks; default: false
     backend: github                    # optional; where new tasks go: files (default) or github
@@ -86,9 +97,14 @@ projects:
 - Unknown keys are an error. Prefixes must be unique.
 - `claude_config_dir` empty and `claude_config_dir: ~/.claude` differ. With the second, Claude
   reads `.claude.json` inside that folder instead of `~/.claude.json`.
+- `agent` is `claude`, `codex` or `opencode`, and any other value is an error. A task can run
+  another CLI than its project's (see Task files and Agent CLIs).
 - Without `permission_mode`, the agent follows your own Claude Code settings.
-- Without `model`, the agent runs Opus: maestro passes `--model opus`. A resumed agent gets the same
-  `--model`. `/model` inside the agent still switches the model for that session.
+- Without `model`, a Claude Code agent runs Opus: maestro passes `--model opus`. A resumed agent gets
+  the same `--model`. `/model` inside the agent still switches the model for that session.
+- `model` is for the CLI of the project: a Codex model such as `gpt-5.5`, or an opencode one as
+  `provider/model`. A task that runs another CLI gets that CLI's default model, and Codex and
+  opencode agents without a `model` get their CLI's default too.
 - Without `keep_done_days`, or with `0`, a done task stays in the Done view for 7 days. Tasks of a
   project that is not in `config.yml` get 7 days too. A negative value is an error.
 - `backend` is `files` or `github`, and any other value is an error. With `github`, new tasks are
@@ -116,6 +132,7 @@ is the ID (`MAE-12`).
 title: Add a greeting script
 status: todo            # backlog | todo | in-progress | done
 project: maestro
+agent: codex            # optional; claude | codex | opencode; default: the project's
 created: 2026-12-09T08:14:16-03:00
 done: 2026-12-10T17:02:40-03:00   # written when the task becomes done
 ---
@@ -138,6 +155,12 @@ You can edit a task file by hand (or with `e`). maestro edits only the `status:`
 and the checklist boxes, and appends comments at the end, so hand edits survive. Unknown front
 matter keys are kept. A move to another project (`P`) also rewrites the `project:` line and gives
 the file a new name.
+
+`agent:` overrides the project's CLI for this task. Without the key, or with it empty, the task runs
+the project's CLI, and follows the project when that changes. `e` is how the TUI changes it on a
+task that exists. An unknown CLI makes the task unreadable until you fix the line. Once the task
+has launched, its agent keeps the CLI it was launched with, as the launch record says: maestro
+refuses to change the key then, though a hand edit of the file can, with no effect on the agent.
 
 `D` moves the file to `~/.maestro/deleted/<project>/`. To undo it, move the file back. No other task
 gets the ID in the meantime.
@@ -168,6 +191,7 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
 | description | the text of the issue, less its checklist |
 | checklist | the `## Checklist` section of the text |
 | comments | the comments of the issue |
+| agent CLI of the task | not on GitHub: `~/.maestro/issues/<project>/agents.json` |
 
 - maestro reads the issues every 30 seconds while the TUI or `maestro web` is open. A change that
   you or an agent makes through maestro shows at once.
@@ -189,6 +213,8 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
 - Two projects cannot have their issues in one repository.
 - The prefix of the project cannot change while it has a launched task, because worktrees and
   records have the ID in their names.
+- The agent CLI of an issue is a choice of this computer: maestro keeps it beside the cache, and `e`
+  shows it as the `agent:` line of the Markdown copy. Another computer runs the project's CLI.
 
 ### Keys
 
@@ -198,7 +224,7 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
 | `/` | anywhere | filter by project (form: type to filter, `←` `→` pick, `enter` apply, `esc` cancel) |
 | `esc` | anywhere | show all projects |
 | `↑` `↓`, `k` `j` | anywhere | select a task or a project; in the Stats view, scroll the table |
-| `n` | Tasks or Backlog view | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `ctrl+a` `ctrl+e` jump to the start and the end, `alt+backspace` `alt+delete` delete the word before and after the cursor, `enter` create, `ctrl+enter` create and launch, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches) |
+| `n` | Tasks or Backlog view | new task in the view's status (form: `tab` / `shift+tab` change field, `←` `→` move the cursor, `alt+←` `alt+→` move by word, `ctrl+a` `ctrl+e` jump to the start and the end, `alt+backspace` `alt+delete` delete the word before and after the cursor, `enter` create, `ctrl+enter` create and launch, `esc` cancel; on the project field, type to filter and `←` `→` pick among the matches; on the agent field, `←` `→` pick the CLI) |
 | `n` | Projects view | new project, as `N` |
 | `N` | anywhere | new project in `config.yml` (form: name, repo, prefix, Claude config dir, permission mode; keys as in the task form, less `ctrl+enter`) |
 | `e` | Projects view | edit the project (form: repo, prefix, Claude config dir, permission mode, model, days to keep done tasks; `enter` save, `esc` cancel) |
@@ -245,6 +271,9 @@ first, then `tab field`, then `type filter`.
 │  Project                                                             │
 │   MAE maestro                                                        │
 │                                                                      │
+│  Agent                                                               │
+│   Claude Code · the project's                                        │
+│                                                                      │
 │   Create enter   Create and launch ctrl+enter   Cancel esc           │
 ╰──────────────────────────────────────────────────────────────────────╯
 ```
@@ -253,10 +282,14 @@ The list stays in place behind it, dimmed. The first line names the list that ge
 the keys of the focused field. The buttons show the other keys: press the key, as `tab` does not stop
 at a button. An error, such as a missing title, shows above the buttons.
 
-The dialog keeps its size while you type. The title and the description share ten lines, or fewer on
-a short screen, and a longer title or an error takes lines from the description. On a screen of
+The dialog keeps its size while you type. The title and the description share seven lines, or fewer
+on a short screen, and a longer title or an error takes lines from the description. On a screen of
 fewer than 24 rows the dialog has no blank lines. The other forms open below the list, in place of
 the details.
+
+The agent field starts on the CLI of the chosen project, and follows the project field until you
+pick a CLI with `←` `→`. Picking the project's CLI writes no `agent:` key, so the task follows its
+project later too. Typing does nothing in this field.
 
 In the task views and the Projects view, each group has a blank line above and below its rows. On a
 screen of fewer than 20 rows the tasks and projects get these lines.
@@ -329,6 +362,9 @@ its key out of `config.yml`, and an empty prefix becomes the default one.
 
 - A new prefix applies to new tasks. Tasks keep their IDs. A prefix that another project uses, or
   has in the IDs of its tasks on disk, is refused, because an ID must name one task.
+- The agent field picks the CLI with `←` `→`, as in the new-task dialog. A new CLI applies to the
+  next launch of each task that has no CLI of its own. Launched tasks keep theirs. The Claude dir
+  and permissions fields say `unused` when the project runs another CLI.
 - A new model or permission mode applies to the next launch or resume.
 - The repo and the Claude config dir cannot change while the project has launched tasks. The
   worktrees of those tasks are in the repo, and their conversations are in the Claude config dir.
@@ -433,6 +469,9 @@ can: then Show in Rex goes to the Rex app that shows that pane, as `enter` does 
   it with yours.
 - In the new-task form, Create or `⌘ enter` makes the task. Create and launch, or `ctrl+enter`, also
   launches it.
+- The new-task form and the edit form of a task have an Agent field, and so have the project forms.
+  The new task starts on its project's CLI and follows the project until you pick one. In the edit
+  form, the project's CLI means no override. The field is off once the task has launched.
 - The page follows the dark or light mode of the system. The button at the top right switches it,
   and the browser remembers the choice.
 - `c`, or the Cyber button, turns the cyber look on and off (see Cyber look).
@@ -445,7 +484,7 @@ done and cleans them up. While none is open, the server does.
 
 ```
 maestro                          open the task list
-maestro new <project> <title> [--backlog] [-]
+maestro new <project> <title> [--backlog] [--agent <CLI>] [-]
                                  create a task and print its ID (with -, its description is read from stdin)
 maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
 maestro check <ID> <N>           tick checklist item N of the task
@@ -455,6 +494,8 @@ maestro open <URL>               show the agent tab of the task in a maestro://t
 maestro waiting <ID>             show the task's agent as waiting for the user when its turn ends
 maestro web [--port <N>]         serve a web page with the tasks on this computer, until ctrl+c
 maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
+maestro hook --agent <CLI> [<ID>]
+                                 the same from a hook of codex or opencode; without an ID, $MAESTRO_TASK's
 ```
 
 Exit codes: 0 success, 1 error (`maestro: <error>` on stderr), 2 usage error. `hook` never exits 2
@@ -462,8 +503,8 @@ and never writes stdout: exit 2 would block Claude's prompt or tool call, and st
 enters the agent's context. `waiting` and `review` write no stdout either, since the agent runs
 them.
 
-`maestro new` creates a todo task, or a backlog task with `--backlog`. It prints only the new ID, so
-a script can use it:
+`maestro new` creates a todo task, or a backlog task with `--backlog`. `--agent codex` or
+`--agent opencode` gives it a CLI of its own. It prints only the new ID, so a script can use it:
 
 ```sh
 id=$(maestro new maestro "Fix the login redirect" - <<'EOF'
@@ -493,10 +534,12 @@ maestro comment "$id" "Found while testing the signup page."
   deleted/<project>/<ID>.md       task files that `D` deleted
   issues/<project>/cache.json     the last known issues of a project with `backend: github`
   issues/<project>/suffixed.json  the issues that have a `G` in their ID
+  issues/<project>/agents.json    the issues that run another agent CLI than their project's
   launches/<project>/<ID>.json    one launch record per launched task
   reviews/<project>/<ID>.html     the page that `p` shows, until cleanup
   agents/<project>/<ID>.json      agent state, written by the hook
   edits/<ID>-<number>.md          copies of tasks without a file, while `e` has them open
+  opencode-plugin/                maestro's plugin for opencode agents, written at their launch
   look                            plain or cyber, written by `c`
   tui.lock                        locked while a TUI is open
   cleanup.lock                    locked during a cleanup, so the TUI and the server take turns
@@ -590,14 +633,16 @@ To add a back-end:
      on GitHub.
 
    maestro then adds the branch to `maestro.<ID>.branch` in the repo's local git config.
-2. Writes the launch record (Claude session ID, worktree, branch) before the agent starts.
+2. Writes the launch record (agent CLI, session ID, worktree, branch) before the agent starts.
 3. Opens a Rex tab `<ID> <title>` in the Rex session named after the project (created when
-   missing), in the worktree, running
-   `claude --session-id <uuid> --settings <hooks JSON> [--permission-mode <mode>] <prompt>` with
-   `MAESTRO_HOME` and, when configured, `CLAUDE_CONFIG_DIR`.
+   missing), in the worktree, running the task's CLI with maestro's hooks and the prompt (see Agent
+   CLIs). For Claude Code that is
+   `claude --session-id <uuid> --settings <hooks JSON> --model <model> [--permission-mode <mode>] <prompt>`
+   with `MAESTRO_HOME` and, when configured, `CLAUDE_CONFIG_DIR`.
 4. Saves the Rex session, tab and pane in the record, then sets the task in progress.
 
-If Rex fails to open the tab, the record is removed and the worktree kept for the next try.
+If Rex fails to open the tab, the record is removed and the worktree kept for the next try. A CLI
+that is not on the PATH stops the launch before it makes the worktree.
 
 Branch names carry no task ID, so the git config key `maestro.<ID>.branch` tells a task's own
 branch from another task's. It holds every branch the task got, the current one last, and it stays
@@ -623,6 +668,47 @@ default browser without it), keep the task ID and maestro out of commits and the
 PR's page with `maestro review`. For an issue, the prompt also gives its link and the
 rules above (see Tasks in GitHub issues), and names the author of each comment that is not yours.
 A launch with `g` adds the grilling rules and a launch with `J` the junji rules (below).
+
+### Agent CLIs
+
+A project's agents run Claude Code, Codex or opencode (`agent` in `config.yml`), and a task can run
+another one (`agent:` in its front matter). The launch record keeps the CLI, so a sleeping or
+stopped agent resumes with it, whatever the project or the task say later.
+
+| | Claude Code | Codex | opencode |
+|---|---|---|---|
+| Launch | `claude --session-id <uuid> --settings <hooks JSON> --model <model> [--permission-mode <mode>] <prompt>` | `codex -c hooks.<event>=… [--model <model>] -- <prompt>` | `opencode --standalone --session <ID> --prompt <prompt>` |
+| Resume | `claude --resume <session ID> …` | `codex resume -c hooks.<event>=… [--model <model>] <session ID>` | `opencode --standalone --session <ID>` |
+| Session ID | a UUID of maestro's | Codex's own, from its hooks | one of maestro's, in opencode's form |
+| Hooks | `--settings` JSON, one for each task | `-c` overrides, the same for every task | maestro's plugin, in `~/.maestro/opencode-plugin/` |
+| Model | `--model`, default `opus` | `--model`, else Codex's default | `model` in the config, else opencode's default |
+| Environment | `MAESTRO_HOME`, `CLAUDE_CONFIG_DIR` | `MAESTRO_HOME`, `MAESTRO_TASK` | `MAESTRO_HOME`, `MAESTRO_TASK`, `MAESTRO_BIN`, `OPENCODE_CONFIG_CONTENT` |
+
+- `permission_mode` and `claude_config_dir` apply to Claude Code only. A Codex or opencode agent
+  follows your own settings of its CLI. The project's `model` goes only to the project's CLI.
+- maestro writes no settings of any CLI. Codex gets the hooks as `-c` overrides, and opencode gets
+  the plugin and the model in `OPENCODE_CONFIG_CONTENT`: `{"plugins":["<home>/opencode-plugin"]}`.
+- Codex runs a hook only once you trust it. The first Codex agent shows no state until you review
+  maestro's hooks with `/hooks` in its tab. Codex trusts a hook by its command, and maestro's
+  command is the same for every task (`MAESTRO_HOME='<home>' '<maestro>' hook --agent codex`), so
+  later agents do not ask again, until the path of maestro or of its home changes. The hook finds
+  the task in `MAESTRO_TASK`, else in the worktree folder of the payload. maestro does not pass
+  `--dangerously-bypass-hook-trust`.
+- Codex names its sessions, so the launch record of a Codex agent starts with no session ID. Sleep
+  and resume take the one that its hooks reported last. An agent that reported none cannot resume.
+- `--standalone` gives an opencode agent a server of its own, which loads the plugin. Without it,
+  opencode would share a server that started without maestro's plugin and without the agent's
+  environment. maestro writes the plugin at a launch or a resume when its content changed.
+- opencode starts a session under the ID that `--session` gives when none has it, and resumes it
+  later. maestro makes the ID as opencode does: `ses_`, twelve hex digits of the time, and fourteen
+  random letters and digits.
+- The plugin reports the events of the agent's top session only, as Claude Code hooks report the
+  agent and not its subagents. A permission or a question in a subagent counts for the agent.
+- The details of a task name its CLI after the project, in the TUI and on the web page, unless it is
+  Claude Code: the CLI its agent runs, once launched, else the one it would run. The details of a
+  project name its CLI too.
+- `g` and `J` add their rules to the prompt for any CLI. Whether the skills are there is asked of
+  `claude plugin list`, also for projects of another CLI (see Known gaps).
 
 ### Grilling
 
@@ -701,6 +787,18 @@ no settings file. The hook maps each event to a state:
 `idle_prompt` covers the case where the user interrupts the agent, because `Stop` does not fire
 then.
 
+Codex and opencode agents report through events of their own, with the same states. `maestro
+waiting` works the same: their `ready` after it shows `waiting` until a new turn.
+
+| State | Codex hooks | opencode events |
+|---|---|---|
+| working | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | `session.execution.started`, `permission.replied`, `form.replied`, `form.cancelled` |
+| waiting | `PreToolUse` of `request_user_input`, `PermissionRequest` | `permission.asked`, `form.created`, `session.execution.failed` |
+| ready | `SessionStart` (startup, resume, clear), `Stop`, `Interrupt` | `session.created`, `session.execution.succeeded`, `session.execution.interrupted` |
+
+A new turn is `UserPromptSubmit` or `SessionStart` for Codex, and `session.created` or
+`session.execution.started` for opencode.
+
 An agent that ends its turn with a question in plain text fires `Stop`, which alone would show it
 ready. So the agent runs `maestro waiting <ID>` first. That sets `asked` in the agent file, and
 while it is set, `Stop` and `idle_prompt` record `waiting` instead of `ready`. The next turn clears
@@ -724,12 +822,13 @@ drops out first, then the date, then the state.
 ```
 
 1. `s` closes the agent's Rex tab, which ends the agent and everything it started, such as a
-   development server. The worktree, the branch and the Claude session stay.
+   development server. The worktree, the branch and the session of its CLI stay.
 2. The task moves to the Sleeping group of the Tasks view, between In progress and Todo. Its status
    in the task file stays `in-progress`.
-3. `enter` resumes the agent as it resumes a stopped one (see Recovery): a new tab runs
-   `claude --resume <session ID>` in the same worktree. Rex then shows that tab, as `enter` does for
-   an agent that runs. A stopped agent resumes in the background instead.
+3. `enter` resumes the agent as it resumes a stopped one (see Recovery): a new tab resumes the
+   session in the same worktree, as `claude --resume <session ID>` does for Claude Code (see Agent
+   CLIs). Rex then shows that tab, as `enter` does for an agent that runs. A stopped agent resumes
+   in the background instead.
 
 - A ready agent sleeps at once. `s` asks first when the agent works or waits, because sleep would
   cut its turn short.
@@ -737,9 +836,9 @@ drops out first, then the date, then the state.
 - maestro still checks the PR of a sleeping task. `p` and `m` work, and a merge makes the task done.
 - The launch record holds the sleep as `asleep`, so the task still sleeps after a restart of maestro
   or of the computer.
-- `s` also saves the ID of the agent's current Claude session, which changes with `/clear`. `enter`
-  then reopens the conversation you left. When you sent no prompt after the `/clear`, it reopens the
-  one before, because the new one is empty.
+- `s` also saves the ID of the agent's current session, which changes with `/clear`. `enter` then
+  reopens the conversation you left. When you sent no prompt after the `/clear`, it reopens the one
+  before, because the new one is empty. For a Codex agent, this is how the record gets its session.
 
 ### Pull requests
 
@@ -1092,6 +1191,15 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - `/clear` inside an agent starts a new Claude session. When that agent then stops on its own, resume
   reopens the session in the record, which is the one before the `/clear`. Sleep does not have this
   gap.
+- No Codex agent has done work under maestro: the run of 2026-12-19 had no model (see What this is),
+  and it bypassed the hook trust, so the review of maestro's hooks in `/hooks` is untested.
+- A Codex agent shows no state until you trust maestro's hooks with `/hooks` in its tab.
+- The Stats view counts Claude Code sessions only. The cost of Codex and opencode agents is not in
+  it.
+- `g` and `J` show for a project when Claude Code has the grilling or junji skill, whatever the CLI
+  of its agents. A Codex or opencode agent then gets the rules in its prompt, without the skill.
+- A hand edit of the `agent:` line of a launched task changes the file and not the agent. The
+  launch record says which CLI the agent runs.
 - Resume does not close an old tab that still holds a PR pane, which `p` opens there outside Rex.
 - GitHub gives no diff of more than 20,000 lines. The page then shows the error in place of the
   diff.
@@ -1160,6 +1268,14 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   it. Text that names the old ID, such as another task's comment, still names it.
 
 ## Decisions
+
+- A task's agent CLI is in the front matter of its file, where `e` and a hand edit change it. For an
+  issue it is in a file of this computer, so GitHub holds no field of maestro's. A task without one
+  follows its project, also when the project changes. A launch record keeps the CLI of its agent, so
+  a resume never moves a conversation to another CLI.
+- maestro gives each CLI its hooks for the agent only: Claude Code in `--settings`, Codex in `-c`
+  overrides, opencode in `OPENCODE_CONFIG_CONTENT`. It edits no settings file of any CLI, and the
+  hooks do not run in sessions that maestro did not start.
 
 - maestro has its own repository (`~/code/maestro`) instead of a folder in `workbench`, which holds
   personal data.

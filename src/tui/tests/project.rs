@@ -5,7 +5,7 @@ use std::fs;
 use super::input::many_projects;
 use super::write::{chosen, cursor_is, task_files};
 use super::*;
-use crate::store::CONFIG_FILE;
+use crate::store::{AgentCli, CONFIG_FILE};
 use crate::tui::form::TASK_PROJECT;
 
 /// The lines below the rule.
@@ -26,7 +26,7 @@ fn test_form_filters_projects_by_code_or_name() {
     let mut m = open(&s, &cfg, 80, 24);
     press(&mut m, &["n"]); // MAE-2 selected: maestro
     type_text(&mut m, "Filtered");
-    press(&mut m, &["shift+tab"]);
+    press(&mut m, &["shift+tab", "shift+tab"]);
     // Every project matches; the window drops dotfiles to show maestro.
     assert_eq!(
         field_text(&m, "Project"),
@@ -83,7 +83,7 @@ fn test_form_filter_without_match() {
     let mut m = open(&s, &cfg, 80, 24);
     press(&mut m, &["n"]);
     type_text(&mut m, "Lost");
-    press(&mut m, &["shift+tab"]);
+    press(&mut m, &["shift+tab", "shift+tab"]);
     type_text(&mut m, "zzz");
     assert_eq!(field_text(&m, "Project"), "zzz  no match");
     press(&mut m, &["left", "right"]); // nothing to choose
@@ -94,7 +94,7 @@ fn test_form_filter_without_match() {
     index_of(&screen(&m), "│  no project matches \"zzz\" ");
     assert_eq!(task_files(&s), before);
 
-    // Clearing the filter brings back the preselected project.
+    // Clearing the filter brings back the preselected project. Tab went on to the agent.
     press(
         &mut m,
         &["shift+tab", "backspace", "backspace", "backspace"],
@@ -107,7 +107,7 @@ fn test_form_filter_without_match() {
 fn test_form_filter_takes_paste() {
     let (_dir, s, cfg) = fixture();
     let mut m = open(&s, &cfg, 80, 24);
-    press(&mut m, &["n", "shift+tab"]);
+    press(&mut m, &["n", "shift+tab", "shift+tab"]);
     m.update(Msg::Paste("qui\n".into()));
     assert_eq!((chosen(&m), filter_text(&m)), ("quiet", "qui "));
 }
@@ -119,7 +119,10 @@ fn test_form_keeps_the_chosen_project_on_screen() {
     cfg.projects = many_projects();
     for cells in [80, 40, 24] {
         let mut m = open(&s, &cfg, cells, 24);
-        press(&mut m, &["n", "shift+tab", "right", "right", "right"]); // maestro to workbench
+        press(
+            &mut m,
+            &["n", "shift+tab", "shift+tab", "right", "right", "right"],
+        ); // maestro to workbench
         assert_eq!(chosen(&m), "workbench");
         let line = field_text(&m, "Project");
         assert!(line.contains('…'), "{cells}: {line:?}");
@@ -186,6 +189,7 @@ fn test_create_project_from_form() {
             "› Name         required",
             "  Repo         required, e.g. ~/code/app",
             "  Prefix       optional",
+            "  Agent        Claude Code",
             "  Claude dir   optional, e.g. ~/.claude-work",
             "  Permissions  optional, e.g. acceptEdits",
         ]
@@ -195,10 +199,18 @@ fn test_create_project_from_form() {
 
     type_text(&mut m, "new-app");
     assert_eq!(bottom(&m)[2], "  Prefix       default NEW");
-    for value in ["~/code/new-app", "nap", "~/.claude-work", "acceptEdits"] {
-        press(&mut m, &["tab"]);
+    // The agent stays Claude Code: typing does not change it.
+    for (keys, value) in [
+        (&["tab"][..], "~/code/new-app"),
+        (&["tab"], "nap"),
+        (&["tab"], "codex"),
+        (&["tab"], "~/.claude-work"),
+        (&["tab"], "acceptEdits"),
+    ] {
+        press(&mut m, keys);
         type_text(&mut m, value);
     }
+    assert_eq!(m.form.agent(), Some(AgentCli::Claude));
     cursor_is(&m, "acceptEdits".len(), 23);
     press_run(&mut m, "enter");
 
@@ -263,7 +275,7 @@ fn test_form_filter_edits_at_the_cursor() {
     let (_dir, s, mut cfg) = fixture();
     cfg.projects = many_projects();
     let mut m = open(&s, &cfg, 80, 24);
-    press(&mut m, &["n", "shift+tab"]);
+    press(&mut m, &["n", "shift+tab", "shift+tab"]);
     type_text(&mut m, "test");
     assert_eq!(chosen(&m), "maestro-test");
     press(&mut m, &["alt+left"]);

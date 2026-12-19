@@ -30,10 +30,10 @@ edit maestro · tab field  ←/→ cursor  enter save  esc cancel
 
 
 
-
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 › Repo         ~/maestro
   Prefix       MAE
+  Agent        Claude Code
   Claude dir   ~/.claude-work
   Permissions  acceptEdits
   Model        optional, default opus

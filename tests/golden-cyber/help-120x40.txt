@@ -14,9 +14,9 @@ keys · esc close
 ┃   m          merge the PR                 ctrl+enter     create and launch                                           ┃
 ┃   s          put the agent to sleep       esc            cancel                                                      ┃
 ┃   d          mark done, or clean up                                                                                  ┃
-┃   D          delete task or worktree    Project field                                                                ┃
+┃   D          delete task or worktree    Project and agent fields                                                     ┃
 ┃   b, t       to backlog, to todo          type           filter the projects                                         ┃
-┃   P          move to another project      ← →            pick a project                                              ┃
+┃   P          move to another project      ← →            pick a project, a CLI                                       ┃
 ┃   e          edit the task or project                                                                                ┃
 ┃   a          archive a project          Yes or no question                                                           ┃
 ┃   ?          show or hide the keys        y              yes                                                         ┃

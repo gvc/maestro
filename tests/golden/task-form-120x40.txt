@@ -20,12 +20,12 @@
                │  ▌file still parses. Run the old and the new binary on one home and compare the    ▐  │
                │  ▌files.                                                                           ▐  │
                │  ▌                                                                                 ▐  │
-               │  ▌                                                                                 ▐  │
-               │  ▌                                                                                 ▐  │
-               │  ▌                                                                                 ▐  │
                │                                                                                       │
                │  Project                                                                              │
                │   MAE maestro                                                                         │
+               │                                                                                       │
+               │  Agent                                                                                │
+               │   Claude Code · the project's                                                         │
                │                                                                                       │
                │   Create enter   Create and launch ctrl+enter   Cancel esc                            │
                ╰───────────────────────────────────────────────────────────────────────────────────────╯

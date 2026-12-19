@@ -2,19 +2,19 @@
 / ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ━ ┃  NEW TODO TASK                tab field  ←/→ cursor  ┃ ━
   ┃  Title                                               ┃
-► ┃   Port the task store to Rust and keep every file    ┃08
-  ┃   it writes the same as the Go store writes it       ┃
-━ ┃  Description                                         ┃ ━
-  ┃  ▌Read the Go store first. Task files keep their  ▐  ┃
-  ┃  ▌front matter keys in the same order, comments   ▐  ┃08
+► ┃   …it writes the same as the Go store writes it      ┃08
+  ┃  Description                                         ┃
+━ ┃  ▌Read the Go store first. Task files keep their  ▐  ┃ ━
+  ┃  ▌front matter keys in the same order, comments   ▐  ┃
   ┃  ▌keep their time stamps with the local offset,   ▐  ┃08
-  ┃  ▌and a hand-written file still parses. Run the   ▐  ┃
+  ┃  ▌and a hand-written file still parses. Run the   ▐  ┃08
   ┃  ▌old and the new binary on one home and compare  ▐  ┃
   ┃  ▌the files.                                      ▐  ┃
-  ┃  ▌                                                ▐  ┃
-  ┃  ▌                                                ▐  ┃
-━ ┃  Project                                             ┃━━
-Fi┃   MAE maestro                                        ┃
-◐ ┃  ▌Create enter▐  Launch ctrl+enter   Cancel esc      ┃
-No┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+  ┃  Project                                             ┃
+  ┃   MAE maestro                                        ┃
+  ┃  Agent                                               ┃
+━ ┃   Claude Code · the project's                        ┃━━
+Fi┃  ▌Create enter▐  Launch ctrl+enter   Cancel esc      ┃
+◐ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+Not launched
 No comments

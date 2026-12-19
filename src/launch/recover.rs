@@ -5,11 +5,11 @@ use std::io;
 use std::path::Path;
 
 use super::git::same_path;
-use super::{Launcher, agent_pane, rex_pane, tab_label};
+use super::{Launcher, Start, agent_pane, rex_pane, tab_label};
+use crate::agents;
 use crate::error::{Error, ErrorKind, Result, quote};
 use crate::exec::Deadline;
-use crate::rex;
-use crate::store::{Cleanup, Launch, PrPane, Project, Status};
+use crate::store::{AgentCli, Cleanup, Launch, PrPane, Project, Status};
 
 /// What Rex and git show of the agent and the worktree of a launched task.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -21,12 +21,6 @@ pub struct Check {
     /// The number of files git status shows in the worktree: changed, staged or untracked. It is
     /// counted only when the agent does not run and the worktree is there.
     pub changes: usize,
-}
-
-/// Reports whether `s` is a UUID, the form of a Claude session ID.
-fn is_session_id(s: &str) -> bool {
-    s.split('-').map(str::len).eq([8, 4, 4, 4, 12])
-        && s.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit())
 }
 
 impl Launcher {
@@ -84,7 +78,7 @@ impl Launcher {
     }
 
     /// Puts the agent of the launched task to sleep: closes its Rex tab, which ends the agent, and
-    /// marks the record asleep. The worktree, the branch and the Claude session stay, so
+    /// marks the record asleep. The worktree, the branch and the session of its CLI stay, so
     /// [`Launcher::resume`] wakes the agent in the same conversation. An agent that stopped already
     /// only gets the mark.
     ///
@@ -98,7 +92,7 @@ impl Launcher {
             if let Some(session) = self.last_session(r) {
                 r.session_id = session;
             }
-            if !is_session_id(&r.session_id) {
+            if !agents::is_session_id(r.agent, &r.session_id) {
                 return Err(self.no_session(r));
             }
             self.rex.close_tab(deadline, &agent_pane(&r.rex))?;
@@ -107,31 +101,44 @@ impl Launcher {
         })
     }
 
-    /// The Claude session that the task's agent reported last. `/clear` starts a new one, which the
-    /// record does not know. A session that only started has no conversation to resume, so it does
-    /// not count.
+    /// The session that the task's agent reported last. Claude Code's `/clear` starts a new one,
+    /// which the record does not know, and a Codex agent names its session itself. A session that
+    /// only started has no conversation to resume, so it does not count.
     fn last_session(&self, rec: &Launch) -> Option<String> {
-        let (agents, _) = self.store.agents();
-        agents
+        let (states, _) = self.store.agents();
+        states
             .into_iter()
             .find(|a| a.project == rec.project && a.id == rec.id)
-            .filter(|a| a.event != "SessionStart" && is_session_id(&a.session_id))
+            .filter(|a| {
+                !agents::starts_session(rec.agent, &a.event)
+                    && agents::is_session_id(rec.agent, &a.session_id)
+            })
             .map(|a| a.session_id)
     }
 
-    /// Returns the error for a launch record whose session ID cannot be resumed.
+    /// Returns the error for a launch record whose session ID cannot be resumed. A Codex agent has
+    /// none until its hooks report one, and they run only once the user trusts them.
     fn no_session(&self, rec: &Launch) -> Error {
+        if rec.agent == AgentCli::Codex && rec.session_id.is_empty() {
+            return Error::other(format!(
+                "{}: Codex has reported no session to resume yet: trust maestro's hooks with \
+                 /hooks in the agent's tab, and send it a prompt",
+                rec.id
+            ));
+        }
         Error::other(format!(
-            "{}: the launch record has no Claude session ID: {}",
+            "{}: the launch record has no {} session ID: {}",
             rec.id,
+            rec.agent.title(),
             self.store.launch_path(&rec.project, &rec.id).display()
         ))
     }
 
     /// Gives the task `id` of project `p` a new agent after its agent stopped: a Rex tab, in the
-    /// session labelled with the project name, that runs `claude --resume` with the recorded
-    /// Claude session ID, in the task's worktree, with the hook settings and the environment of a
-    /// launch. The record then holds the new pane, and no PR pane, cleanup progress or sleep.
+    /// session labelled with the project name, that resumes the recorded session with the CLI of
+    /// the record, in the task's worktree, with the hooks and the environment of a launch. Without a
+    /// recorded session, it resumes the one that the agent reported last. The record then holds the
+    /// new pane, and no PR pane, cleanup progress or sleep.
     ///
     /// Resume refuses while the agent's pane is still in its tab, with
     /// [`ErrorKind::AgentRunning`]. It checks that, opens the tab and writes the record while it
@@ -150,16 +157,18 @@ impl Launcher {
                 "{id} is done: done tasks do not resume"
             )));
         }
-        let (claude, agent_args) = self.agent_args(p, id)?;
-
         let mut rec = Launch::default();
         self.store.update_launch(&p.name, id, |r| {
             if r.rex.pane.is_empty() {
                 return Err(self.missing(r, "pane"));
             }
-            if !is_session_id(&r.session_id) {
-                return Err(self.no_session(r));
+            if !agents::is_session_id(r.agent, &r.session_id) {
+                match self.last_session(r) {
+                    Some(session) => r.session_id = session,
+                    None => return Err(self.no_session(r)),
+                }
             }
+            let bin = self.bin(r.agent)?;
             if self.pane_alive(deadline, &r.rex, &r.rex.pane)? {
                 return Err(Error::new(
                     ErrorKind::AgentRunning,
@@ -183,14 +192,10 @@ impl Launcher {
                 Ok(_) => {}
             }
 
-            let mut args = vec![claude.clone(), "--resume".into(), r.session_id.clone()];
-            args.extend(agent_args.iter().cloned());
-            let cmd = rex::Command {
-                args,
-                env: self.agent_env(p),
-                dir: r.worktree.clone(),
-                keep_open: false,
+            let start = Start::Resume {
+                session: &r.session_id,
             };
+            let cmd = self.agent_command(p, r.agent, bin, id, &r.worktree, start)?;
             let label = tab_label(id, &t.title);
             let pane = self.rex.open(deadline, &p.name, &label, &cmd)?;
             r.rex = rex_pane(pane);

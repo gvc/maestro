@@ -11,7 +11,7 @@ use serde_norway::Value;
 
 use super::backend::{ProjectBackend, ProjectCheck};
 use super::config::{
-    CONFIG_FILE, Config, PREFIX_PATTERN, PROJECT_NAME_PATTERN, Project, default_prefix,
+    AgentCli, CONFIG_FILE, Config, PREFIX_PATTERN, PROJECT_NAME_PATTERN, Project, default_prefix,
     expand_home, load_config, parse_config, valid_prefix, valid_project_name,
 };
 use super::files::permissions;
@@ -23,13 +23,14 @@ use super::{
 use crate::error::{Error, ErrorKind, Result, quote};
 
 /// The changes to the entry of a project in `config.yml`. `None` leaves a key as it is. An empty
-/// text, a zero and `false` take the key out, except that an empty prefix is written as
-/// [`default_prefix`] of the name. The name itself cannot change: it names the folders of the
+/// text, a zero, `false` and the default agent take the key out, except that an empty prefix is
+/// written as [`default_prefix`] of the name. The name itself cannot change: it names the folders of the
 /// project's tasks and records, and its Rex session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProjectEdit {
     pub repo: Option<String>,
     pub prefix: Option<String>,
+    pub agent: Option<AgentCli>,
     pub claude_config_dir: Option<String>,
     pub permission_mode: Option<String>,
     pub model: Option<String>,
@@ -326,6 +327,9 @@ impl ProjectEdit {
         if let Some(prefix) = &self.prefix {
             p.prefix.clone_from(prefix);
         }
+        if let Some(agent) = self.agent {
+            p.agent = agent;
+        }
         if let Some(dir) = &self.claude_config_dir {
             p.claude_config_dir = path(dir);
         }
@@ -353,6 +357,11 @@ impl ProjectEdit {
         [
             ("repo", text(&self.repo)),
             ("prefix", text(&self.prefix)),
+            (
+                "agent",
+                self.agent
+                    .map(|agent| (!agent.is_default()).then(|| agent.name().to_owned())),
+            ),
             ("claude_config_dir", text(&self.claude_config_dir)),
             ("permission_mode", text(&self.permission_mode)),
             ("model", text(&self.model)),
@@ -410,9 +419,15 @@ fn append_project(data: &[u8], p: &Project) -> Vec<u8> {
     let pad = " ".repeat(indent);
     out.extend_from_slice(format!("{pad}{}:\n", yaml::scalar(&p.name)).as_bytes());
     let pad = " ".repeat(indent + step);
+    let agent = if p.agent.is_default() {
+        String::new()
+    } else {
+        p.agent.name().to_owned()
+    };
     for (key, value) in [
         ("repo", &p.repo),
         ("prefix", &p.prefix),
+        ("agent", &agent),
         ("claude_config_dir", &p.claude_config_dir),
         ("permission_mode", &p.permission_mode),
     ] {

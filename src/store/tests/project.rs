@@ -334,6 +334,7 @@ projects:
             ProjectEdit {
                 repo: Some("~/code/other".into()),
                 prefix: Some("APX".into()),
+                agent: Some(AgentCli::Codex),
                 claude_config_dir: Some("~/.claude: work".into()),
                 permission_mode: Some("acceptEdits".into()),
                 model: Some(String::new()),
@@ -353,7 +354,7 @@ projects:
         .replace("        model: sonnet\n", "")
         .replace(
             "14   # two weeks\n",
-            "3   # two weeks\n        archived: true\n",
+            "3   # two weeks\n        agent: codex\n        archived: true\n",
         );
     assert_eq!(read_config(s), want);
     let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
@@ -362,6 +363,7 @@ projects:
         name: "app".into(),
         repo: format!("{}/code/other", s.user_home),
         prefix: "APX".into(),
+        agent: AgentCli::Codex,
         claude_config_dir: format!("{}/.claude: work", s.user_home),
         permission_mode: "acceptEdits".into(),
         model: String::new(),

@@ -3,8 +3,10 @@
 //! This crate is the Rust port of the Go binary at commit `c0de052`. Its modules mirror the Go
 //! packages that commit has under `internal/`; the `// go:` markers on the tests name Go tests there.
 
+pub mod agents;
 pub mod claude;
 pub mod cli;
+pub mod codex;
 pub mod error;
 pub mod exec;
 mod filepath;
@@ -12,6 +14,7 @@ pub mod gh;
 mod gojson;
 mod gotime;
 pub mod launch;
+pub mod opencode;
 pub mod review;
 pub mod rex;
 mod rules;

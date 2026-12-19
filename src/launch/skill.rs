@@ -11,7 +11,7 @@ use super::Launcher;
 use crate::error::{Error, Result};
 use crate::exec::{self, Deadline};
 use crate::gojson::or_default;
-use crate::store::Project;
+use crate::store::{AgentCli, Project};
 
 /// A skill that maestro offers a launch of its own for (see [`Launcher::launch_with`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,9 +91,9 @@ impl Launcher {
     /// user, the repository and the organization together decide which ones are enabled.
     fn plugins(&self, deadline: Deadline, p: &Project) -> Result<Vec<Plugin>> {
         let failed = |msg: String| Error::other(format!("claude plugin list: {msg}"));
-        let mut cmd = Command::new(self.claude_path()?);
+        let mut cmd = Command::new(self.bin(AgentCli::Claude)?);
         cmd.args(["plugin", "list", "--json"]).current_dir(&p.repo);
-        exec::add_env(&mut cmd, &self.agent_env(p));
+        exec::add_env(&mut cmd, &self.claude_env(p));
         let out = exec::output(&mut cmd, deadline).map_err(|e| failed(e.to_string()))?;
         if !out.status.success() {
             let line = exec::first_line(&out.stderr);

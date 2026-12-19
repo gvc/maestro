@@ -40,6 +40,7 @@ pub(super) fn task(issue: &Issue, id: &str, p: &Project) -> Task {
         description: text.description,
         checklist: text.checklist,
         comments: comments(issue),
+        agent: None,
         issue: Some(IssueRef {
             number: issue.number,
             url: issue.url.clone(),
