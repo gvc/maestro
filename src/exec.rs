@@ -43,6 +43,11 @@ impl Deadline {
     pub(crate) fn passed(self) -> bool {
         self.0.is_some_and(|at| Instant::now() >= at)
     }
+
+    /// Reports whether `pause` from now ends before the deadline.
+    pub(crate) fn allows(self, pause: Duration) -> bool {
+        self.0.is_none_or(|at| Instant::now() + pause < at)
+    }
 }
 
 /// Runs `cmd` with no input and returns what it printed and how it ended. At `deadline` the

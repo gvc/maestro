@@ -9,6 +9,8 @@ mod status;
 use std::path::Path;
 use std::process::Command as Process;
 use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -24,6 +26,22 @@ const EXIT_NOT_FOUND: i32 = 3;
 /// Bounds the wait for the Rex app in [`Client::focus`]: `rex do` otherwise waits for a client
 /// action without a limit.
 const FOCUS_TIMEOUT: &str = "5s";
+
+/// The reasons Rex Rune, a Rex app for Linux, gives when it refuses to show a tab only for now.
+/// It refuses for 1.5 seconds after the last key that reached a terminal, so that keys never land
+/// in a tab the person did not pick. The `enter` that asks maestro for the tab is such a key. It
+/// also refuses while it still switches to another tab, as after a second `enter`.
+const BUSY_REASONS: [&str; 2] = [
+    "The person is typing",
+    "Another navigation is still in progress",
+];
+
+/// How long [`Client::focus`] keeps asking an app that refuses for one of [`BUSY_REASONS`]. A
+/// person who types on for longer has moved on, and the tab should not jump in front of them.
+const BUSY_WAIT: Duration = Duration::from_secs(5);
+
+/// The pause between two asks of [`Client::focus`] to an app that refused for now.
+const BUSY_PAUSE: Duration = Duration::from_millis(250);
 
 /// The environment variable that holds the ID of the pane a program runs in. Rex sets it in
 /// every pane.
@@ -50,6 +68,13 @@ pub fn find(path: &str, home: &str) -> String {
 /// Reports whether a rex command failed because a session, tab or pane it named does not exist.
 pub fn is_not_found(err: &Error) -> bool {
     err.kind() == ErrorKind::Rex(EXIT_NOT_FOUND)
+}
+
+/// Reports whether an app refused a client action only for now: for one of [`BUSY_REASONS`].
+/// Rex gives an app's refusal the exit status of any failure, so only its text tells.
+fn is_busy(err: &Error) -> bool {
+    let message = err.to_string();
+    BUSY_REASONS.iter().any(|reason| message.contains(reason))
 }
 
 /// Runs the rex command. The default runs `rex` from `PATH`.
@@ -314,7 +339,8 @@ impl Client {
     /// pane has no owner, the app is the only one connected.
     ///
     /// The second step is a client action. It fails when the app has Remote Control off, and,
-    /// without an owner, when several apps are connected.
+    /// without an owner, when several apps are connected. When the app refuses only for now (see
+    /// [`BUSY_REASONS`]), it asks again every [`BUSY_PAUSE`] for up to [`BUSY_WAIT`].
     pub fn focus(&self, deadline: Deadline, p: &Pane) -> Result<()> {
         p.check_tab()?;
         self.run(deadline, &["window", "focus", "-s", &p.session, &p.tab])?;
@@ -335,7 +361,13 @@ impl Client {
         let session = format!("session_id={}", p.session);
         let tab = format!("window_id={}", p.tab);
         args.extend([session.as_str(), tab.as_str()]);
-        match (self.run(deadline, &args), owner_error) {
+        let busy_until = deadline.within(BUSY_WAIT);
+        let mut selected = self.run(deadline, &args);
+        while selected.as_ref().is_err_and(is_busy) && busy_until.allows(BUSY_PAUSE) {
+            thread::sleep(BUSY_PAUSE);
+            selected = self.run(deadline, &args);
+        }
+        match (selected, owner_error) {
             (Ok(_), _) => Ok(()),
             (Err(e), Some(owner)) => Err(Error::new(
                 e.kind(),

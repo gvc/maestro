@@ -364,6 +364,59 @@ fn test_focus_reports_app_refusal() {
     assert_eq!(f.calls().len(), 2);
 }
 
+/// What Rex Rune answers to a `session.select` that comes less than 1.5 seconds after a key
+/// reached a terminal, as `rex do` prints it.
+const TYPING: &str = "Error: The person is typing; try again after a pause; nothing was done.\n";
+
+#[test]
+fn test_focus_asks_again_while_the_app_is_busy() {
+    let f = Fake::new();
+    f.fail(2, 1, TYPING);
+    f.fail(
+        3,
+        1,
+        "Error: Another navigation is still in progress; nothing was done.\n",
+    );
+    let start = std::time::Instant::now();
+    f.c.focus(CTX, &pane("session:m", "window:w", "block:b"))
+        .unwrap();
+    assert!(start.elapsed() >= 2 * BUSY_PAUSE, "{:?}", start.elapsed());
+    assert_eq!(
+        f.calls(),
+        [
+            focus_call(),
+            select_call(""),
+            select_call(""),
+            select_call("")
+        ]
+    );
+}
+
+#[test]
+fn test_focus_stops_asking_at_the_deadline() {
+    let f = Fake::new();
+    for n in 2..=20 {
+        f.fail(n, 1, TYPING);
+    }
+    let start = std::time::Instant::now();
+    let deadline = Deadline::after(BUSY_PAUSE * 2);
+    let err =
+        f.c.focus(deadline, &pane("session:m", "window:w", "block:b"))
+            .unwrap_err();
+    assert!(start.elapsed() < BUSY_PAUSE * 2, "{:?}", start.elapsed());
+    assert_eq!(
+        err.to_string(),
+        "rex do session.select: The person is typing; try again after a pause; nothing was done."
+    );
+    let calls = f.calls();
+    assert!(calls.len() >= 2, "{calls:?}");
+    assert_eq!(calls[0], focus_call());
+    assert!(
+        calls[1..].iter().all(|c| *c == select_call("")),
+        "{calls:?}"
+    );
+}
+
 /// Returns the `session.select` call for `window:w` of `session:m`, asking `client` when it is
 /// not empty.
 fn select_call(client: &str) -> Vec<String> {

@@ -404,6 +404,11 @@ the iPhone app, or the Rex app of another computer.
   when it shows the pane and you work in it.
 - That app needs Remote Control on. Otherwise focus fails with Rex's message, such as `Rex for iOS
   is not accepting actions`.
+- Rex Rune, a Rex app for Linux, refuses to switch tabs for 1.5 seconds after a key reaches one of
+  its terminals, so that keys never land in a tab you did not pick. The `enter` you press in maestro
+  is such a key. While Rune answers `The person is typing` or `Another navigation is still in
+  progress`, maestro asks again every quarter of a second, for up to 5 seconds. The tab then shows
+  about 1.5 seconds after your last key.
 - With no owner, or outside Rex (as over SSH), maestro asks Rex's default app. Rex has a default
   only when exactly one app is connected, so with more apps focus fails.
 - To drive the agents of another computer, run maestro on that computer, in a Rex session of its
