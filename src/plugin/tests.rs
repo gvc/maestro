@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use super::*;
+use crate::store::IssueRef;
 
 const MAESTRO: &str = "/opt/maestro tools/maestro";
 
@@ -296,6 +297,203 @@ fn a_home_without_plugins_has_the_built_in_ones() {
     assert_eq!(names(&plugins), ["grilling", "junji"]);
     assert!(
         error(&plugins).starts_with("read "),
+        "{:?}",
+        plugins.errors()
+    );
+}
+
+/// Task `MAE-57` as an issue, in the project's repository or in another one.
+fn issue(in_repo: bool) -> Task {
+    let mut t = crate::store::parse("MAE-57", b"---\ntitle: Sort\nstatus: todo\n---\n").unwrap();
+    t.issue = Some(IssueRef {
+        number: 57,
+        url: "https://github.com/gvc/maestro/issues/57".into(),
+        mine: true,
+        in_repo,
+    });
+    t
+}
+
+fn backend_manifest() -> &'static str {
+    "kind: backend\n"
+}
+
+#[test]
+fn github_is_a_built_in_back_end() {
+    let plugins = Plugins::builtin();
+    assert_eq!(names(&plugins), ["grilling", "junji"], "it has no key");
+    let github = plugins.backend(Backend::Github).unwrap();
+    assert_eq!(
+        (github.name.as_str(), github.dir.as_ref()),
+        ("github", None)
+    );
+    assert!(
+        plugins.backend(Backend::Files).is_none(),
+        "the files are no plugin"
+    );
+    for b in Backend::PLUGINS {
+        assert!(plugins.backend(b).is_some(), "{b:?} has a built-in plugin");
+    }
+    assert_eq!(
+        github.rules(&issue(false), MAESTRO),
+        include_str!("testdata/github-elsewhere.txt")
+    );
+    assert_eq!(
+        github.rules(&issue(true), MAESTRO),
+        include_str!("testdata/github-in-repo.txt")
+    );
+}
+
+#[test]
+fn config_turns_the_github_plugin_off() {
+    let plugins = Plugins::load(None, &off(&["github"]));
+    assert_eq!(plugins.errors(), [] as [String; 0]);
+    assert!(plugins.backend(Backend::Github).is_none());
+    assert_eq!(names(&plugins), ["grilling", "junji"]);
+}
+
+#[test]
+fn the_user_can_replace_the_rules_of_a_back_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let rules = "\n- Close #{{number}} of {{url}} for {{id}}: {{maestro}} done {{id}}.\
+                 {{#in_repo}} Here.{{/in_repo}}{{^in_repo}} There.{{/in_repo}}\n\n";
+    add(dir.path(), "github", backend_manifest(), rules);
+    let plugins = load(dir.path());
+    assert_eq!(plugins.errors(), [] as [String; 0]);
+    let github = plugins.backend(Backend::Github).unwrap();
+    assert_eq!(
+        github.dir.as_deref(),
+        Some(&*dir.path().join("plugins/github"))
+    );
+    let url = "https://github.com/gvc/maestro/issues/57";
+    assert_eq!(
+        github.rules(&issue(true), MAESTRO),
+        format!(
+            "- Close #57 of {url} for MAE-57: '/opt/maestro tools/maestro' done MAE-57. Here.\n"
+        )
+    );
+    assert_eq!(
+        github.rules(&issue(false), "/bin/maestro"),
+        format!("- Close #57 of {url} for MAE-57: /bin/maestro done MAE-57. There.\n")
+    );
+
+    // Without rules, the agent of an issue gets none.
+    add(dir.path(), "github", backend_manifest(), "\n");
+    let plugins = load(dir.path());
+    let github = plugins.backend(Backend::Github).unwrap();
+    assert_eq!(github.rules(&issue(true), MAESTRO), "");
+}
+
+#[test]
+fn a_back_end_needs_code_in_maestro_and_keeps_its_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    add(dir.path(), "gitlab", backend_manifest(), "R.");
+    let plugins = load(dir.path());
+    let err = error(&plugins);
+    assert!(err.starts_with("plugin gitlab: "), "{err}");
+    assert!(
+        err.ends_with("maestro has no back-end named gitlab"),
+        "{err}"
+    );
+
+    // A launch mode does not replace a back-end, and the built-in one stays.
+    let dir = tempfile::tempdir().unwrap();
+    add(dir.path(), "github", &manifest("r"), "R.");
+    let plugins = load(dir.path());
+    let path = dir.path().join("plugins/github");
+    assert_eq!(
+        error(&plugins),
+        format!(
+            "plugin github: {} is a launch mode, and the built-in plugin github a back-end",
+            path.display()
+        )
+    );
+    assert_eq!(plugins.backend(Backend::Github).unwrap().dir, None);
+    assert_eq!(names(&plugins), ["grilling", "junji"]);
+
+    // Nor does a back-end replace a launch mode: it would need code of that name.
+    let dir = tempfile::tempdir().unwrap();
+    add(dir.path(), "junji", backend_manifest(), "R.");
+    let plugins = load(dir.path());
+    let err = error(&plugins);
+    assert!(
+        err.ends_with("maestro has no back-end named junji"),
+        "{err}"
+    );
+    assert_eq!(names(&plugins), ["grilling", "junji"]);
+}
+
+#[test]
+fn a_bad_back_end_leaves_the_built_in_one() {
+    let tests: [(&str, &str, &str, &str); 8] = [
+        ("kind", "kind: theme\n", "R.", "unknown variant `theme`"),
+        (
+            "key",
+            "kind: backend\nkey: r\n",
+            "R.",
+            "unknown field `key`",
+        ),
+        (
+            "placeholder",
+            "kind: backend\n",
+            "{{title}}",
+            "unknown placeholder {{title}}: use {{maestro}}, {{id}}, {{url}}, {{number}}, {{#in_repo}} or {{^in_repo}}",
+        ),
+        (
+            "flag",
+            "kind: backend\n",
+            "{{#mine}}x{{/mine}}",
+            "unknown placeholder {{#mine}}",
+        ),
+        (
+            "open",
+            "kind: backend\n",
+            "{{#in_repo}}x",
+            "{{#in_repo}} without {{/in_repo}}",
+        ),
+        (
+            "close",
+            "kind: backend\n",
+            "x{{/in_repo}}",
+            "{{/in_repo}} ends no section",
+        ),
+        (
+            "cross",
+            "kind: backend\n",
+            "{{#in_repo}}{{^in_repo}}{{/x}}",
+            "{{/x}} ends no section",
+        ),
+        (
+            "value",
+            "kind: backend\n",
+            "{{#url}}x{{/url}}",
+            "unknown placeholder {{#url}}",
+        ),
+    ];
+    for (what, manifest, rules, want) in tests {
+        let dir = tempfile::tempdir().unwrap();
+        add(dir.path(), "github", manifest, rules);
+        let plugins = load(dir.path());
+        let err = error(&plugins);
+        assert!(err.starts_with("plugin github: "), "{what}: {err}");
+        assert!(err.contains(want), "{what}: {err}");
+        let github = plugins.backend(Backend::Github).unwrap();
+        assert_eq!(github.dir, None, "{what}");
+    }
+}
+
+#[test]
+fn launch_modes_have_no_sections() {
+    let dir = tempfile::tempdir().unwrap();
+    add(
+        dir.path(),
+        "review",
+        &manifest("r"),
+        "{{#in_repo}}R.{{/in_repo}}",
+    );
+    let plugins = load(dir.path());
+    assert!(
+        error(&plugins).contains("unknown placeholder {{#in_repo}}: use {{maestro}} or {{id}}"),
         "{:?}",
         plugins.errors()
     );

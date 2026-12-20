@@ -90,11 +90,13 @@ projects:
     model: sonnet                      # optional; the model of the project's CLI; Claude's default: opus
     keep_done_days: 14                 # optional; days done tasks stay in the Done view; default: 7
     archived: true                     # optional; hides the project and its tasks; default: false
-    backend: github                    # optional; where new tasks go: files (default) or github
+    backend: github                    # optional; where new tasks go: files (default) or the github plugin
     issues_repo: gvc/tasks             # optional; only with github; default: the GitHub repo of `repo`
 plugins:                               # optional; every plugin is on unless it is here
   junji:
     enabled: false                     # turns the plugin off: its key does nothing
+  github:
+    enabled: false                     # turns a back-end off: its projects keep only their task files
 ```
 
 - Unknown keys are an error. Prefixes must be unique.
@@ -111,11 +113,12 @@ plugins:                               # optional; every plugin is on unless it 
 - Without `keep_done_days`, or with `0`, a done task stays in the Done view for 7 days. Tasks of a
   project that is not in `config.yml` get 7 days too. A negative value is an error.
 - `backend` is `files` or `github`, and any other value is an error. With `github`, new tasks are
-  GitHub issues (see Tasks in GitHub issues). `issues_repo` has the form `OWNER/REPO`. The forms do
+  GitHub issues (see Tasks in GitHub issues). `github` is the name of the plugin of that back-end
+  (see Plugins), and `files` is maestro's own. `issues_repo` has the form `OWNER/REPO`. The forms do
   not show the two keys: set them by hand.
-- `plugins:` turns plugins off (see Plugins). An entry may only name a plugin that exists, built in
-  or in `~/.maestro/plugins/`, and `enabled` is its only key. A wrong entry shows as an error, and
-  the projects and the other plugins still load.
+- `plugins:` turns plugins off, launch modes and back-ends (see Plugins). An entry may only name a
+  plugin that exists, built in or in `~/.maestro/plugins/`, and `enabled` is its only key. A wrong
+  entry shows as an error, and the projects and the other plugins still load.
 - `MAESTRO_HOME` moves the whole home away from `~/.maestro`.
 - `N` in the TUI adds a project. maestro appends the entry at the end of `projects:`, indented like
   the entries above it, and keeps the rest of the file as it is. It creates the file when missing
@@ -178,6 +181,9 @@ With `backend: github`, the new tasks of a project are issues. The project keeps
 it has: they stay on disk, show beside the issues and work as before. In a list with both, each
 issue has an icon in a column of its own.
 
+The back-end is the plugin `github`, built in and on by default. Its code is compiled into maestro,
+and `plugins/github/` of this repository holds its work rules (see Plugins).
+
 ```
   MAE-41     Write the README                                maestro       Dec 08
   MAE-41G  ⊙ Sort the list by date                           maestro       Dec 16
@@ -210,11 +216,11 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
   numbers too, so there are gaps between the IDs.
 - A task has the comments of you and of the repository's owner, members and collaborators, with
   their names. maestro leaves out bots and everybody else, because an agent reads these comments.
-- Agents comment on the issue, where everybody with access to the repository can read it. Their
-  prompt says so, and tells them not to name maestro.
-- An issue in the project's own repository is closed by the merge of its pull request: the prompt
-  tells the agent to write `Fixes #57` in the description. With `issues_repo`, the prompt tells it
-  not to name the issue.
+- Agents comment on the issue, where everybody with access to the repository can read it. The rules
+  of the plugin say so, and tell them not to name maestro.
+- An issue in the project's own repository is closed by the merge of its pull request: the rules
+  tell the agent to write `Fixes #57` in the description. With `issues_repo`, they tell it not to
+  name the issue.
 - `D` on a todo or backlog task never deletes an issue. It closes yours as not planned and removes
   you as assignee. An issue of another person stays open, and you are no longer its assignee.
 - Two projects cannot have their issues in one repository.
@@ -222,6 +228,10 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
   records have the ID in their names.
 - The agent CLI of an issue is a choice of this computer: maestro keeps it beside the cache, and `e`
   shows it as the `agent:` line of the Markdown copy. Another computer runs the project's CLI.
+- `github: {enabled: false}` under `plugins:` turns the back-end off, with no restart. maestro then
+  runs no `gh` for issues. A project with `backend: github` keeps its task files, and they work as
+  before. Its issues do not show, it takes no new task, and the error line says why. The issues and
+  their IDs come back when the plugin is on again.
 
 ### Keys
 
@@ -570,13 +580,15 @@ to back-ends. A back-end implements one of two traits in `src/store/backend.rs`:
                                      │         │ `backend` of each project
                                      │         v
                                      ├──> TaskBackend ──┬──> files
-                                     │                  └──> GitHub issues
+                                     │                  └──> GitHub issues (plugin github)
                                      └──> launches, agents, reviews, look
 ```
 
 - `ProjectBackend` loads, adds and edits the projects. maestro has one, and it is `config.yml`.
 - `TaskBackend` lists, creates, changes, moves and deletes tasks. Each project names its own with
-  `backend`.
+  `backend`. Every back-end but the files is a plugin: its code is compiled in, under the name that
+  `backend` gives it, and `plugins:` can turn it off. A project whose back-end is off gets one that
+  serves its task files and refuses the rest (`src/store/off.rs`).
 - Launch records, agent states, review pages and the look have no back-end. They describe this
   computer, so they stay in the maestro home.
 
@@ -616,10 +628,13 @@ The GitHub back-end (`src/store/github.rs`) runs `gh api graphql` for every call
 To add a back-end:
 
 1. Implement `TaskBackend` in a new file under `src/store/`.
-2. Add it to the `Backend` enum, and open it in `Store::open_backends`. The compiler points to the
-   second place.
-3. Add the keys that link a project to the service to `Project` in `src/store/config.rs`.
-4. Run the tests of `src/store/tests/backend.rs` on it. They already run on the files, on a
+2. Add it to the `Backend` enum and to `Backend::PLUGINS`, and open it in `Store::open_backends`.
+   The compiler points to the other places that name each back-end.
+3. Make its plugin: a folder in `plugins/` with a `plugin.yml` that says `kind: backend` and a
+   `rules.md`, and an entry in `BUILTINS` of `src/plugin/mod.rs`. Give its rules the placeholders
+   of its tasks in `Vars::backend`.
+4. Add the keys that link a project to the service to `Project` in `src/store/config.rs`.
+5. Run the tests of `src/store/tests/backend.rs` on it. They already run on the files, on a
    back-end in memory and on GitHub issues, with a script in place of `gh` that remembers its
    issues (`src/testkit/github.rs`).
 
@@ -673,19 +688,25 @@ write them in scena's Swiss look unless told otherwise, open web pages with term
 default browser without it), keep the task ID and maestro out of commits and the PR, run
 `maestro waiting` before ending a turn with a question for the user, tick items with
 `maestro check`, comment the PR link and a short summary with `maestro comment`, and then make the
-PR's page with `maestro review`. For an issue, the prompt also gives its link and the
-rules above (see Tasks in GitHub issues), and names the author of each comment that is not yours.
-A launch with the key of a plugin adds its rules: `g` the grilling rules and `J` the junji rules
-(see Plugins).
+PR's page with `maestro review`. For an issue, the prompt names the author of each comment that is
+not yours, and the plugin of the back-end adds its rules right after the work rules: the issue's
+link and the rules above (see Tasks in GitHub issues). maestro reads the plugins at each launch, so
+an edit of the user's plugin needs no restart. A launch with the key of a plugin adds its rules: `g`
+the grilling rules and `J` the junji rules (see Plugins).
 
 ### Plugins
 
-A plugin is a launch mode: a key that launches a todo or backlog task as `enter` does, with the
-plugin's rules after the prompt. maestro comes with two plugins, `grilling` on `g` and `junji` on
-`J`. Both are on by default, and `plugins:` in `config.yml` turns either off. You can add your own,
-and replace a built-in one.
+A plugin is one of two kinds:
 
-A plugin is a folder named after the plugin, with two files:
+- A launch mode: a key that launches a todo or backlog task as `enter` does, with the plugin's
+  rules after the prompt. maestro comes with two, `grilling` on `g` and `junji` on `J`. You can add
+  your own, and replace a built-in one.
+- A back-end: where the projects that name it in `backend` keep their tasks. maestro comes with
+  one, `github` (see Tasks in GitHub issues). Its code is compiled into maestro, so you cannot add
+  one, but you can replace its rules.
+
+All three are on by default, and `plugins:` in `config.yml` turns any of them off. A plugin is a
+folder named after the plugin, with two files:
 
 ```
 plugins/review/
@@ -705,23 +726,45 @@ skill: code-review     # optional: the Claude skill that the project's agents ne
 and fills in two placeholders: `{{maestro}}` with the path of the maestro binary, quoted for the
 shell, and `{{id}}` with the task ID. Any other `{{...}}` is an error.
 
+The `plugin.yml` of a back-end has one line, and no key:
+
+```yaml
+kind: backend          # a launch mode may say kind: launch, or nothing
+```
+
+Its `rules.md` holds more work rules for the agent of one of its tasks, in the list of the work
+rules: maestro puts them right after the others, with no blank line, and makes them end with a line
+break. A task that the back-end keeps in a file gets none, and an empty `rules.md` gives none. The
+rules of `github` know `{{maestro}}`, `{{id}}`, `{{url}}`, the address of the issue, and
+`{{number}}`, its number. A section keeps its text for some issues only: the text between
+`{{#in_repo}}` and `{{/in_repo}}` is for an issue in the repository of the project, and the text
+between `{{^in_repo}}` and `{{/in_repo}}` for one in `issues_repo`:
+
+```
+- This task is the GitHub issue {{url}}. {{#in_repo}}Put "Fixes #{{number}}" in ...{{/in_repo}}{{^in_repo}}It is in another repository, ...{{/in_repo}}
+```
+
 - The built-in plugins are in `plugins/` of this repository and are compiled into the binary. The
   user's are in `~/.maestro/plugins/<name>/` (`$MAESTRO_HOME/plugins/`). A folder there with the
   name of a built-in plugin replaces it. To change the grilling rules, copy `plugins/grilling/`
-  there and edit it.
+  there and edit it, and the same for the rules of an issue with `plugins/github/`.
+- A replacement has the kind of the plugin it replaces. A launch mode named `github` is an error,
+  and so is a back-end with a name that maestro has no code for. Either is left out, and a built-in
+  plugin of its name stays.
 - A plugin's name follows the rule of project names: `^[A-Za-z0-9][A-Za-z0-9._-]*$`. Files and
   folders whose names start with `.` are not plugins.
-- The keys of the plugins come after `enter` in the hints and the key help: the built-in ones
+- The keys of the launch modes come after `enter` in the hints and the key help: the built-in ones
   first, then the user's by name. A replacement keeps the built-in plugin's place.
 - A plugin that cannot be read is left out, and its error shows where errors of `config.yml` show,
-  in the TUI and on the web page. So is one whose key maestro uses (`q ? / n N P e a p m s d D c j
-  k b t 1 2 3 4 5`) or an earlier plugin took. A replacement that cannot be read leaves the built-in
-  plugin in place. A plugin that is off takes no key, so another can have it.
+  in the TUI and on the web page. So is a launch mode whose key maestro uses (`q ? / n N P e a p m s
+  d D c j k b t 1 2 3 4 5`) or an earlier plugin took. A replacement that cannot be read leaves the
+  built-in plugin in place. A plugin that is off takes no key, so another can have it.
 - The TUI and `maestro web` read the plugins every second with `config.yml`, so a new plugin or an
-  edit needs no restart. While `config.yml` cannot be read, the plugins stay as they were.
+  edit needs no restart. While `config.yml` cannot be read, the plugins stay as they were. A launch
+  reads them again for the rules of the back-end.
 - With a `skill`, the key shows and works only in projects whose agents have that skill (see Skills
   that plugins need). Without one, it works in every project.
-- A launch takes one plugin at most.
+- A launch takes one launch mode at most, and the rules of its task's back-end.
 
 ### Agent CLIs
 
@@ -1277,13 +1320,17 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - maestro does not find a skill that a Claude Code plugin has outside its `skills/` folder when only
   the marketplace entry names the path, and not `plugin.json`. It also ignores `skillOverrides` in
   Claude Code's settings, so `g` or `J` stays when its skill is turned off there.
-- Plugins are only launch modes. The tool lines of the work rules (scena, terminal-browser), the
-  back-ends and the looks are still built into the binary.
+- A back-end plugin needs code in maestro: a folder of the user can replace the rules of `github`,
+  not add a back-end. The tool lines of the work rules (scena, terminal-browser) and the looks are
+  still built into the binary.
+- The launcher of a TUI or of `maestro web` keeps the back-ends that the projects had at its start.
+  After a change of `backend` to `github`, or a `plugins:` that turns `github` on when it was off at
+  the start, the list shows the issues, and their launch fails as an unknown task until a restart.
 - A plugin's rules cannot be turned off per project. A plugin with a `skill` can: the project's
   agents then lack the skill.
 - There is no command that lists the plugins or copies a built-in one into `~/.maestro/plugins/`.
-  The key help shows the plugins that are on, and `plugins/` of this repository holds the built-in
-  ones.
+  The key help shows the launch modes that are on, and `plugins/` of this repository holds the
+  built-in plugins.
 - The key help in the cyber look scrolls at 80×24: one line for each plugin made it a line too long.
 - The grilling record is a comment, and its build steps stay in it. They are not checklist items
   yet, and the TUI does not show the items of a checklist. The cyber look counts them.
@@ -1418,8 +1465,8 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - The status of an issue is a label. A field of a GitHub project would need one more permission for
   `gh`, and the list of issues does not show it.
 - Old task files are not copied to GitHub. Their IDs are in branches, records and other tasks.
-- The back-ends are traits inside the binary. An HTTP server or plugins would each add a process to
-  manage, and maestro has no daemon.
+- The back-ends are traits inside the binary. An HTTP server or outside programs would each add a
+  process to manage, and maestro has no daemon.
 - Projects and tasks have separate traits, because maestro must read the entry of a project to know
   which back-end has its tasks.
 - You add every project in maestro, even when its tasks live in a service. maestro needs the repo
@@ -1598,10 +1645,33 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   read them itself.
 - Grilling and junji are plugins, built in and on by default. A launch mode is only a key, a few
   words and a block of rules, so a new one is a folder and not a change to maestro. The first pass
-  made only launch modes plugins. The back-ends, the looks and the tool lines of the work rules need
-  code, and a kind of plugin for them waits until there is a second case.
-- A plugin is two files and no code: `plugin.yml` and `rules.md`. External programs or WASM would
-  cost a protocol and a runtime to print text.
+  made only launch modes plugins. The GitHub back-end followed. The looks and the tool lines of the
+  work rules still need code, and a kind of plugin for them waits until there is a second case.
+- A back-end plugin is Rust compiled into maestro behind its name, and a folder for what needs no
+  code: the manifest and the work rules of its tasks. An outside program would need a protocol for
+  the eleven operations of `TaskBackend` and for its cache, since reads must return at once, and a
+  process that stays up. maestro has no daemon, and one back-end is no case for a protocol.
+- `backend: github` stays as it was, and names the plugin. `config.yml` files need no change, and
+  the value cannot name a back-end that has no code, so `config.yml` still rejects any other value.
+- The files back-end stays maestro's own, the default and always on. The GitHub back-end keeps the
+  old task files in it, the CLI falls back to it without a `config.yml`, and without it maestro
+  would have no tasks once every plugin is off.
+- What moved into the plugin is what needs no code: the work rules of an issue, from
+  `src/launch/prompt.rs` to `plugins/github/rules.md`, byte for byte. A test holds them to the old
+  text. `issues_repo` stays a key of the project, as `repo` is, so `config.yml` files keep working.
+  The `gh` calls stay in `src/gh/issue.rs`, beside those of pull requests: they share the runner,
+  the errors and the fake `gh` of the tests.
+- The two rules of an issue differ by one sentence for an issue in `issues_repo`. Rules got sections
+  for that, as in Mustache (`{{#in_repo}}`, `{{^in_repo}}`), with no other logic. Two rule files
+  would repeat the second rule, and text in code would put it out of the user's reach. A launch mode
+  has no flags, so it has no sections.
+- A project whose back-end plugin is off keeps its task files, takes no new task, and says why on
+  the error line. Without the refusal, its new tasks would go into files with no word. maestro
+  does not open the back-end then, so it runs no `gh` for it.
+- A user's folder replaces a back-end's rules, but not its kind: a launch mode named `github` would
+  leave the projects of `backend: github` without their back-end.
+- A launch mode is two files and no code: `plugin.yml` and `rules.md`. External programs or WASM
+  would cost a protocol and a runtime to print text.
 - The built-in plugins are compiled into the binary, and the user's live in the maestro home. The
   rules name maestro's own commands (`maestro waiting`, `maestro comment`), so they belong with
   maestro and not with the skill. Plugins in a project's repository can come later.

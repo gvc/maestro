@@ -191,6 +191,11 @@ where
 }
 
 impl Config {
+    /// Reports whether `plugins:` leaves plugin `name` on.
+    pub fn plugin_on(&self, name: &str) -> bool {
+        self.plugins.get(name).is_none_or(|s| s.enabled)
+    }
+
     /// Returns the project with the given name.
     pub fn project(&self, name: &str) -> Option<&Project> {
         self.projects.iter().find(|p| p.name == name)

@@ -17,6 +17,7 @@ mod look;
 #[cfg(test)]
 pub(crate) mod memory;
 mod moves;
+mod off;
 mod project;
 pub(crate) mod record;
 mod review;
@@ -26,7 +27,7 @@ mod yaml;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
@@ -61,6 +62,7 @@ use config::{PREFIX_PATTERN, PROJECT_NAME_PATTERN, valid_prefix, valid_project_n
 use files::Files;
 use github::Github;
 use launch::check_record_key;
+use off::Off;
 
 const LOCK_FILE: &str = ".lock";
 
@@ -91,6 +93,8 @@ pub struct Store {
     github: Option<Arc<Github>>,
     /// The back-end of each project whose tasks are not in files.
     task_backends: BTreeMap<String, Arc<dyn TaskBackend>>,
+    /// The projects whose back-end [`Store::open_backends`] opened.
+    opened: BTreeSet<String>,
     /// The back-end of the projects. `None` means `config.yml`.
     project_backend: Option<Arc<dyn ProjectBackend>>,
 }
@@ -105,6 +109,7 @@ impl Store {
             gh: gh::Client::default(),
             github: None,
             task_backends: BTreeMap::new(),
+            opened: BTreeSet::new(),
             project_backend: None,
         }
     }
@@ -130,19 +135,33 @@ impl Store {
     }
 
     /// Opens the back-end that each project of `cfg` names. Tasks of a project that is not in `cfg`
-    /// are in files. When the projects changed, call it again: the clones of this store that were
-    /// made after the first call follow.
+    /// are in files. A project whose back-end plugin is off in `cfg` has only its task files, and
+    /// maestro runs none of the plugin's code. When the projects or the plugins changed, call it
+    /// again: the clones of this store that were made after the first call follow the projects.
     pub fn open_backends(&mut self, cfg: &Config) {
+        // What an earlier call opened, for projects that may be gone from `cfg` or name another
+        // back-end now.
+        for name in std::mem::take(&mut self.opened) {
+            self.task_backends.remove(&name);
+        }
         let mut issues = BTreeMap::new();
         for p in &cfg.projects {
-            match p.backend {
+            let backend: Arc<dyn TaskBackend> = match p.backend {
                 Backend::Files => {
                     self.task_backends.remove(&p.name);
+                    continue;
                 }
+                b if !cfg.plugin_on(b.name()) => Arc::new(Off {
+                    files: self.files(),
+                    backend: b,
+                }),
                 Backend::Github => {
                     issues.insert(p.name.clone(), p.clone());
+                    continue;
                 }
-            }
+            };
+            self.task_backends.insert(p.name.clone(), backend);
+            self.opened.insert(p.name.clone());
         }
         if issues.is_empty() && self.github.is_none() {
             return;
@@ -152,12 +171,10 @@ impl Store {
             .github
             .get_or_insert_with(|| Arc::new(Github::new(files, gh)));
         let backend: Arc<dyn TaskBackend> = Arc::clone(github) as _;
-        // A project that is gone from `cfg`.
-        self.task_backends
-            .retain(|name, b| !Arc::ptr_eq(b, &backend) || issues.contains_key(name));
         for name in issues.keys() {
             self.task_backends
                 .insert(name.clone(), Arc::clone(&backend));
+            self.opened.insert(name.clone());
         }
         github.set_projects(issues);
     }

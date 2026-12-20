@@ -22,8 +22,8 @@ use crate::plugin::{Plugin, Plugins};
 use crate::review;
 use crate::rules::{self, Busy, Delete, Done, Facts, Start};
 use crate::store::{
-    Agent, AgentCli, CHECKLIST_HEADING, Launch, Look, Project, ProjectEdit, Status, Store, Task,
-    TaskEdit,
+    Agent, AgentCli, CHECKLIST_HEADING, Launch, Look, PluginSetting, Project, ProjectEdit, Status,
+    Store, Task, TaskEdit,
 };
 use crate::watch::{
     AgentCheck, CHECK_TIMEOUT, CLEANUP_TIMEOUT, FOCUS_TIMEOUT, LAUNCH_TIMEOUT, MERGE_TIMEOUT,
@@ -76,6 +76,8 @@ pub(super) struct State {
     pub store: Store,
     pub look: Look,
     pub config: Vec<Project>,
+    /// The `plugins:` of `config.yml` that the back-ends were opened with.
+    settings: BTreeMap<String, PluginSetting>,
     pub tasks: Vec<Task>,
     pub agents: HashMap<Key, Agent>,
     pub launches: BTreeMap<Key, Launch>,
@@ -107,6 +109,7 @@ impl State {
             store,
             look: Look::default(),
             config: Vec::new(),
+            settings: BTreeMap::new(),
             tasks: Vec::new(),
             agents: HashMap::new(),
             launches: BTreeMap::new(),
@@ -278,9 +281,10 @@ impl Board {
         let store = {
             let mut st = self.state();
             match config {
-                Ok(config) if config.projects != st.config => {
+                Ok(config) if config.projects != st.config || config.plugins != st.settings => {
                     st.store.open_backends(&config);
                     st.config = config.projects;
+                    st.settings = config.plugins;
                 }
                 Ok(_) => {}
                 Err(err) if err.kind() == ErrorKind::NotExist => {}

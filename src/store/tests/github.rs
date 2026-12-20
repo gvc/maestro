@@ -7,7 +7,7 @@ use serde_json::json;
 use super::*;
 use crate::error::ErrorKind;
 use crate::store::backend::TaskEdit;
-use crate::store::{DELETED_DIR, ISSUES_DIR, Launch, ProjectEdit, Status, Task};
+use crate::store::{DELETED_DIR, ISSUES_DIR, Launch, PluginSetting, ProjectEdit, Status, Task};
 
 const REPO: &str = "gvc/maestro";
 
@@ -449,4 +449,54 @@ fn deleted_files_keep_their_ids() {
     // The user puts it back.
     fs::rename(&kept, &path).unwrap();
     assert_eq!(s.get("MAE-4").unwrap().status, Status::Todo);
+}
+
+/// `plugins:` turns the plugin of the back-end off: maestro runs no gh, the task files of its
+/// projects still work, they take no new task, and the issues come back when it is on again.
+#[test]
+fn a_project_whose_plugin_is_off_has_only_its_task_files() {
+    let (_home, hub, mut s) = github_store();
+    hub.open(REPO, "gvc", "An issue", "", true);
+    read(&s).unwrap();
+    put_fixture(&s, "maestro", "MAE-7", "hand-written.md");
+    assert_eq!(ids(&s), ["MAE-1", "MAE-7"]);
+
+    let mut cfg = Config {
+        projects: github_projects().into(),
+        ..Config::default()
+    };
+    let off = PluginSetting { enabled: false };
+    cfg.plugins.insert("github".into(), off);
+    s.open_backends(&cfg);
+    let calls = hub.calls().len();
+    let (tasks, err) = s.list();
+    let listed: Vec<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(listed, ["MAE-7"]);
+    let why = "project maestro keeps its tasks in GitHub issues, and plugin github is off in \
+               config.yml";
+    let err = err.unwrap().to_string();
+    assert!(err.contains(why), "{err}");
+    assert!(err.contains("project workbench keeps its tasks"), "{err}");
+
+    s.set_status("MAE-7", Status::Backlog).unwrap();
+    s.add_comment("MAE-7", "Still here.").unwrap();
+    assert_eq!(s.get("MAE-7").unwrap().status, Status::Backlog);
+    assert_eq!(s.get("MAE-1").unwrap_err().kind(), ErrorKind::NotFound);
+    let err = new_task_err(&s);
+    assert_eq!(err.to_string(), why);
+    assert_eq!(
+        hub.calls().len(),
+        calls,
+        "no gh runs while the plugin is off"
+    );
+
+    cfg.plugins.clear();
+    s.open_backends(&cfg);
+    assert_eq!(ids(&s), ["MAE-1", "MAE-7"]);
+    assert_eq!(new_task(&s, "Back on").id, "MAE-2");
+}
+
+fn new_task_err(s: &Store) -> Error {
+    s.create(&maestro_project(), "New", "", Status::Todo)
+        .unwrap_err()
 }

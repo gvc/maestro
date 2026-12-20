@@ -331,12 +331,14 @@ impl Model {
         })
     }
 
-    /// Takes the projects that `config.yml` has now.
+    /// Takes the projects that `config.yml` has now. The plugins that it turns off are those of
+    /// the last read.
     pub(super) fn set_config(&mut self, config: Vec<Project>) {
-        // The IDs of issues have the prefix of the project.
+        // The IDs of issues have the prefix of the project, and a back-end plugin may be off.
+        let plugins = self.config_read.as_ref().map(|c| c.plugins.clone());
         self.store.open_backends(&Config {
             projects: config.clone(),
-            ..Config::default()
+            plugins: plugins.unwrap_or_default(),
         });
         self.config = config;
         self.stats.at = None;

@@ -1,19 +1,27 @@
-//! maestro's plugins. A plugin is a launch mode: a key that launches a todo or backlog task with
-//! rules after the launch prompt, as `g` launches one whose agent grills the user first. Each
-//! plugin is a folder, named as the plugin, with two files:
+//! maestro's plugins. Each plugin is a folder, named as the plugin, with two files: `plugin.yml`,
+//! its manifest, and `rules.md`, rules for agents. A plugin is one of two kinds:
 //!
-//! - `plugin.yml`: the key, the words that show it, and the Claude skill that it needs, if any;
-//! - `rules.md`: the rules, where `{{maestro}}` stands for the maestro binary and `{{id}}` for the
-//!   task ID.
+//! - A launch mode: a key that launches a todo or backlog task with rules after the launch prompt,
+//!   as `g` launches one whose agent grills the user first. Its manifest has the key, the words
+//!   that show it, and the Claude skill that it needs, if any.
+//! - A back-end: where the projects that name it in `backend` keep their tasks, as `github` keeps
+//!   them in GitHub issues. Its code is compiled into maestro under the plugin's name (see
+//!   [`Backend`]). Its manifest says `kind: backend`, and its rules are more work rules for the
+//!   agent of one of its tasks.
+//!
+//! In rules, `{{maestro}}` stands for the maestro binary and `{{id}}` for the task ID. The rules
+//! of a back-end have placeholders of their own (see [`BackendPlugin`]).
 //!
 //! The built-in plugins are compiled in from `plugins/` of the repository. The user's are in
-//! `plugins/` of the maestro home, and one with the name of a built-in replaces it. `plugins:` in
+//! `plugins/` of the maestro home, and one with the name of a built-in replaces it. A back-end
+//! needs code, so the user's folder can only replace a built-in back-end's. `plugins:` in
 //! `config.yml` turns plugins off.
 
 #[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -22,7 +30,7 @@ use serde::Deserialize;
 
 use crate::error::{Error, reason};
 use crate::launch::shell_word;
-use crate::store::{CONFIG_FILE, PluginSetting};
+use crate::store::{Backend, CONFIG_FILE, PluginSetting, Task};
 
 /// The folder of the user's plugins in the maestro home.
 pub const PLUGINS_DIR: &str = "plugins";
@@ -41,8 +49,8 @@ struct Builtin {
     rules: &'static str,
 }
 
-/// The built-in plugins, in the order of their keys in the hints and the help.
-const BUILTINS: [Builtin; 2] = [
+/// The built-in plugins. The launch modes are in the order of their keys in the hints and the help.
+const BUILTINS: [Builtin; 3] = [
     Builtin {
         name: "grilling",
         manifest: include_str!("../../plugins/grilling/plugin.yml"),
@@ -53,18 +61,60 @@ const BUILTINS: [Builtin; 2] = [
         manifest: include_str!("../../plugins/junji/plugin.yml"),
         rules: include_str!("../../plugins/junji/rules.md"),
     },
+    Builtin {
+        name: "github",
+        manifest: include_str!("../../plugins/github/plugin.yml"),
+        rules: include_str!("../../plugins/github/rules.md"),
+    },
 ];
 
-/// `plugin.yml`.
+/// `kind` in `plugin.yml`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    /// A key that launches a task with rules.
+    #[default]
+    Launch,
+    /// Where projects keep their tasks.
+    Backend,
+}
+
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Kind::Launch => "launch mode",
+            Kind::Backend => "back-end",
+        })
+    }
+}
+
+/// The kind of plugin that `plugin.yml` describes, read before the rest of it.
+#[derive(Deserialize)]
+struct Head {
+    #[serde(default)]
+    kind: Kind,
+}
+
+/// `plugin.yml` of a launch mode.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
+    #[serde(default, rename = "kind")]
+    _kind: Kind,
     key: String,
     label: String,
     verb: String,
     help: String,
     #[serde(default)]
     skill: Option<String>,
+}
+
+/// `plugin.yml` of a back-end: its kind, and nothing else.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackendManifest {
+    #[serde(rename = "kind")]
+    _kind: Kind,
 }
 
 /// A launch mode: a key that launches a task with rules after the launch prompt.
@@ -91,17 +141,15 @@ pub struct Plugin {
 }
 
 impl Plugin {
-    /// Reads a plugin from the text of its two files. `dir` is its folder, for a plugin of the user.
+    /// Reads a launch mode from the text of its two files. `file` names a file of the plugin in
+    /// errors.
     fn parse(
         name: &str,
         manifest: &str,
         rules: &str,
         dir: Option<PathBuf>,
+        file: impl Fn(&str) -> String,
     ) -> Result<Plugin, String> {
-        let file = |file: &str| match &dir {
-            Some(dir) => dir.join(file).display().to_string(),
-            None => file.to_owned(),
-        };
         let m: Manifest = serde_norway::from_str(manifest)
             .map_err(|e| format!("{}: {e}", file(MANIFEST_FILE)))?;
         let bad = |field: &str, why: &str| format!("{}: {field} {why}", file(MANIFEST_FILE));
@@ -119,11 +167,11 @@ impl Plugin {
         if skill.contains(['/', '\\', '\n']) || skill == "." || skill == ".." {
             return Err(bad("skill", "must be the name of a skill folder"));
         }
-        let rules = rules.trim_start_matches(['\n', '\r']).trim_end();
+        let rules = trim_rules(rules);
         if rules.is_empty() {
             return Err(format!("{}: no rules", file(RULES_FILE)));
         }
-        fill(rules, "", "").map_err(|e| format!("{}: {e}", file(RULES_FILE)))?;
+        fill(rules, &Vars::launch("", "")).map_err(|e| format!("{}: {e}", file(RULES_FILE)))?;
         Ok(Plugin {
             name: name.to_owned(),
             key: m.key,
@@ -136,47 +184,188 @@ impl Plugin {
         })
     }
 
-    /// Reads the plugin of the user in folder `dir`.
-    fn read(name: &str, dir: &Path) -> Result<Plugin, String> {
-        let read = |file: &str| {
-            let path = dir.join(file);
-            fs::read_to_string(&path).map_err(|e| format!("{}: {}", path.display(), reason(&e)))
-        };
-        let (manifest, rules) = (read(MANIFEST_FILE)?, read(RULES_FILE)?);
-        Plugin::parse(name, &manifest, &rules, Some(dir.to_owned()))
-    }
-
     /// The rules for the agent of task `id`, to go right after the launch prompt: a blank line,
     /// then the rules, which end with a line break. `maestro` is the absolute path of the maestro
     /// binary.
     pub fn rules(&self, id: &str, maestro: &str) -> String {
         // The placeholders were checked when the plugin was read.
-        let rules = fill(&self.rules, &shell_word(maestro), id).unwrap_or_default();
+        let rules = fill(&self.rules, &Vars::launch(&shell_word(maestro), id)).unwrap_or_default();
         format!("\n{rules}\n")
     }
 }
 
-/// Fills the placeholders of `rules`: `{{maestro}}` with `maestro` and `{{id}}` with `id`. Any
-/// other placeholder is an error, and so is a `{{` without its `}}`.
-fn fill(rules: &str, maestro: &str, id: &str) -> Result<String, String> {
+/// The plugin of a back-end other than the files: the rules that the agent of one of its tasks
+/// gets after the work rules. Its code is compiled into maestro.
+///
+/// The rules of the GitHub issues back-end know these placeholders besides `{{maestro}}` and
+/// `{{id}}`: `{{url}}`, the address of the task's issue, and `{{number}}`, its number. Between
+/// `{{#in_repo}}` and `{{/in_repo}}` is the text for an issue in the repository of the project,
+/// where a pull request can close it, and between `{{^in_repo}}` and `{{/in_repo}}` the text for
+/// one in `issues_repo`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackendPlugin {
+    /// The name of its folder, and the value of `backend` that names it.
+    pub name: String,
+    /// The back-end whose code runs it.
+    pub backend: Backend,
+    /// The folder of a plugin of the user. `None` for a built-in one.
+    pub dir: Option<PathBuf>,
+    /// The rules, without the blank space around them. They may be empty. Their placeholders are
+    /// known.
+    rules: String,
+}
+
+/// The placeholders of the rules of the GitHub issues back-end, besides those of every plugin.
+const ISSUE_VALUES: [&str; 2] = ["url", "number"];
+const ISSUE_FLAGS: [&str; 1] = ["in_repo"];
+
+impl BackendPlugin {
+    /// Reads the plugin of a back-end from the text of its two files. `file` names a file of the
+    /// plugin in errors.
+    fn parse(
+        name: &str,
+        manifest: &str,
+        rules: &str,
+        dir: Option<PathBuf>,
+        file: impl Fn(&str) -> String,
+    ) -> Result<BackendPlugin, String> {
+        let _: BackendManifest = serde_norway::from_str(manifest)
+            .map_err(|e| format!("{}: {e}", file(MANIFEST_FILE)))?;
+        let Some(backend) = Backend::of_plugin(name) else {
+            return Err(format!(
+                "{}: maestro has no back-end named {name}",
+                file(MANIFEST_FILE)
+            ));
+        };
+        let rules = trim_rules(rules);
+        let vars = Vars::backend(backend, "", "", None);
+        fill(rules, &vars).map_err(|e| format!("{}: {e}", file(RULES_FILE)))?;
+        Ok(BackendPlugin {
+            name: name.to_owned(),
+            backend,
+            dir,
+            rules: rules.to_owned(),
+        })
+    }
+
+    /// The rules for the agent of task `t`, to go right after the work rules: the rules, which end
+    /// with a line break. Empty when the rules are, and for a task that the back-end keeps in a
+    /// file. `maestro` is the absolute path of the maestro binary.
+    pub fn rules(&self, t: &Task, maestro: &str) -> String {
+        let (Backend::Github, Some(_)) = (self.backend, &t.issue) else {
+            return String::new();
+        };
+        if self.rules.is_empty() {
+            return String::new();
+        }
+        let vars = Vars::backend(self.backend, &shell_word(maestro), &t.id, Some(t));
+        // The placeholders were checked when the plugin was read.
+        let rules = fill(&self.rules, &vars).unwrap_or_default();
+        format!("{rules}\n")
+    }
+}
+
+/// The rules of `rules.md`, without the blank lines before them and the blank space after them.
+fn trim_rules(rules: &str) -> &str {
+    rules.trim_start_matches(['\n', '\r']).trim_end()
+}
+
+/// What the placeholders of rules stand for. A value replaces `{{name}}`. A flag keeps the text
+/// between `{{#name}}` and `{{/name}}` when it is true, and that between `{{^name}}` and
+/// `{{/name}}` when it is false.
+struct Vars {
+    values: Vec<(&'static str, String)>,
+    flags: Vec<(&'static str, bool)>,
+}
+
+impl Vars {
+    /// The placeholders of every plugin: `maestro`, the maestro binary as a shell word, and `id`.
+    fn launch(maestro: &str, id: &str) -> Vars {
+        Vars {
+            values: vec![("maestro", maestro.to_owned()), ("id", id.to_owned())],
+            flags: Vec::new(),
+        }
+    }
+
+    /// The placeholders of the rules of `backend`, for task `t`. Without a task, the values are
+    /// empty and the flags false, to check rules.
+    fn backend(backend: Backend, maestro: &str, id: &str, t: Option<&Task>) -> Vars {
+        let mut vars = Vars::launch(maestro, id);
+        match backend {
+            Backend::Files => {}
+            Backend::Github => {
+                let issue = t.and_then(|t| t.issue.clone()).unwrap_or_default();
+                let values = [issue.url, issue.number.to_string()];
+                vars.values.extend(ISSUE_VALUES.into_iter().zip(values));
+                let flags = [issue.in_repo];
+                vars.flags.extend(ISSUE_FLAGS.into_iter().zip(flags));
+            }
+        }
+        vars
+    }
+
+    fn value(&self, name: &str) -> Option<&str> {
+        let found = self.values.iter().find(|(n, _)| *n == name);
+        found.map(|(_, v)| v.as_str())
+    }
+
+    fn flag(&self, name: &str) -> Option<bool> {
+        let found = self.flags.iter().find(|(n, _)| *n == name);
+        found.map(|(_, on)| *on)
+    }
+
+    /// The placeholders, for an error: "{{maestro}} or {{id}}".
+    fn names(&self) -> String {
+        let values = self.values.iter().map(|(n, _)| format!("{{{{{n}}}}}"));
+        let flags = self
+            .flags
+            .iter()
+            .flat_map(|(n, _)| [format!("{{{{#{n}}}}}"), format!("{{{{^{n}}}}}")]);
+        let names: Vec<String> = values.chain(flags).collect();
+        match names.split_last() {
+            Some((last, [])) => last.clone(),
+            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+            None => String::new(),
+        }
+    }
+}
+
+/// Fills the placeholders of `rules` with `vars`. Any other placeholder is an error, and so are a
+/// `{{` without its `}}` and a section without its end.
+fn fill(rules: &str, vars: &Vars) -> Result<String, String> {
     let mut out = String::with_capacity(rules.len());
+    // The sections that the text is in: each one's tag, and whether its text shows.
+    let mut sections: Vec<(&str, bool)> = Vec::new();
+    let shows = |sections: &[(&str, bool)]| sections.iter().all(|(_, on)| *on);
     let mut rest = rules;
     while let Some(open) = rest.find("{{") {
-        out.push_str(&rest[..open]);
+        if shows(&sections) {
+            out.push_str(&rest[..open]);
+        }
         let inside = &rest[open + 2..];
         let Some(close) = inside.find("}}") else {
             return Err("{{ without }}".into());
         };
-        match &inside[..close] {
-            "maestro" => out.push_str(maestro),
-            "id" => out.push_str(id),
-            other => {
-                return Err(format!(
-                    "unknown placeholder {{{{{other}}}}}: use {{{{maestro}}}} or {{{{id}}}}"
-                ));
+        let tag = &inside[..close];
+        rest = &inside[close + 2..];
+        let unknown = || format!("unknown placeholder {{{{{tag}}}}}: use {}", vars.names());
+        if let Some(name) = tag.strip_prefix('/') {
+            match sections.pop() {
+                Some((start, _)) if start[1..] == *name => {}
+                _ => return Err(format!("{{{{{tag}}}}} ends no section")),
+            }
+        } else if let Some(name) = tag.strip_prefix(['#', '^']) {
+            let on = vars.flag(name).ok_or_else(unknown)?;
+            sections.push((tag, on == tag.starts_with('#')));
+        } else {
+            let value = vars.value(tag).ok_or_else(unknown)?;
+            if shows(&sections) {
+                out.push_str(value);
             }
         }
-        rest = &inside[close + 2..];
+    }
+    if let Some((start, _)) = sections.last() {
+        return Err(format!("{{{{{start}}}}} without {{{{/{}}}}}", &start[1..]));
     }
     out.push_str(rest);
     Ok(out)
@@ -189,12 +378,71 @@ fn valid_name(name: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// A plugin of either kind, as its files say.
+enum Parsed {
+    Launch(Plugin),
+    Backend(BackendPlugin),
+}
+
+impl Parsed {
+    /// Reads a plugin from the text of its two files. `dir` is its folder, for a plugin of the
+    /// user.
+    fn parse(
+        name: &str,
+        manifest: &str,
+        rules: &str,
+        dir: Option<PathBuf>,
+    ) -> Result<Parsed, String> {
+        let file = {
+            let dir = dir.clone();
+            move |file: &str| match &dir {
+                Some(dir) => dir.join(file).display().to_string(),
+                None => file.to_owned(),
+            }
+        };
+        let head: Head = serde_norway::from_str(manifest)
+            .map_err(|e| format!("{}: {e}", file(MANIFEST_FILE)))?;
+        Ok(match head.kind {
+            Kind::Launch => Parsed::Launch(Plugin::parse(name, manifest, rules, dir, file)?),
+            Kind::Backend => {
+                Parsed::Backend(BackendPlugin::parse(name, manifest, rules, dir, file)?)
+            }
+        })
+    }
+
+    /// Reads the plugin of the user in folder `dir`.
+    fn read(name: &str, dir: &Path) -> Result<Parsed, String> {
+        let read = |file: &str| {
+            let path = dir.join(file);
+            fs::read_to_string(&path).map_err(|e| format!("{}: {}", path.display(), reason(&e)))
+        };
+        let (manifest, rules) = (read(MANIFEST_FILE)?, read(RULES_FILE)?);
+        Parsed::parse(name, &manifest, &rules, Some(dir.to_owned()))
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Parsed::Launch(p) => &p.name,
+            Parsed::Backend(p) => &p.name,
+        }
+    }
+
+    fn kind(&self) -> Kind {
+        match self {
+            Parsed::Launch(_) => Kind::Launch,
+            Parsed::Backend(_) => Kind::Backend,
+        }
+    }
+}
+
 /// The plugins that are on, and why the others did not load.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plugins {
-    /// The built-in plugins first, then the user's by name. A user's plugin that replaces a
-    /// built-in one takes its place.
+    /// The launch modes: the built-in ones first, then the user's by name. A user's plugin that
+    /// replaces a built-in one takes its place.
     list: Vec<Plugin>,
+    /// The plugins of the back-ends.
+    backends: Vec<BackendPlugin>,
     errors: Vec<String>,
 }
 
@@ -207,13 +455,13 @@ impl Plugins {
     /// Reads the plugins: the built-in ones, then those of the user in `plugins/` of the maestro
     /// home `home`, if one is given. `settings`, the `plugins:` of `config.yml`, turns some off. A
     /// plugin that cannot be read, or whose key maestro or an earlier plugin has, is left out,
-    /// with an error.
+    /// with an error. So is a plugin of the user that would replace a built-in one of another kind.
     pub fn load(home: Option<&Path>, settings: &BTreeMap<String, PluginSetting>) -> Plugins {
         let mut errors = Vec::new();
-        let mut list: Vec<Plugin> = Vec::new();
+        let mut found: Vec<Parsed> = Vec::new();
         for b in &BUILTINS {
-            match Plugin::parse(b.name, b.manifest, b.rules, None) {
-                Ok(p) => list.push(p),
+            match Parsed::parse(b.name, b.manifest, b.rules, None) {
+                Ok(p) => found.push(p),
                 Err(e) => errors.push(format!("plugin {}: {e}", b.name)),
             }
         }
@@ -221,26 +469,40 @@ impl Plugins {
         if let Some(home) = home {
             for (name, dir) in user_dirs(&home.join(PLUGINS_DIR), &mut errors) {
                 names.insert(name.clone());
-                let p = match Plugin::read(&name, &dir) {
+                let p = match Parsed::read(&name, &dir) {
                     Ok(p) => p,
                     Err(e) => {
                         errors.push(format!("plugin {name}: {e}"));
                         continue;
                     }
                 };
-                match list.iter_mut().find(|b| b.name == name) {
+                match found.iter_mut().find(|b| b.name() == name) {
+                    Some(builtin) if builtin.kind() != p.kind() => errors.push(format!(
+                        "plugin {name}: {} is a {}, and the built-in plugin {name} a {}",
+                        dir.display(),
+                        p.kind(),
+                        builtin.kind()
+                    )),
                     Some(builtin) => *builtin = p,
-                    None => list.push(p),
+                    None => found.push(p),
                 }
             }
         }
         for name in settings.keys().filter(|name| !names.contains(*name)) {
             errors.push(format!("{CONFIG_FILE}: plugins: no plugin named {name}"));
         }
-        list.retain(|p| settings.get(&p.name).is_none_or(|s| s.enabled));
+        found.retain(|p| settings.get(p.name()).is_none_or(|s| s.enabled));
 
         let mut on: Vec<Plugin> = Vec::new();
-        for p in list {
+        let mut backends = Vec::new();
+        for p in found {
+            let p = match p {
+                Parsed::Launch(p) => p,
+                Parsed::Backend(b) => {
+                    backends.push(b);
+                    continue;
+                }
+            };
             if RESERVED_KEYS.contains(p.key.as_str()) {
                 errors.push(format!(
                     "plugin {}: key {} is one of maestro's own",
@@ -255,25 +517,34 @@ impl Plugins {
                 on.push(p);
             }
         }
-        Plugins { list: on, errors }
+        Plugins {
+            list: on,
+            backends,
+            errors,
+        }
     }
 
-    /// The plugins that are on, in the order of their keys in the hints and the help.
+    /// The launch modes that are on, in the order of their keys in the hints and the help.
     pub fn iter(&self) -> impl Iterator<Item = &Plugin> {
         self.list.iter()
     }
 
-    /// The plugin named `name`, when it is on.
+    /// The launch mode named `name`, when it is on.
     pub fn get(&self, name: &str) -> Option<&Plugin> {
         self.list.iter().find(|p| p.name == name)
     }
 
-    /// The plugin that key `key` launches with.
+    /// The launch mode that key `key` launches with.
     pub fn by_key(&self, key: &str) -> Option<&Plugin> {
         self.list.iter().find(|p| p.key == key)
     }
 
-    /// The Claude skills that the plugins need, sorted and each once.
+    /// The plugin of `backend`, when it is on. The files have none.
+    pub fn backend(&self, backend: Backend) -> Option<&BackendPlugin> {
+        self.backends.iter().find(|p| p.backend == backend)
+    }
+
+    /// The Claude skills that the launch modes need, sorted and each once.
     pub fn skills(&self) -> Vec<String> {
         let skills: BTreeSet<&str> = self.list.iter().map(|p| p.skill.as_str()).collect();
         skills

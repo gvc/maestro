@@ -12,15 +12,43 @@ use super::task::split_id;
 use super::{AgentCli, ChecklistItem, Config, Project, ProjectEdit, Status, Task};
 use crate::error::{Error, Result};
 
-/// Where the tasks of a project live: the `backend` key of its entry in `config.yml`.
+/// Where the tasks of a project live: the `backend` key of its entry in `config.yml`. Every
+/// back-end but the files is a plugin: its code is compiled into maestro, and its value of
+/// `backend` is the name of its plugin, which `plugins:` in `config.yml` can turn off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Backend {
-    /// One Markdown file per task, under the maestro home.
+    /// One Markdown file per task, under the maestro home. It is maestro's own, and always on.
     #[default]
     Files,
     /// New tasks are GitHub issues. The project keeps the task files that it has.
     Github,
+}
+
+impl Backend {
+    /// The back-ends that are plugins.
+    pub const PLUGINS: [Backend; 1] = [Backend::Github];
+
+    /// The value of `backend` that names it, which is the name of its plugin.
+    pub fn name(self) -> &'static str {
+        match self {
+            Backend::Files => "files",
+            Backend::Github => "github",
+        }
+    }
+
+    /// Returns the back-end whose plugin is named `name`.
+    pub fn of_plugin(name: &str) -> Option<Backend> {
+        Backend::PLUGINS.into_iter().find(|b| b.name() == name)
+    }
+
+    /// Where it keeps tasks, for messages: "no other project keeps its tasks in GitHub issues".
+    pub fn place(self) -> &'static str {
+        match self {
+            Backend::Files => "files",
+            Backend::Github => "GitHub issues",
+        }
+    }
 }
 
 /// Holds the tasks of projects. One back-end may hold several projects, and every method names the

@@ -3,10 +3,12 @@
 use std::fmt::Write;
 
 use crate::gotime;
-use crate::store::{IssueRef, Task};
+use crate::store::Task;
 
 /// Returns the first prompt of a task's agent: the task, then the work rules. `maestro` is the
-/// absolute path of the maestro binary, which the agent runs to write back to the task.
+/// absolute path of the maestro binary, which the agent runs to write back to the task. The
+/// plugin of the task's back-end adds work rules of its own (see
+/// [`BackendPlugin::rules`](crate::plugin::BackendPlugin::rules)).
 pub fn prompt(t: &Task, branch: &str, maestro: &str) -> String {
     let mut b = format!(
         "Work on task {} of the project {}: {}\n",
@@ -55,26 +57,7 @@ Work rules:
   It makes the page that the user reads in maestro, with your summary, the description and the diff of the pull request, so that it is ready to open. Run it again when you change the title or the description. Do not open this page or make another one for the pull request.
 "#
     );
-    if let Some(issue) = &t.issue {
-        b.push_str(&issue_rules(issue));
-    }
     b
-}
-
-/// Returns the work rules of a task that is a GitHub issue.
-fn issue_rules(issue: &IssueRef) -> String {
-    let IssueRef { number, url, .. } = issue;
-    let link = if issue.in_repo {
-        format!(
-            "Put \"Fixes #{number}\" in the description of the pull request, so that its merge closes the issue."
-        )
-    } else {
-        "It is in another repository, so do not name it in commits or in the pull request.".into()
-    };
-    format!(
-        "- This task is the GitHub issue {url}. {link}\n\
-         - Your comments on the task are comments on that issue, and other people read them. Write them for teammates: name neither maestro nor its commands.\n"
-    )
 }
 
 /// Returns `s` as one shell word: unchanged when it holds only safe characters, else

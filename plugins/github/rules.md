@@ -1,0 +1,2 @@
+- This task is the GitHub issue {{url}}. {{#in_repo}}Put "Fixes #{{number}}" in the description of the pull request, so that its merge closes the issue.{{/in_repo}}{{^in_repo}}It is in another repository, so do not name it in commits or in the pull request.{{/in_repo}}
+- Your comments on the task are comments on that issue, and other people read them. Write them for teammates: name neither maestro nor its commands.
