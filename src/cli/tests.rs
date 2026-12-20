@@ -245,6 +245,8 @@ fn open_shows_the_tab_without_rex_in_path() {
     fs::create_dir_all(dir).unwrap();
     fs::write(&rex, testkit::FAKE_TOOL).unwrap();
     fs::set_permissions(&rex, fs::Permissions::from_mode(0o755)).unwrap();
+    // Not /usr/bin: on Linux the Rex package installs rex there.
+    let path = tempfile::tempdir().unwrap();
 
     let mut err_out = Vec::new();
     let code = main(
@@ -254,7 +256,7 @@ fn open_shows_the_tab_without_rex_in_path() {
         &mut err_out,
         |k| match k {
             "HOME" => user_home.path().to_str().unwrap().into(),
-            "PATH" => "/usr/bin:/bin".into(),
+            "PATH" => path.path().to_str().unwrap().into(),
             _ => e.getenv(k),
         },
     );
