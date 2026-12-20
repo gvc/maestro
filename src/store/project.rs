@@ -237,7 +237,8 @@ impl ConfigFile {
     }
 
     /// Writes `out` as the new `config.yml` and returns its config. When `out` does not read back as
-    /// exactly the projects `want`, it writes nothing and returns `None`.
+    /// exactly the projects `want`, with the rest of the config as it was, it writes nothing and
+    /// returns `None`.
     fn write_config_text(
         &self,
         file: &ConfigText,
@@ -247,7 +248,8 @@ impl ConfigFile {
         let Ok(cfg) = parse_config(out, &self.user_home) else {
             return Ok(None);
         };
-        if cfg.projects != want || cfg.plugins != file.config.plugins {
+        let rest = (&cfg.plugins, &cfg.work_rules);
+        if cfg.projects != want || rest != (&file.config.plugins, &file.config.work_rules) {
             return Ok(None);
         }
         if out != file.data {

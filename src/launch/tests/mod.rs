@@ -17,7 +17,7 @@ use jiff::civil::date;
 use jiff::tz::{Offset, TimeZone};
 use tempfile::TempDir;
 
-use super::Launcher;
+use super::{Launcher, prompt, work_rules};
 use crate::exec::Deadline;
 use crate::store::{Project, Status, Store, Task};
 use crate::testkit::{self, Claude, Rex, git};
@@ -33,6 +33,12 @@ fn fixed_now() -> ZonedDateTime {
         .at(10, 0, 0, 0)
         .to_zoned_datetime(TimeZone::fixed(Offset::constant(-3)))
         .unwrap()
+}
+
+/// Returns the first prompt of the agent of `t`, as [`prompt`] does, with the built-in work rules.
+fn builtin_prompt(t: &Task, branch: &str, maestro: &str) -> String {
+    let rules = work_rules(None, None, &t.id, maestro).unwrap();
+    prompt(t, branch, maestro, &rules)
 }
 
 /// A store, a project in a real repository, the fakes and a launcher that uses them.

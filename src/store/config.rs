@@ -11,6 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use super::Backend;
 use crate::error::{Error, ErrorKind, Result, quote};
 use crate::filepath;
+use crate::template;
 
 /// The name of the configuration file inside the maestro home.
 pub const CONFIG_FILE: &str = "config.yml";
@@ -136,6 +137,9 @@ pub struct Project {
     /// the project's own. Only the GitHub back-end reads it.
     #[serde(deserialize_with = "or_zero")]
     pub issues_repo: String,
+    /// The work rules of the project's agents, which replace [`Config::work_rules`] for them. Its
+    /// `{{default}}` stands for those. `None` when unset or null.
+    pub work_rules: Option<String>,
 }
 
 /// Reads a value that may be null; null gives the type's zero value, as go-yaml does.
@@ -165,6 +169,25 @@ pub struct Config {
     pub projects: Vec<Project>,
     /// The settings of the plugins, by name. A plugin without an entry is on.
     pub plugins: BTreeMap<String, PluginSetting>,
+    /// The work rules of the agents of every project: a template that replaces the built-in rules
+    /// that are a matter of taste, and in which `{{default}}` stands for them. A project's own
+    /// [`Project::work_rules`] replaces it. `None` when unset or null: the built-in rules.
+    pub work_rules: Option<String>,
+}
+
+/// Fills the placeholders of work rules, as [`Config::work_rules`] and [`Project::work_rules`] hold
+/// them: `{{maestro}}` with `maestro`, `{{id}}` with `id`, and `{{default}}` with `default`, the
+/// rules that they replace. Any other placeholder is an error, and so is a `{{` without its `}}`.
+pub fn fill_work_rules(
+    rules: &str,
+    maestro: &str,
+    id: &str,
+    default: &str,
+) -> std::result::Result<String, String> {
+    template::fill(
+        rules,
+        &[("maestro", maestro), ("id", id), ("default", default)],
+    )
 }
 
 /// One entry of `plugins:` in `config.yml`. A key set to null reads as unset.
@@ -258,6 +281,7 @@ pub(crate) fn valid_prefix(prefix: &str) -> bool {
 struct ConfigFile {
     projects: Option<BTreeMap<String, Option<Project>>>,
     plugins: Option<BTreeMap<String, Option<PluginSetting>>>,
+    work_rules: Option<String>,
 }
 
 /// Reads `config.yml` from the maestro home. `user_home` replaces a leading `~` in paths. A
@@ -312,6 +336,9 @@ pub fn parse_config(data: &[u8], user_home: &str) -> Result<Config> {
                 quote(&name)
             )));
         }
+        if let Err(e) = check_work_rules(p.work_rules.as_deref()) {
+            return Err(Error::other(format!("project {}: {e}", quote(&name))));
+        }
         if !p.issues_repo.is_empty() {
             if p.backend != Backend::Github {
                 return Err(Error::other(format!(
@@ -354,7 +381,20 @@ pub fn parse_config(data: &[u8], user_home: &str) -> Result<Config> {
     for (name, setting) in raw.plugins.unwrap_or_default() {
         cfg.plugins.insert(name, setting.unwrap_or_default());
     }
+    check_work_rules(raw.work_rules.as_deref()).map_err(Error::other)?;
+    cfg.work_rules = raw.work_rules;
     Ok(cfg)
+}
+
+/// Checks the placeholders of a `work_rules` value, so that a mistake shows when `config.yml` is
+/// read and not in an agent's prompt.
+fn check_work_rules(rules: Option<&str>) -> std::result::Result<(), String> {
+    match rules {
+        Some(rules) => fill_work_rules(rules, "", "", "")
+            .map(drop)
+            .map_err(|e| format!("work_rules: {e}")),
+        None => Ok(()),
+    }
 }
 
 /// The prefix of a project that sets none: the first three letters or digits of the name,

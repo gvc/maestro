@@ -40,7 +40,7 @@ pub use agent::{AGENTS_DIR, Agent, AgentState};
 pub use backend::{Backend, Change, ProjectBackend, ProjectCheck, TaskBackend, TaskEdit};
 pub use config::{
     AgentCli, CONFIG_FILE, Config, DEFAULT_KEEP_DONE_DAYS, PluginSetting, Project, default_prefix,
-    load_config, parse_config,
+    fill_work_rules, load_config, parse_config,
 };
 pub use draft::{Draft, EDITS_DIR};
 pub use files::{DELETED_DIR, PROJECTS_DIR};

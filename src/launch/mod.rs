@@ -14,12 +14,12 @@ use std::sync::Mutex;
 use jiff::ZonedDateTime;
 
 pub use name::{WORKTREES_DIR, branch_name, tab_label, worktree_path};
-pub use prompt::prompt;
 pub(crate) use prompt::shell_word;
+pub use prompt::{prompt, work_rules};
 pub use recover::Check;
 
 use crate::agents::{BIN_ENV, TASK_ENV};
-use crate::error::{Error, Result, quote};
+use crate::error::{Error, ErrorKind, Result, quote};
 use crate::exec::{self, Deadline};
 use crate::plugin::Plugin;
 use crate::rex;
@@ -158,8 +158,15 @@ impl Launcher {
         }
         check_repo(p)?;
         let cli = t.agent_cli(p);
-        // A missing CLI stops the launch before it changes anything.
+        // A missing CLI, or work rules that cannot be read, stops the launch before it changes
+        // anything.
         let bin = self.bin(cli)?;
+        let rules = work_rules(
+            self.every_work_rules()?.as_deref(),
+            p.work_rules.as_deref(),
+            id,
+            &self.maestro,
+        )?;
         let session = match cli {
             AgentCli::Claude => uuid::Uuid::new_v4().to_string(),
             // Codex names the session itself, and its hooks report it.
@@ -171,7 +178,7 @@ impl Launcher {
         let base = branch_name(&self.user, &t.title);
         let branch = self.ensure_worktree(deadline, &p.repo, &path, id, &base)?;
 
-        let mut text = prompt(&t, &branch, &self.maestro);
+        let mut text = prompt(&t, &branch, &self.maestro, &rules);
         if let Some(plugin) = plugin {
             text.push_str(&plugin.rules(id, &self.maestro));
         }
@@ -207,6 +214,16 @@ impl Launcher {
         self.store.save_launch(&rec)?;
         self.store.set_status(id, Status::InProgress)?;
         Ok(rec)
+    }
+
+    /// Returns the work rules of the agents of every project, `work_rules` in `config.yml`, which it
+    /// reads now, so that a launch gets the rules as they are. A missing file sets none.
+    fn every_work_rules(&self) -> Result<Option<String>> {
+        match self.store.config() {
+            Ok(cfg) => Ok(cfg.work_rules),
+            Err(err) if err.kind() == ErrorKind::NotExist => Ok(None),
+            Err(err) => Err(err),
+        }
     }
 
     /// Returns the command of a Rex tab, in the folder `dir`, that runs the agent of task `id` of

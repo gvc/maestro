@@ -5,7 +5,6 @@ use std::fs;
 
 use super::*;
 use crate::agents::{self, BIN_ENV, TASK_ENV};
-use crate::launch::prompt;
 use crate::store::{AgentCli, AgentState, Launch};
 use crate::{codex, opencode};
 
@@ -33,7 +32,7 @@ fn launch(e: &Env, agent: Option<AgentCli>) -> Launch {
 }
 
 fn launch_prompt(e: &Env, rec: &Launch) -> String {
-    prompt(&e.store.get("MAE-1").unwrap(), &rec.branch, MAESTRO_BIN)
+    builtin_prompt(&e.store.get("MAE-1").unwrap(), &rec.branch, MAESTRO_BIN)
 }
 
 #[test]

@@ -2,12 +2,22 @@
 
 use std::fmt::Write;
 
+use crate::error::{Error, Result};
 use crate::gotime;
-use crate::store::{IssueRef, Task};
+use crate::store::{CONFIG_FILE, IssueRef, Task, fill_work_rules};
+use crate::template;
 
-/// Returns the first prompt of a task's agent: the task, then the work rules. `maestro` is the
-/// absolute path of the maestro binary, which the agent runs to write back to the task.
-pub fn prompt(t: &Task, branch: &str, maestro: &str) -> String {
+/// The built-in work rules that `work_rules` in `config.yml` replaces: when to open a pull request,
+/// how to show a page for review, the tools to open it with, and what commits must not say. maestro
+/// needs none of them to follow the task. `{{maestro}}` stands for the maestro binary and `{{id}}`
+/// for the task ID.
+const BUILTIN_WORK_RULES: &str = include_str!("../../prompt/work-rules.md");
+
+/// Returns the first prompt of a task's agent: the task, then the work rules. These are the branch
+/// to work on, then `rules`, then the maestro commands that the agent runs to write back to the
+/// task, and for an issue the rules of issues. `rules` come from [`work_rules`]. `maestro` is the
+/// absolute path of the maestro binary.
+pub fn prompt(t: &Task, branch: &str, maestro: &str, rules: &str) -> String {
     let mut b = format!(
         "Work on task {} of the project {}: {}\n",
         t.id, t.project, t.title
@@ -35,18 +45,18 @@ pub fn prompt(t: &Task, branch: &str, maestro: &str) -> String {
         }
     }
     let (id, cli) = (&t.id, shell_word(maestro));
+    // maestro finds the pull request by the branch.
     let _ = write!(
         b,
-        r#"
-Work rules:
-- Work in this worktree, on the branch {branch}.
-- Open a pull request only when you are asked for new work, such as a code or docs change. Open at most one pull request for this task.
-- For a question, a review or an investigation, answer without a pull request. Write the answer as an HTML page outside this worktree and show it for review.
-- To show a page, a document or another artifact for review, use scena when the scena command is available: scena open <file>. Without scena, publish it as a Claude artifact. Markdown files meant to be committed are not for review: commit them.
-- When you write a page for scena, use the scena skill with --taste index, its Swiss look, unless the task or the user asks for another taste or look.
-- To open a web page, use terminal-browser when the terminal-browser command is available: terminal-browser new-tab <url or file>. Without terminal-browser, use the default browser. With both commands, open the review with scena open --no-browser --json <file>, then open its launcher_url with terminal-browser new-tab.
-- Commits and the pull request must not show that maestro tracks this work. Keep the task ID and the maestro commands out of their titles, messages, description and comments: write "Fix the login redirect", not "Fix the login redirect ({id})".
-- When you end your turn with a question for the user, run this first, so that maestro shows that you wait for an answer: {cli} waiting {id}
+        "\nWork rules:\n- Work in this worktree, on the branch {branch}.\n"
+    );
+    if !rules.is_empty() {
+        b.push_str(rules);
+        b.push('\n');
+    }
+    let _ = write!(
+        b,
+        r#"- When you end your turn with a question for the user, run this first, so that maestro shows that you wait for an answer: {cli} waiting {id}
 - When you finish a checklist item, tick it: {cli} check {id} <item number>
 - When the pull request is open, comment a short summary with its link: {cli} comment {id} "<summary and link>"
   (or pipe the text into {cli} comment {id})
@@ -59,6 +69,42 @@ Work rules:
         b.push_str(&issue_rules(issue));
     }
     b
+}
+
+/// Returns the work rules of `config.yml` for the agent of task `id`, filled, for [`prompt`]: the
+/// project's own (`own`), else those of every project (`every`), else the built-in ones. The
+/// `{{default}}` of the project's rules stands for those of every project, or the built-in ones
+/// without them, and the `{{default}}` of those of every project stands for the built-in ones.
+/// `maestro` is the absolute path of the maestro binary.
+///
+/// The rules come without the blank lines around them. Empty rules give no rule.
+pub fn work_rules(
+    every: Option<&str>,
+    own: Option<&str>,
+    id: &str,
+    maestro: &str,
+) -> Result<String> {
+    let maestro = shell_word(maestro);
+    let builtin = template::fill(BUILTIN_WORK_RULES, &[("maestro", &maestro), ("id", id)])
+        .map_err(|e| Error::other(format!("built-in work rules: {e}")))?;
+    let mut rules = trim_rules(&builtin).to_owned();
+    for (whose, text) in [("work_rules", every), ("work_rules of the project", own)] {
+        if let Some(text) = text {
+            let filled = fill_work_rules(text, &maestro, id, &rules)
+                .map_err(|e| Error::other(format!("{CONFIG_FILE}: {whose}: {e}")))?;
+            rules = trim_rules(&filled).to_owned();
+        }
+    }
+    Ok(rules)
+}
+
+/// Returns `text` without the blank lines at its start and the white space at its end. The first
+/// line keeps its indent.
+fn trim_rules(text: &str) -> &str {
+    let text = text.trim_end();
+    let start = text.len() - text.trim_start().len();
+    let line = text[..start].rfind('\n').map_or(0, |n| n + 1);
+    &text[line..]
 }
 
 /// Returns the work rules of a task that is a GitHub issue.

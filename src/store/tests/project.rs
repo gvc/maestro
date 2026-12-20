@@ -371,6 +371,7 @@ projects:
         archived: true,
         backend: Backend::Files,
         issues_repo: String::new(),
+        work_rules: None,
     };
     assert_eq!(cfg.project("app"), Some(&changed));
     let names: Vec<&str> = cfg.projects.iter().map(|p| p.name.as_str()).collect();
@@ -435,6 +436,54 @@ plugins:
     s.edit_project("app", edit).unwrap();
     let archived = want.replace("prefix: APP\n", "prefix: APP\n    archived: true\n");
     assert_eq!(read_config(s), archived);
+}
+
+/// The edits keep the work rules, a block of lines, at the top and in an entry, and find the keys
+/// after them.
+#[test]
+fn the_edits_keep_the_work_rules() {
+    let ps = project_store();
+    let s = &ps.s;
+    let before = "work_rules: |
+  {{default}}
+  # Not a key:
+  model: opus
+projects:
+  beta:
+    repo: /src/beta
+    work_rules: |
+      - Run make check before you push.
+
+      prefix: not a key either
+    model: haiku
+";
+    write_config(s, before, 0o644);
+    let edit = ProjectEdit {
+        model: Some("sonnet".into()),
+        archived: Some(true),
+        ..ProjectEdit::default()
+    };
+    let cfg = s.edit_project("beta", edit).unwrap();
+    let edited = before.replace("model: haiku\n", "model: sonnet\n    archived: true\n");
+    assert_eq!(read_config(s), edited);
+    assert_eq!(
+        cfg.work_rules.as_deref(),
+        Some("{{default}}\n# Not a key:\nmodel: opus\n")
+    );
+    let beta = cfg.project("beta").unwrap();
+    assert_eq!(
+        beta.work_rules.as_deref(),
+        Some("- Run make check before you push.\n\nprefix: not a key either\n")
+    );
+    assert_eq!(
+        (beta.prefix.as_str(), beta.model.as_str()),
+        ("BET", "sonnet")
+    );
+
+    let cfg = s.add_project(app("~/code/app")).unwrap();
+    let want = edited.clone() + "  app:\n    repo: ~/code/app\n    prefix: APP\n";
+    assert_eq!(read_config(s), want);
+    assert_eq!(cfg.project("app").unwrap().work_rules, None);
 }
 
 #[test]

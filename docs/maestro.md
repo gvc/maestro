@@ -92,9 +92,15 @@ projects:
     archived: true                     # optional; hides the project and its tasks; default: false
     backend: github                    # optional; where new tasks go: files (default) or github
     issues_repo: gvc/tasks             # optional; only with github; default: the GitHub repo of `repo`
+    work_rules: |                      # optional; this project's work rules, in place of the ones below
+      {{default}}
+      - Run make check before you push.
 plugins:                               # optional; every plugin is on unless it is here
   junji:
     enabled: false                     # turns the plugin off: its key does nothing
+work_rules: |                          # optional; the work rules of every project; default: the built-in ones
+  {{default}}
+  - Answer in Portuguese.
 ```
 
 - Unknown keys are an error. Prefixes must be unique.
@@ -113,6 +119,10 @@ plugins:                               # optional; every plugin is on unless it 
 - `backend` is `files` or `github`, and any other value is an error. With `github`, new tasks are
   GitHub issues (see Tasks in GitHub issues). `issues_repo` has the form `OWNER/REPO`. The forms do
   not show the two keys: set them by hand.
+- `work_rules` sets the work rules of the agents' prompt that are a matter of taste, for every
+  project at the top and for one project in its entry (see Work rules). Write it as a block, after
+  `|`: unquoted, YAML reads `{{default}}` as a mapping. A placeholder other than `{{maestro}}`,
+  `{{id}}` and `{{default}}` is an error. The forms do not show the key: set it by hand.
 - `plugins:` turns plugins off (see Plugins). An entry may only name a plugin that exists, built in
   or in `~/.maestro/plugins/`, and `enabled` is its only key. A wrong entry shows as an error, and
   the projects and the other plugins still load.
@@ -667,16 +677,55 @@ So a task relaunched after its branch was deleted gets a new name, such as `<use
 checks and cleanup read the branch from the launch record.
 
 The prompt carries the title, description, numbered checklist and comments, plus work rules: work
-on this branch, open a PR only when asked for new work and at most one, answer anything else
-without a PR as an HTML page, show pages for review with scena (a Claude artifact without scena),
-write them in scena's Swiss look unless told otherwise, open web pages with terminal-browser (the
-default browser without it), keep the task ID and maestro out of commits and the PR, run
-`maestro waiting` before ending a turn with a question for the user, tick items with
-`maestro check`, comment the PR link and a short summary with `maestro comment`, and then make the
-PR's page with `maestro review`. For an issue, the prompt also gives its link and the
-rules above (see Tasks in GitHub issues), and names the author of each comment that is not yours.
-A launch with the key of a plugin adds its rules: `g` the grilling rules and `J` the junji rules
-(see Plugins).
+on this branch, then the rules of `work_rules` (see Work rules), then run `maestro waiting` before
+ending a turn with a question for the user, tick items with `maestro check`, comment the PR link and
+a short summary with `maestro comment`, and then make the PR's page with `maestro review`. Without
+`work_rules`, the built-in rules come in between: open a PR only when asked for new work and at most
+one, answer anything else without a PR as an HTML page, show pages for review with scena (a Claude
+artifact without scena), write them in scena's Swiss look unless told otherwise, open web pages
+with terminal-browser (the default browser without it), and keep the task ID and maestro out of
+commits and the PR. For an issue, the prompt also gives its link and the rules above (see Tasks in
+GitHub issues), and names the author of each comment that is not yours. A launch with the key of a
+plugin adds its rules: `g` the grilling rules and `J` the junji rules (see Plugins).
+
+### Work rules
+
+`work_rules` in `config.yml` sets the work rules that are a matter of taste: when to open a pull
+request, how to answer without one, the tools that show a page, and what commits must not say. The
+built-in ones are in `prompt/work-rules.md` of this repository, compiled into the binary.
+
+```yaml
+work_rules: |          # every project: in place of the built-in rules
+  {{default}}
+  - Answer in Portuguese.
+projects:
+  client:
+    repo: ~/code/client
+    work_rules: |      # this project: in place of the rules of every project
+      - Put the Jira key in the title of the pull request.
+```
+
+- The top-level `work_rules` replaces the built-in rules for every project, and a project's
+  `work_rules` replaces it for that project. `{{default}}` stands for the rules that a value
+  replaces: in the top-level one, the built-in rules; in a project's, the top-level rules, or the
+  built-in ones without them. So `{{default}}` and a line add a rule, and a value without
+  `{{default}}` drops the rules before it. Above, `client` gets only the Jira rule.
+- `{{maestro}}` stands for the path of the maestro binary, quoted for the shell, and `{{id}}` for the
+  task ID, as in the rules of a plugin. Any other `{{...}}` is an error of `config.yml`, which shows
+  where its errors show. The prompt already gives the title, description, checklist, comments and
+  branch above the rules.
+- maestro's own rules are not part of the setting, and every prompt has them: work on this branch,
+  which is how maestro finds the PR, run `maestro waiting`, `check`, `comment` and `review`, and the
+  rules of an issue. A value cannot leave them out, so maestro has no need to warn.
+- The rules go after the branch line and before maestro's commands, without the blank lines around
+  them. Write each one as a line that starts with `- `, as the built-in ones do. Without
+  `work_rules` the prompt is the one maestro gave before the setting existed.
+- `work_rules: ""` gives no rule of taste, and leaves maestro's own rules. With the key unset or
+  null, the rules before it stay.
+- The TUI and `maestro web` read `config.yml` every second, and a launch reads it again for the
+  top-level rules, so an edit needs no restart. When the file cannot be read, the launch stops
+  before it makes the worktree.
+- Plugins do not change: their rules come after all the work rules.
 
 ### Plugins
 
@@ -1277,8 +1326,11 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - maestro does not find a skill that a Claude Code plugin has outside its `skills/` folder when only
   the marketplace entry names the path, and not `plugin.json`. It also ignores `skillOverrides` in
   Claude Code's settings, so `g` or `J` stays when its skill is turned off there.
-- Plugins are only launch modes. The tool lines of the work rules (scena, terminal-browser), the
-  back-ends and the looks are still built into the binary.
+- Plugins are only launch modes. The back-ends and the looks are still built into the binary. The
+  tool lines of the work rules (scena, terminal-browser) are in `work_rules`.
+- `work_rules` is in `config.yml` only. A project's rules cannot come from its repository, and there
+  is no command that prints the built-in rules: they are in `prompt/work-rules.md` of this
+  repository. To drop one built-in rule, copy the others into the value.
 - A plugin's rules cannot be turned off per project. A plugin with a `skill` can: the project's
   agents then lack the skill.
 - There is no command that lists the plugins or copies a built-in one into `~/.maestro/plugins/`.
@@ -1598,8 +1650,9 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   read them itself.
 - Grilling and junji are plugins, built in and on by default. A launch mode is only a key, a few
   words and a block of rules, so a new one is a folder and not a change to maestro. The first pass
-  made only launch modes plugins. The back-ends, the looks and the tool lines of the work rules need
-  code, and a kind of plugin for them waits until there is a second case.
+  made only launch modes plugins. The back-ends and the looks need code, and a kind of plugin for
+  them waits until there is a second case. The tool lines of the work rules became `work_rules` in
+  `config.yml`.
 - A plugin is two files and no code: `plugin.yml` and `rules.md`. External programs or WASM would
   cost a protocol and a runtime to print text.
 - The built-in plugins are compiled into the binary, and the user's live in the maestro home. The
@@ -1621,6 +1674,24 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   TUI still work.
 - Templates know only `{{maestro}}` and `{{id}}`, and any other placeholder fails when the plugin is
   read, not in an agent's prompt. The task's title, branch and project are already in the prompt.
+- `work_rules` replaces only the rules that are a matter of taste. The task (title, description,
+  checklist, comments) stays built in: a template for it would need loops over the checklist and
+  the comments. maestro's own rules stay built in too: a copy of them in `config.yml` would go stale
+  when a command changes, and maestro breaks without them.
+- `{{default}}` lets a value add to the rules before it, and keep later changes to the built-in
+  ones, or replace them. A value that replaces the rules covers the cases that a list of rules to
+  add cannot, such as no scena.
+- A value for every project and one for a project, as for plugins and the agent CLI: the tools are
+  the same for every project on a computer, and the pull requests of a project may have rules of
+  their own. A project's value replaces the top-level one, as the top-level one replaces the
+  built-in rules, so `{{default}}` means the same thing in both.
+- The rules are text in `config.yml`, not a file next to it. With `{{default}}` most values are a
+  line or two, and a bad placeholder is an error of `config.yml` at once, not of a launch. The
+  in-place edits of the forms keep a value of several lines.
+- The work rules know the placeholders of plugins and `{{default}}`, nothing else. The rest of the
+  prompt already carries the task and the branch.
+- The rules of `work_rules` go where the built-in ones were, so a prompt without the setting did not
+  change. A test holds the built-in rules to the text they had in `src/launch/prompt.rs`.
 - The web page gets the plugins from the server: their keys, labels and help, and for each task
   whether each one can run. A new plugin needs no change to the web app.
 - Each plugin has its own line in the key help. With one line for all, the line would grow with each

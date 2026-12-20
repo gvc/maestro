@@ -9,7 +9,7 @@ use crate::error::ErrorKind;
 use crate::gh;
 use crate::launch::git::{branch_key, same_path};
 use crate::launch::name::MAX_TAB_TITLE;
-use crate::launch::{branch_name, prompt, tab_label};
+use crate::launch::{branch_name, tab_label};
 use crate::plugin::Plugins;
 use crate::store::{self, Launch, RexPane};
 use crate::testkit::Gh;
@@ -99,7 +99,7 @@ fn test_launch_creates_worktree_record_and_agent() {
 
     // Rex: no session labelled maestro, so a new one, in the worktree.
     let settings = claude::settings(MAESTRO_BIN, &e.home(), "MAE-1").unwrap();
-    let text = prompt(&task, branch, MAESTRO_BIN);
+    let text = builtin_prompt(&task, branch, MAESTRO_BIN);
     let home = format!("MAESTRO_HOME={}", e.home());
     let want_new = strings(&[
         "new",
@@ -625,7 +625,8 @@ fn test_grill_puts_the_grilling_rules_after_the_prompt() {
     assert_eq!(runs.len(), 1);
     let task = e.store.get(&task.id).unwrap();
     let got = runs[0].args.last().unwrap();
-    let want = prompt(&task, &rec.branch, MAESTRO_BIN) + &grilling.rules(&task.id, MAESTRO_BIN);
+    let want =
+        builtin_prompt(&task, &rec.branch, MAESTRO_BIN) + &grilling.rules(&task.id, MAESTRO_BIN);
     assert_eq!(*got, want);
     assert_eq!(e.status(&task.id), Status::InProgress);
     let err = grill().unwrap_err();
@@ -689,7 +690,8 @@ fn junji_rules_come_after_the_prompt() {
     let runs = e.claude.runs();
     assert_eq!(runs.len(), 1);
     let task = e.store.get(&task.id).unwrap();
-    let want = prompt(&task, &rec.branch, MAESTRO_BIN) + &junji.rules(&task.id, MAESTRO_BIN);
+    let want =
+        builtin_prompt(&task, &rec.branch, MAESTRO_BIN) + &junji.rules(&task.id, MAESTRO_BIN);
     assert_eq!(*runs[0].args.last().unwrap(), want);
     assert_eq!(e.status(&task.id), Status::InProgress);
 }
@@ -728,7 +730,7 @@ fn test_prompt() {
                 Look at auth/redirect.go.\n";
     let mut task = store::parse("MAE-12", data.as_bytes()).unwrap();
     task.project = "maestro".into();
-    let got = prompt(
+    let got = builtin_prompt(
         &task,
         "dev/mae-12-fix-the-login-redirect",
         "/opt/maestro tools/maestro",
@@ -770,7 +772,7 @@ Work rules:
         title: "Bare".into(),
         ..store::parse("MAE-1", b"---\ntitle: Bare\n---\n").unwrap()
     };
-    let bare = prompt(&bare, "b", "/usr/local/bin/maestro");
+    let bare = builtin_prompt(&bare, "b", "/usr/local/bin/maestro");
     assert!(
         !bare.contains("Checklist:") && !bare.contains("Comments:"),
         "{bare}"
@@ -782,13 +784,129 @@ Work rules:
 }
 
 #[test]
+fn the_work_rules_go_between_the_branch_and_the_maestro_commands() {
+    let task = store::parse("MAE-12", b"---\ntitle: Sort the list\n---\n").unwrap();
+    let got = prompt(
+        &task,
+        "b",
+        "/bin/maestro",
+        "- Answer in Portuguese.\n- Be brief.",
+    );
+    let want = "\nWork rules:\n- Work in this worktree, on the branch b.\n\
+                - Answer in Portuguese.\n- Be brief.\n\
+                - When you end your turn with a question for the user";
+    assert!(got.contains(want), "{got}");
+    let none = prompt(&task, "b", "/bin/maestro", "");
+    let want = "on the branch b.\n- When you end your turn with a question";
+    assert!(none.contains(want), "{none}");
+    assert!(!none.contains("pull request only when"), "{none}");
+    for word in ["check MAE-12", "comment MAE-12", "review MAE-12"] {
+        assert!(none.contains(word), "lacks {word:?}:\n{none}");
+    }
+}
+
+#[test]
+fn work_rules_replace_the_ones_before_them() {
+    let maestro = "/opt/maestro tools/maestro";
+    let rules = |every, own| work_rules(every, own, "MAE-12", maestro).unwrap();
+    let builtin = rules(None, None);
+    assert!(
+        builtin.starts_with("- Open a pull request only when you are asked for new work"),
+        "{builtin}"
+    );
+    assert!(
+        builtin.ends_with(r#"not "Fix the login redirect (MAE-12)"."#),
+        "{builtin}"
+    );
+    assert_eq!(builtin.lines().count(), 6, "{builtin}");
+
+    // Those of every project replace the built-in ones, and their {{default}} stands for them.
+    assert_eq!(
+        rules(Some("- Answer in Portuguese.\n"), None),
+        "- Answer in Portuguese."
+    );
+    assert_eq!(
+        rules(Some("\n  \n{{default}}\n- Answer in Portuguese.\n\n"), None),
+        format!("{builtin}\n- Answer in Portuguese.")
+    );
+    // A project's replace those of every project, and its {{default}} stands for them.
+    assert_eq!(rules(Some("- A."), Some("- B.")), "- B.");
+    assert_eq!(rules(Some("- A."), Some("{{default}}\n- B.")), "- A.\n- B.");
+    assert_eq!(
+        rules(Some("{{default}}\n- A."), Some("- B.\n{{default}}")),
+        format!("- B.\n{builtin}\n- A.")
+    );
+    // Without rules of every project, a project's {{default}} stands for the built-in ones.
+    assert_eq!(
+        rules(None, Some("- B.\n{{default}}")),
+        format!("- B.\n{builtin}")
+    );
+
+    assert_eq!(
+        rules(
+            None,
+            Some("- Run {{maestro}} done {{id}} when the PR is merged.")
+        ),
+        "- Run '/opt/maestro tools/maestro' done MAE-12 when the PR is merged."
+    );
+    // Empty rules give no rule. The first line keeps its indent.
+    assert_eq!(rules(Some(""), None), "");
+    assert_eq!(rules(Some("- A."), Some(" \n\n")), "");
+    assert_eq!(rules(Some("\n  Indented.\n"), None), "  Indented.");
+
+    // config.yml checks the placeholders, but another back-end of the projects may not.
+    let err = work_rules(None, Some("{{branch}}"), "MAE-12", maestro).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "config.yml: work_rules of the project: unknown placeholder {{branch}}: \
+         use {{maestro}}, {{id}} or {{default}}"
+    );
+}
+
+#[test]
+fn a_launch_gets_the_work_rules_of_config_yml() {
+    let mut e = Env::new();
+    let config = Path::new(&e.home()).join(store::CONFIG_FILE);
+    fs::write(&config, "work_rules: |\n  - Answer in Portuguese.\n").unwrap();
+    e.project.work_rules = Some("{{default}}\n- Run {{maestro}} check {{id}} 1 first.".into());
+    let task = e.task("Fix the login redirect", "", Status::Todo);
+    let rec = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+    let runs = e.claude.runs();
+    assert_eq!(runs.len(), 1);
+    let rules = "- Answer in Portuguese.\n\
+                 - Run '/opt/maestro tools/maestro' check MAE-1 1 first.";
+    let task = e.store.get(&task.id).unwrap();
+    assert_eq!(
+        *runs[0].args.last().unwrap(),
+        prompt(&task, &rec.branch, MAESTRO_BIN, rules)
+    );
+}
+
+#[test]
+fn a_launch_stops_when_config_yml_cannot_be_read() {
+    let e = Env::new();
+    let config = Path::new(&e.home()).join(store::CONFIG_FILE);
+    fs::write(&config, "work_rules: \"{{cli}}\"\n").unwrap();
+    let task = e.task("Fix the login redirect", "", Status::Todo);
+    let err = e.launcher.launch(CTX, &e.project, &task.id).unwrap_err();
+    assert!(
+        err.to_string().contains("unknown placeholder {{cli}}"),
+        "{err}"
+    );
+    assert!(e.claude.runs().is_empty());
+    assert!(e.store.get_launch("maestro", &task.id).is_err());
+    assert!(!Path::new(&e.worktree()).exists());
+    assert_eq!(e.status(&task.id), Status::Todo);
+}
+
+#[test]
 fn the_prompt_of_an_issue_says_who_reads_and_writes_there() {
     let data = b"---\ntitle: Sort the list\nstatus: todo\n---\n\n## Comments\n\n\
                  ### 2026-12-08T10:00:00-03:00\n\nAsk ana.\n\n\
                  ### 2026-12-08T11:00:00-03:00\n\nBy date.\n";
     let mut task = store::parse("MAE-57", data).unwrap();
     task.comments[1].author = "ana".into();
-    let plain = prompt(&task, "b", "/bin/maestro");
+    let plain = builtin_prompt(&task, "b", "/bin/maestro");
     assert!(
         plain.contains("\n2026-12-08T11:00:00-03:00, by ana:\nBy date.\n"),
         "{plain}"
@@ -803,7 +921,7 @@ fn the_prompt_of_an_issue_says_who_reads_and_writes_there() {
             mine: true,
             in_repo,
         });
-        let got = prompt(&task, "b", "/bin/maestro");
+        let got = builtin_prompt(&task, "b", "/bin/maestro");
         got.strip_prefix(&plain)
             .expect("only adds rules")
             .to_owned()

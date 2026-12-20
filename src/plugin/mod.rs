@@ -23,6 +23,7 @@ use serde::Deserialize;
 use crate::error::{Error, reason};
 use crate::launch::shell_word;
 use crate::store::{CONFIG_FILE, PluginSetting};
+use crate::template;
 
 /// The folder of the user's plugins in the maestro home.
 pub const PLUGINS_DIR: &str = "plugins";
@@ -159,27 +160,7 @@ impl Plugin {
 /// Fills the placeholders of `rules`: `{{maestro}}` with `maestro` and `{{id}}` with `id`. Any
 /// other placeholder is an error, and so is a `{{` without its `}}`.
 fn fill(rules: &str, maestro: &str, id: &str) -> Result<String, String> {
-    let mut out = String::with_capacity(rules.len());
-    let mut rest = rules;
-    while let Some(open) = rest.find("{{") {
-        out.push_str(&rest[..open]);
-        let inside = &rest[open + 2..];
-        let Some(close) = inside.find("}}") else {
-            return Err("{{ without }}".into());
-        };
-        match &inside[..close] {
-            "maestro" => out.push_str(maestro),
-            "id" => out.push_str(id),
-            other => {
-                return Err(format!(
-                    "unknown placeholder {{{{{other}}}}}: use {{{{maestro}}}} or {{{{id}}}}"
-                ));
-            }
-        }
-        rest = &inside[close + 2..];
-    }
-    out.push_str(rest);
-    Ok(out)
+    template::fill(rules, &[("maestro", maestro), ("id", id)])
 }
 
 /// Reports whether `name` can name a plugin: as a project, `^[A-Za-z0-9][A-Za-z0-9._-]*$`.

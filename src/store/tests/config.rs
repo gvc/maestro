@@ -289,3 +289,58 @@ fn plugins_are_on_unless_config_turns_them_off() {
     let err = config("plugins:\n  junji:\n    enabled: maybe\n").unwrap_err();
     assert!(err.contains("plugins.junji.enabled"), "{err}");
 }
+
+#[test]
+fn work_rules_are_set_for_every_project_and_for_one() {
+    let config = |data: &str| parse_config(data.as_bytes(), "").map_err(|e| e.to_string());
+    let cfg = config("projects:\n  a:\n    repo: /a\n").unwrap();
+    assert_eq!(cfg.work_rules, None);
+    assert_eq!(cfg.projects[0].work_rules, None);
+
+    let cfg = config(
+        "work_rules: |
+  {{default}}
+  - Answer in Portuguese.
+projects:
+  a:
+    repo: /a
+    work_rules: \"- Run {{maestro}} check {{id}} <n> after each step.\"
+  b:
+    repo: /b
+    work_rules:
+  c:
+    repo: /c
+    work_rules: ''
+",
+    )
+    .unwrap();
+    assert_eq!(
+        cfg.work_rules.as_deref(),
+        Some("{{default}}\n- Answer in Portuguese.\n")
+    );
+    let rules = |name: &str| cfg.project(name).unwrap().work_rules.clone();
+    assert_eq!(
+        rules("a").as_deref(),
+        Some("- Run {{maestro}} check {{id}} <n> after each step.")
+    );
+    // Null reads as unset, and empty as rules with no rule.
+    assert_eq!(rules("b"), None);
+    assert_eq!(rules("c").as_deref(), Some(""));
+    assert_eq!(config("work_rules:\n").unwrap().work_rules, None);
+}
+
+#[test]
+fn a_bad_placeholder_in_work_rules_is_an_error_of_the_config() {
+    let config = |data: &str| parse_config(data.as_bytes(), "").unwrap_err().to_string();
+    assert_eq!(
+        config("work_rules: \"Run {{cli}}.\"\n"),
+        "work_rules: unknown placeholder {{cli}}: use {{maestro}}, {{id}} or {{default}}"
+    );
+    assert_eq!(
+        config("projects:\n  a:\n    repo: /a\n    work_rules: |\n      - {{branch\n"),
+        "project \"a\": work_rules: {{ without }}"
+    );
+    // Unquoted, YAML reads {{default}} as a mapping.
+    let err = config("work_rules: {{default}}\n");
+    assert!(err.contains("work_rules"), "{err}");
+}
