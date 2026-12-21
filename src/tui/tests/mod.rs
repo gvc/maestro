@@ -22,6 +22,7 @@ mod skills;
 mod sleep;
 mod spinner;
 mod stats;
+mod temp;
 mod theme;
 mod write;
 

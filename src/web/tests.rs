@@ -170,7 +170,7 @@ fn the_page_has_the_tasks_and_what_they_can_do() {
 
     let t = task(&board, &todo.id);
     assert_eq!(t["can"]["start"], "launch");
-    assert_eq!(t["can"]["move"], json!(["notes"]));
+    assert_eq!(t["can"]["move"], json!(["notes", "temp"]));
     assert_eq!(t["can"]["delete"], "task");
     assert_eq!(t["can"]["done"], Value::Null);
     assert_eq!(
@@ -738,4 +738,47 @@ fn a_port_in_use_is_an_error() {
     options.port = taken.local_addr().unwrap().port();
     let err = serve(options, &mut io::sink()).unwrap_err().to_string();
     assert!(err.contains("is in use"), "{err}");
+}
+
+#[test]
+fn the_page_marks_the_built_in_project_and_its_tasks() {
+    let e = Env::new();
+    let temp = e.project("temp");
+    let t = e
+        .store
+        .create(&temp, "Quick question", "", Status::InProgress)
+        .unwrap();
+    let folder = e.store.temp_folder(&t.id);
+    e.store
+        .create_launch(&Launch {
+            project: temp.name.clone(),
+            id: t.id.clone(),
+            worktree: folder.clone(),
+            rex: RexPane {
+                session: "session:s".into(),
+                tab: "window:t".into(),
+                pane: "block:t".into(),
+            },
+            ..Launch::default()
+        })
+        .unwrap();
+    e.rex.add_pane("session:s", "window:t", "block:t");
+    e.agent(&t.id, AgentState::Ready);
+    let board = e.board();
+    board.tick();
+
+    let page = page(&board);
+    let projects = page["projects"].as_array().unwrap();
+    let built_in: Vec<&Value> = projects.iter().filter(|p| p["builtIn"] == true).collect();
+    assert_eq!(built_in.len(), 1, "{projects:#?}");
+    assert_eq!(built_in[0]["name"], "temp");
+    assert_eq!(built_in[0]["prefix"], "TMP");
+    assert_eq!(built_in[0]["repo"], temp.repo);
+
+    let t = task(&board, "TMP-1");
+    assert_eq!(t["launch"]["temp"], true);
+    assert_eq!(t["launch"]["worktree"], folder);
+    assert_eq!(t["launch"]["branch"], "");
+    assert_eq!(t["cannot"]["pr"], "TMP-1 is a temp task: it has no PR");
+    assert!(e.gh.calls().is_empty(), "gh ran: {:?}", e.gh.calls());
 }

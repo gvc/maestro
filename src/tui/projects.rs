@@ -4,7 +4,7 @@
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-use super::form::{Form, Kind};
+use super::form::{EDIT_REPO, Form, Kind};
 use super::input::Input;
 use super::model::{DETAIL_ROWS, Model, TaskKey, VIEWS};
 use super::stats::fit_right;
@@ -164,6 +164,9 @@ impl Model {
             span(look.glyph, th.style(look.role)),
             span(format!(" {}", look.word), th.text),
         ]);
+        if p.is_temp() {
+            place.push(muted("built-in".into()));
+        }
         place.push(muted(self.store.tilde(&p.repo)));
         if !p.claude_config_dir.is_empty() {
             let dir = self.store.tilde(&p.claude_config_dir);
@@ -237,6 +240,8 @@ impl Model {
         ];
         let mut form = Form::new(Kind::EditProject, None);
         form.task = project_key(&p.name);
+        // The built-in project keeps its folder.
+        form.fixed = p.is_temp().then_some(EDIT_REPO);
         form.inputs = values
             .iter()
             .map(|value| Input {

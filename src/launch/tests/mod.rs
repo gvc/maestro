@@ -7,6 +7,7 @@ mod pr;
 mod recover;
 mod review;
 mod skill;
+mod temp;
 
 use std::fs;
 use std::path::Path;

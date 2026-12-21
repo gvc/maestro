@@ -9,6 +9,8 @@ import type { AgentCli, Look, Task } from './types';
 let send: (tasks: Task[], look?: Look) => void;
 /** The agent CLI of a project, when it is not Claude Code. */
 let projectCli: Record<string, AgentCli>;
+/** The projects that are built in. */
+let builtIn: string[];
 let posts: [string, unknown][];
 let answer: () => Response;
 /** The system does not ask for less motion. */
@@ -20,7 +22,10 @@ class Events {
   constructor() {
     send = (tasks, look) => {
       const sent = page(tasks, look);
-      for (const p of sent.projects) p.agentCli = projectCli[p.name] ?? p.agentCli;
+      for (const p of sent.projects) {
+        p.agentCli = projectCli[p.name] ?? p.agentCli;
+        p.builtIn = builtIn.includes(p.name);
+      }
       act(() => this.onmessage?.({ data: JSON.stringify(sent) }));
     };
   }
@@ -30,6 +35,7 @@ class Events {
 beforeEach(() => {
   posts = [];
   projectCli = {};
+  builtIn = [];
   moves = false;
   answer = () => Response.json(null);
   vi.stubGlobal('EventSource', Events);
@@ -267,6 +273,31 @@ test('a project runs the CLI of its form, and the Claude settings say when they 
   fireEvent.click(screen.getByText('Create'));
   await settle();
   expect(posts).toEqual([['/api/projects', { name: 'app', repo: '~/app', agent: 'opencode' }]]);
+});
+
+test('the built-in project shows its folder, which its form does not change', async () => {
+  builtIn = ['b'];
+  send([]);
+  press('5');
+  press('j');
+  expect(selected()).toContain('b');
+  const details = screen.getByRole('article', { name: 'b' });
+  expect(within(details).getByText('Folder')).toBeTruthy();
+  expect(within(details).getByText(/built-in/)).toBeTruthy();
+  press('e');
+  const folder = screen.getByLabelText<HTMLInputElement>('Folder (built-in)');
+  expect(folder.readOnly).toBe(true);
+  expect(folder.value).toBe('~/b');
+});
+
+test('a temp task shows its folder, and no branch', () => {
+  const launch = { ...anAgent(), temp: true, branch: '', worktree: '/m/tmp/TMP-1' };
+  send([aTask('TMP-1', { launch })]);
+  const details = screen.getByRole('article', { name: /TMP-1/ });
+  expect(within(details).getByText('Folder')).toBeTruthy();
+  expect(within(details).getByText('/m/tmp/TMP-1')).toBeTruthy();
+  expect(within(details).queryByText('Branch')).toBeNull();
+  expect(within(details).queryByText('Worktree')).toBeNull();
 });
 
 test('a launch that fails after the create says why, and the form closes', async () => {

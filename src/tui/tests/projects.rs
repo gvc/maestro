@@ -63,9 +63,10 @@ fn projects_view_lists_the_active_and_the_archived_projects() {
         "/ project  ↑↓ select  n new  e edit  a archive  q quit"
     );
     let order = [
-        "● Active 3",
+        "● Active 4",
         "MAE      maestro ",
         "QUI      quiet ",
+        "TMP      temp ",
         "WOR      workbench ",
         "◌ Archived 1",
         "OLD      old-app ",
@@ -90,6 +91,13 @@ fn projects_view_lists_the_active_and_the_archived_projects() {
 
     select(&mut m, "quiet");
     assert_eq!(detail(&m)[3], "No tasks");
+    // The built-in project shows its folder.
+    select(&mut m, "temp");
+    let place = &detail(&m)[1];
+    assert!(
+        place.starts_with("TMP · ● active · built-in · /"),
+        "{place:?}"
+    );
     select(&mut m, "old-app");
     assert_eq!(detail(&m)[1], "OLD · ◌ archived · ~/code/old-app");
     assert!(screen(&m)[1].contains("a restore"), "{:?}", screen(&m)[1]);
@@ -150,7 +158,7 @@ fn a_archives_and_restores_the_selected_project() {
     not_on_screen(&m, "WOR-1");
     not_on_screen(&m, "OLD-1");
     index_of(&screen(&m), "MAE-1 ");
-    assert_eq!(m.projects(), ["maestro", "quiet"]);
+    assert_eq!(m.projects(), ["maestro", "quiet", "temp"]);
     for k in ["n", "P"] {
         press(&mut m, &[k]);
         if k == "n" {
@@ -439,7 +447,7 @@ fn projects_view_fits_every_size() {
             press(&mut m, &["5"]);
             for _ in 0..cfg.projects.len() {
                 let shown = screen(&m).join("\n");
-                let name = &m.selected.project[..5];
+                let name = &m.selected.project[..4];
                 assert!(shown.contains(name), "{look} {w}x{h}: no {name}\n{shown}");
                 check_widths(&m, w.into(), h.into());
                 press(&mut m, &["down"]);
@@ -474,7 +482,7 @@ fn a_change_of_config_yml_shows_without_a_restart() {
     );
     refresh(&mut m);
     let lines = screen(&m);
-    index_of(&lines, "● Active 4");
+    index_of(&lines, "● Active 5");
     index_of(&lines, "NEW      new-app ");
 }
 
@@ -508,4 +516,36 @@ fn a_config_yml_with_an_error_keeps_the_projects() {
     let lines = screen(&m);
     index_of(&lines, "error: ");
     index_of(&lines, "MAE      maestro ");
+}
+
+#[test]
+fn the_folder_of_the_built_in_project_cannot_change() {
+    let (_dir, _home, s, cfg) = projects_fixture();
+    let before = read_config(&s);
+    let mut m = open(&s, &cfg, 120, 40);
+    press(&mut m, &["5"]);
+    select(&mut m, "temp");
+    press(&mut m, &["e"]);
+    let folder = s.tilde(&crate::store::temp_dir(&s.home));
+    let repo = format!("› Repo         {folder}");
+    assert!(screen(&m).contains(&repo), "{:?}", screen(&m));
+    type_text(&mut m, "x");
+    press(&mut m, &["backspace", "ctrl+w", "alt+backspace"]);
+    m.update(Msg::Paste("/elsewhere".into()));
+    assert!(
+        screen(&m).contains(&repo),
+        "the folder changed: {:?}",
+        screen(&m)
+    );
+
+    // The other fields change, and the first change writes the entry.
+    press(&mut m, &["tab", "tab", "tab", "tab", "tab"]); // to the model
+    type_text(&mut m, "haiku");
+    press_run(&mut m, "enter");
+    assert_eq!(m.err_text(), "");
+    assert_eq!(
+        read_config(&s),
+        format!("{before}  temp:\n    prefix: TMP\n    model: haiku\n")
+    );
+    assert_eq!(m.project("temp").unwrap().model, "haiku");
 }

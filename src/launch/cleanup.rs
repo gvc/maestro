@@ -9,7 +9,7 @@ use super::{Launcher, agent_pane, check_repo};
 use crate::error::{Error, Result};
 use crate::exec::Deadline;
 use crate::gh;
-use crate::store::{Cleanup, Project, Status};
+use crate::store::{Cleanup, Launch, Project, Status};
 
 impl Launcher {
     /// Removes what the launch of the done task `id` of project `p` made, in this order, and
@@ -19,9 +19,10 @@ impl Launcher {
     /// 1. the Rex tab, closed with the agent and the PR pane in it, the agent state file, and the
     ///    review pane beside maestro with its page;
     /// 2. the worktree, removed only when git status shows no change. Else the worktree stays,
-    ///    the record says why, and cleanup stops there without an error;
+    ///    the record says why, and cleanup stops there without an error. The folder of a temp task
+    ///    goes with all it holds;
     /// 3. the branch, deleted only when its pull request is merged and holds the branch's last
-    ///    commit. Else, or when gh fails, it stays;
+    ///    commit. Else, or when gh fails, it stays. A temp task has none;
     /// 4. the launch record.
     ///
     /// Only done tasks are cleaned up. Calls run one at a time, also those of other maestro
@@ -55,7 +56,9 @@ impl Launcher {
                 t.status
             )));
         }
-        check_repo(p)?;
+        if !p.is_temp() {
+            check_repo(p)?;
+        }
         let rec = self.store.get_launch(&p.name, id)?;
         let progress = |c: &Cleanup| {
             self.store.update_launch(&p.name, id, |r| {
@@ -72,6 +75,11 @@ impl Launcher {
             self.store.remove_agent(&p.name, id)?;
             self.close_review(deadline, &p.name, id)?;
             c.tab_closed = true;
+            progress(&c)?;
+        }
+        if !c.worktree_removed && rec.is_temp() {
+            self.remove_temp_folder(&rec)?;
+            c.worktree_removed = true;
             progress(&c)?;
         }
         if !c.worktree_removed {
@@ -131,6 +139,25 @@ impl Launcher {
         args.push(path);
         self.git(deadline, repo, &args)?;
         Ok(None)
+    }
+
+    /// Deletes the folder of the temp task of `rec` with all it holds. It deletes only the folder
+    /// that the launch made, in the maestro home, and a folder that is gone already counts as
+    /// deleted.
+    fn remove_temp_folder(&self, rec: &Launch) -> Result<()> {
+        let folder = self.store.temp_folder(&rec.id);
+        if rec.worktree != folder {
+            return Err(Error::other(format!(
+                "{}: its folder {} is not {folder}: delete it by hand",
+                rec.id, rec.worktree
+            )));
+        }
+        match fs::remove_dir_all(&folder) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                Err(Error::path("remove", Path::new(&folder), &e))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Deletes `branch` from `repo` when gh reports its pull request merged and the branch's last
