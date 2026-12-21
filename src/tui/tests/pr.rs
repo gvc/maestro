@@ -140,6 +140,28 @@ fn test_p_key() {
 }
 
 #[test]
+fn o_opens_the_pr_on_github() {
+    let (_dir, f) = new_pr_fixture();
+    let mut p = open_pr(&f);
+    p.press("o");
+    assert_eq!(err_line(&p.m), "error: MAE-2 has no PR");
+    set_pr(&f, pr12());
+    later(&mut p);
+    p.press("o");
+    assert_eq!(f.calls().browsed, ["https://github.com/o/r/pull/12"]);
+    assert_eq!(err_line(&p.m), "");
+    assert!(f.calls().shown.is_empty() && f.calls().focused.is_empty());
+
+    f.calls().browse_err = Some("gh pr view: HTTP 502".into());
+    p.press("o");
+    assert_eq!(err_line(&p.m), "error: browse MAE-2: gh pr view: HTTP 502");
+    p.press("down");
+    p.press("o");
+    assert_eq!(err_line(&p.m), "error: MAE-1 is not launched");
+    assert_eq!(f.calls().browsed.len(), 2);
+}
+
+#[test]
 fn p_shows_that_the_diff_loads() {
     let (_dir, f) = new_pr_fixture();
     set_pr(&f, pr12());
@@ -168,13 +190,15 @@ fn test_hints_with_a_pr() {
     let mut p = open_pr(&f);
     assert_eq!(
         hints(&p.m),
-        "/ project  n new  enter focus  p pr  m merge  s sleep  d done  e edit  q quit"
+        "/ project  n new  enter focus  p pr  o github  m merge  s sleep  d done  e edit"
     );
     set_pr(&f, draft());
     later(&mut p);
     let draft_hints = hints(&p.m);
     assert!(
-        !draft_hints.contains("m merge") && draft_hints.contains("p pr"),
+        !draft_hints.contains("m merge")
+            && draft_hints.contains("p pr  o github")
+            && draft_hints.contains("q quit"),
         "{draft_hints:?}"
     );
     check_widths(&p.m, 80, 24);

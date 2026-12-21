@@ -413,6 +413,12 @@ impl Launcher {
             .merge(deadline, &rec.worktree, &pr.url, &pr.head_ref_oid)
     }
 
+    /// Opens pull request `pr` on GitHub, in the default browser. The review page cannot link to
+    /// it: scena refuses a page with an address in a link.
+    pub fn browse_pr(&self, deadline: Deadline, pr: &gh::Pr) -> Result<()> {
+        self.gh_client()?.browse(deadline, &pr.url)
+    }
+
     fn gh_client(&self) -> Result<&gh::Client> {
         self.gh
             .as_ref()

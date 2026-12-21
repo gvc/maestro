@@ -1,6 +1,6 @@
 //! What the TUI does with a launched task: launch, focus and resume its agent, put it to sleep,
-//! check that it runs, check, show and merge its pull request, mark it done and clean it up. Also
-//! the spinner of a task that starts.
+//! check that it runs, check, show, open and merge its pull request, mark it done and clean it up.
+//! Also the spinner of a task that starts.
 
 use std::time::Duration;
 
@@ -379,6 +379,31 @@ impl Model {
             wrote(Wrote {
                 err: shown.err().map(|e| format!("PR pane {}: {e}", rec.id)),
                 shown: Some(k),
+                ..Wrote::default()
+            })
+        })]
+    }
+
+    /// Opens the PR of the selected task on GitHub, in the default browser. The review page beside
+    /// the list cannot link there, so maestro's pane does it.
+    pub(crate) fn browse_pr_selected(&mut self) -> Vec<Cmd> {
+        let Some(launcher) = self.launcher.clone() else {
+            return Vec::new();
+        };
+        let Some(t) = self.selected_task() else {
+            return Vec::new();
+        };
+        let (id, pr) = match self.facts(t).pr() {
+            Ok((rec, pr)) => (rec.id.clone(), pr.clone()),
+            Err(refusal) => {
+                self.action_err = Some(refusal);
+                return Vec::new();
+            }
+        };
+        vec![Cmd::run(move || {
+            let opened = launcher.browse_pr(Deadline::after(PR_TIMEOUT), &pr);
+            wrote(Wrote {
+                err: opened.err().map(|e| format!("browse {id}: {e}")),
                 ..Wrote::default()
             })
         })]

@@ -304,6 +304,28 @@ test('the open PR merges at the commit that the user reads', async () => {
   expect(screen.queryByTitle('PR #7')).toBeNull();
 });
 
+test('o opens the PR on GitHub, from the task and from the page of its PR', async () => {
+  const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+  const url = 'https://github.com/o/r/pull/7';
+  const pr = { number: 7, title: 'Fix', url, state: 'open', head: 'one' };
+  const launch = { ...anAgent(), pr };
+  send([aTask('A-1', { status: 'in-progress', launch, can: { pr: true } }), todo('A-2')]);
+  press('o');
+  expect(opened).toHaveBeenLastCalledWith(url, '_blank', 'noreferrer');
+  press('p');
+  await settle();
+  const link = screen.getByRole('link', { name: 'PR #7 on GitHub o' });
+  expect(link.getAttribute('href')).toBe(url);
+  press('o');
+  expect(opened).toHaveBeenCalledTimes(2);
+  expect(screen.getByTitle('PR #7')).toBeTruthy();
+  press('Escape');
+  press('j');
+  press('o');
+  expect(opened).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('status').textContent).toBe('no pr');
+});
+
 test('the mode follows the system until the user switches it', () => {
   send([]);
   const { dataset } = document.documentElement;

@@ -1,5 +1,5 @@
  1 Tasks   2 Backlog   3 Done   4 Stats   5 Projects   / all projects     ? keys
-/ project  ↑↓ select  n new  enter focus  p pr  s sleep  d done  e edit  q quit
+/ project  n new  enter focus  p pr  o github  s sleep  d done  e edit  q quit
 ◐ In progress 1
 
 › MAE-2    ⠋ merging    Fix the login redirect              maestro       Dec 08

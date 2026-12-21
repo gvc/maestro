@@ -162,7 +162,7 @@ fn test_start_reconciles_every_record() {
     p.select("MAE-2");
     assert_eq!(
         hints(&p.m),
-        "/ project  n new  enter resume  p pr  m merge  s sleep  d done  e edit  q quit"
+        "/ project  n new  enter resume  p pr  o github  m merge  s sleep  d done  e edit"
     );
     assert_eq!(
         detail(&p.m)[1],
@@ -230,7 +230,7 @@ fn test_enter_resumes_a_stopped_agent() {
     assert_eq!(f.calls().checked.len(), checks + 1);
     assert!(row_of(&p.m, "MAE-2").contains("✓ ready"));
     assert!(
-        hints(&p.m).contains("enter focus  p pr  m merge"),
+        hints(&p.m).contains("enter focus  p pr  o github  m merge"),
         "{}",
         hints(&p.m)
     );

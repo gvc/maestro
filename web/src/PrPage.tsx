@@ -51,7 +51,9 @@ export function PrPage(props: PrPageProps) {
             ← {task.id} <kbd>esc</kbd>
           </button>
           {children}
-          <Link to={pr.url}>PR #{pr.number} on GitHub</Link>
+          <Link to={pr.url}>
+            PR #{pr.number} on GitHub <kbd>o</kbd>
+          </Link>
         </div>
         {pr.head !== head && (
           <p className="notice">
