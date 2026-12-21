@@ -597,6 +597,7 @@ impl Model {
                 return cmds;
             }
             "p" => return self.show_pr_selected(),
+            "o" => return self.browse_pr_selected(),
             "m" => self.ask_merge(),
             "s" => return self.sleep_selected(),
             "d" => return self.done_selected(),

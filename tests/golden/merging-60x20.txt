@@ -1,5 +1,5 @@
  1 Tasks   2   3   4   5   / all projects             ? keys
-/ project  n new  enter focus  p pr  s sleep  d done  e edit
+n new  enter focus  p pr  o github  s sleep  d done  e edit
 ◐ In progress 1
 
 › MAE-2    ⠋ merging    Fix the login…  maestro       Dec 08

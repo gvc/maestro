@@ -32,7 +32,7 @@ const RULES_FILE: &str = "rules.md";
 
 /// The keys of the list that maestro itself uses, which no plugin can take. Keep it in step with
 /// `Model::press` and the views of the TUI, and with `press` in `web/src/App.tsx`.
-pub(crate) const RESERVED_KEYS: &str = "q?/nNPeapmsdDcjkbt12345";
+pub(crate) const RESERVED_KEYS: &str = "q?/nNPeapomsdDcjkbt12345";
 
 /// A plugin that comes with maestro.
 struct Builtin {

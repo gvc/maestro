@@ -170,6 +170,13 @@ impl Client {
         Ok(())
     }
 
+    /// Opens the pull request at `url` on GitHub, in the default browser.
+    pub fn browse(&self, deadline: Deadline, url: &str) -> Result<()> {
+        check_url(url)?;
+        self.run(deadline, "", &["pr", "view", url, "--web"])?;
+        Ok(())
+    }
+
     /// Returns the absolute path of gh: [`Client::path`], or `gh` looked up in `PATH`.
     pub fn bin(&self) -> Result<String> {
         if !self.path.is_empty() {

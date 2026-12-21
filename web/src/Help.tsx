@@ -22,6 +22,7 @@ const SECTIONS: [string, [string, string][]][] = [
     [
       ['enter', 'launch, show in Rex or resume'],
       ['p', 'read the PR, or close it'],
+      ['o', 'open the PR on GitHub'],
       ['m', 'merge the PR'],
       ['s', 'put the agent to sleep'],
       ['d', 'mark done, or clean up'],

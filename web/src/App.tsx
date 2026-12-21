@@ -205,6 +205,7 @@ function Main({ page, online }: { page: Page; online: boolean }) {
     } else if (chosenProject && key === 'e') {
       setDialog({ kind: 'editProject', project: chosenProject });
     } else if (chosenProject && key === 'a') archive(chosenProject);
+    else if (key === 'o' && task?.can.pr && pr) window.open(pr.url, '_blank', 'noreferrer');
     else if (task) {
       const action = actions.find((a) => a.key === key);
       const why = action ? undefined : refusal(task, key, page.plugins);

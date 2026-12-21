@@ -47,13 +47,14 @@ pub(super) const CHOICE_GAP: &str = "  ";
 pub(super) const HINT_GAP: &str = "  ";
 
 /// The keys of the task list, then those of the forms, that the hints row leaves out, in this
-/// order, when it is too narrow for every key. They are the keys a user knows best and one that is
-/// seldom needed, and the key help still lists them.
-const HINT_DROPS: [&str; 7] = [
+/// order, when it is too narrow for every key. They are the keys a user knows best and those that
+/// are seldom needed, and the key help still lists them.
+const HINT_DROPS: [&str; 8] = [
     "↑↓ select",
     "q quit",
     "D delete",
     "/ project",
+    "o github",
     "←/→ cursor",
     "tab field",
     "type filter",
@@ -540,7 +541,7 @@ impl Model {
             }
             let pr = self.prs.get(&k).and_then(|s| s.pr.as_ref());
             if let Some(pr) = pr.filter(|_| launched && !done) {
-                keys.push("p pr".into());
+                keys.extend(["p pr".into(), "o github".into()]);
                 if pr.state == gh::STATE_OPEN && !pr.is_draft && !self.merging.contains_key(&k) {
                     keys.push("m merge".into());
                 }

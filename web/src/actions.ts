@@ -82,6 +82,7 @@ function deletes({ id, issue }: Task): string {
 const KEY_NAMES: Record<string, keyof Can> = {
   enter: 'start',
   p: 'pr',
+  o: 'pr',
   m: 'merge',
   s: 'sleep',
   d: 'done',

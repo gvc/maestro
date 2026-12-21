@@ -242,6 +242,7 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
 | `J` | todo or backlog task of a project with the junji skill | launch with an agent that writes a junji plan before it builds (the junji plugin; see Junji) |
 | a plugin's key | todo or backlog task of a project with the plugin's skill, if it names one | launch with the plugin's rules after the prompt (see Plugins) |
 | `p` | launched task with a PR | show the PR beside the task list: the summary and the diff (see Pull requests) |
+| `o` | launched task with a PR | open the PR on GitHub, in the default browser (see Pull requests) |
 | `m`, then `y` | open, non-draft PR | squash-merge the PR |
 | `s` | launched in-progress task | put its agent to sleep (see Sleep); asks first when the agent is not ready |
 | `d`, then `y` | in-progress task | mark done and close its tab |
@@ -257,9 +258,9 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
 | `q`, `ctrl+c` | anywhere | quit |
 
 The hints row lists only the keys that apply to the selected task or project. When the row is too
-narrow, `↑↓ select` drops out first, then `q quit`, then `D delete`, then `/ project`. At 80 columns
-a todo task's row has neither `↑↓ select` nor `q quit`, and with both `g` and `J` it has no
-`D delete` either. `N` and `?` show at the right end of the tabs row. When that row is too narrow,
+narrow, `↑↓ select` drops out first, then `q quit`, then `D delete`, then `/ project`, then
+`o github`. At 80 columns a todo task's row has neither `↑↓ select` nor `q quit`, and with both `g`
+and `J` it has no `D delete` either. `N` and `?` show at the right end of the tabs row. When that row is too narrow,
 `N` drops out first, then `?`, then the names of the views that are not open. At 80 columns there is
 no `N`, and at 60 columns the other views show only their numbers. In a form, `←/→ cursor` drops out
 first, then `tab field`, then `type filter`.
@@ -470,7 +471,7 @@ can: then Show in Rex goes to the Rex app that shows that pane, as `enter` does 
   sleeping agent.
 - `p` shows the PR in place of the task, with a link to GitHub. It is the page of the TUI's `p`. `m`
   merges the commit that this page shows: after a newer push, maestro refuses until you read the new
-  page.
+  page. `o` opens the PR on GitHub in a new tab, from the task or from its page.
 - `n` and `e` open a form with the title, the description and the checklist. A click on a checklist
   item ticks it, and the field under the comments adds one. When an agent changed a field that you
   edited, the save fails and the form keeps your text. You can then read the new text and replace
@@ -714,8 +715,8 @@ shell, and `{{id}}` with the task ID. Any other `{{...}}` is an error.
 - The keys of the plugins come after `enter` in the hints and the key help: the built-in ones
   first, then the user's by name. A replacement keeps the built-in plugin's place.
 - A plugin that cannot be read is left out, and its error shows where errors of `config.yml` show,
-  in the TUI and on the web page. So is one whose key maestro uses (`q ? / n N P e a p m s d D c j
-  k b t 1 2 3 4 5`) or an earlier plugin took. A replacement that cannot be read leaves the built-in
+  in the TUI and on the web page. So is one whose key maestro uses (`q ? / n N P e a p o m s d D c
+  j k b t 1 2 3 4 5`) or an earlier plugin took. A replacement that cannot be read leaves the built-in
   plugin in place. A plugin that is off takes no key, so another can have it.
 - The TUI and `maestro web` read the plugins every second with `config.yml`, so a new plugin or an
   edit needs no restart. While `config.yml` cannot be read, the plugins stay as they were.
@@ -902,6 +903,9 @@ drops out first, then the date, then the state.
 - The TUI looks up each launched task's PR with `gh pr view <branch>` in its worktree: at first
   sight, every 30 seconds, and as soon as the agent turns ready.
 - `p` shows the PR beside the task list (below). maestro opens no pane for a PR until you press it.
+- `o` opens the PR on GitHub with `gh pr view <url> --web`, in the default browser. The page beside
+  the list cannot link there, because scena refuses a page that links to another site: go back to
+  maestro's pane and press `o`.
 - `m` `y` merges with `gh pr merge <url> --squash --match-head-commit <head>`. A push after the last
   check makes GitHub refuse the merge, and the next check shows the new head.
 - From `y` on, the task shows a spinner and `merging` in place of its agent state. When `gh`

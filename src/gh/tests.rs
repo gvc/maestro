@@ -181,6 +181,23 @@ fn test_merge() {
     assert!(c.merge(CTX, &dir, "-x", "").is_err());
 }
 
+#[test]
+fn browse_opens_the_url_in_the_browser() {
+    const URL: &str = "https://github.com/o/r/pull/12";
+    let (c, f, _tmp, _) = new_client();
+    f.reply("pr-view", "");
+    c.browse(CTX, URL).unwrap();
+    assert_eq!(f.calls()[0].args, ["pr", "view", URL, "--web"]);
+
+    f.fail("pr-view", 1, "HTTP 502\n");
+    assert_eq!(
+        c.browse(CTX, URL).unwrap_err().to_string(),
+        "gh pr view: HTTP 502"
+    );
+    assert!(c.browse(CTX, "").is_err() && c.browse(CTX, "-R").is_err());
+    assert_eq!(f.calls().len(), 2, "gh ran without a URL");
+}
+
 // go: internal/gh TestBin
 #[test]
 fn test_bin() {
