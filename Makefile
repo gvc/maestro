@@ -1,5 +1,7 @@
 BINDIR ?= $(HOME)/bin
 APPDIR ?= $(HOME)/Applications
+# cargo builds into CARGO_TARGET_DIR when it is set, so install copies the binary from there.
+TARGET_DIR := $(or $(CARGO_TARGET_DIR),target)
 
 LINK_APP := $(APPDIR)/Maestro Link.app
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
@@ -10,7 +12,7 @@ LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/Launc
 # place in one step.
 install: build
 	mkdir -p $(BINDIR)
-	cp target/release/maestro $(BINDIR)/.maestro.new
+	cp $(TARGET_DIR)/release/maestro $(BINDIR)/.maestro.new
 	mv -f $(BINDIR)/.maestro.new $(BINDIR)/maestro
 	@if [ "$$(uname)" = Darwin ]; then $(MAKE) install-link; fi
 

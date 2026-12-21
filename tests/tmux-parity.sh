@@ -30,7 +30,7 @@ mkdir -p "$T/go-src"
 git archive c0de052 cmd internal go.mod go.sum | tar -x -C "$T/go-src"
 go build -C "$T/go-src" -o "$T/maestro-go" ./cmd/maestro
 cargo build -q
-RUST="$ROOT/target/debug/maestro"
+RUST="${CARGO_TARGET_DIR:-$ROOT/target}/debug/maestro"
 test -x "$RUST"
 
 # Fakes first on PATH: nothing here may reach a real rex, claude or gh.
