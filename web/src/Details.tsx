@@ -135,7 +135,8 @@ function LaunchFacts({ task }: { task: Task }) {
   const { pr, stopped, cleanup } = launch;
   const rows: [string, ReactNode][] = [];
   if (agent) rows.push(['Agent', <AgentState agent={agent} />]);
-  if (stopped?.worktreeMissing) rows.push(['', 'Its worktree is missing.']);
+  const place = launch.temp ? 'folder' : 'worktree';
+  if (stopped?.worktreeMissing) rows.push(['', `Its ${place} is missing.`]);
   else if (stopped && stopped.changes > 0) {
     const files = stopped.changes === 1 ? '1 file' : `${stopped.changes} files`;
     rows.push(['', `It left uncommitted changes in ${files}.`]);
@@ -155,8 +156,8 @@ function LaunchFacts({ task }: { task: Task }) {
     ]);
   } else if (launch.prChecked && !launch.prError) rows.push(['PR', 'none']);
   if (launch.prError) rows.push(['', <Problem>{launch.prError}</Problem>]);
-  rows.push(['Branch', <code>{launch.branch}</code>]);
-  rows.push(['Worktree', <code>{launch.worktree}</code>]);
+  if (!launch.temp) rows.push(['Branch', <code>{launch.branch}</code>]);
+  rows.push([launch.temp ? 'Folder' : 'Worktree', <code>{launch.worktree}</code>]);
   if (cleanup?.running) rows.push(['Cleanup', 'running']);
   else if (cleanup?.error) rows.push(['Cleanup', <Problem>{cleanup.error}</Problem>]);
   else if (cleanup?.kept) rows.push(['Cleanup', `kept the worktree: ${cleanup.kept}`]);
@@ -255,7 +256,9 @@ export function ProjectDetails({ project: p, onEdit, onArchive }: ProjectDetails
     .filter((status) => p.counts[status])
     .map((status) => `${p.counts[status]} ${statusWord(status)}`);
   const rows: [string, ReactNode][] = [
-    ['Repo', <code>{p.repo}</code>],
+    p.builtIn
+      ? ['Folder', <><code>{p.repo}</code> · built-in</>]
+      : ['Repo', <code>{p.repo}</code>],
     ['Prefix', <code>{p.prefix}</code>],
     ['Agent', cliTitle(p.agentCli)],
     ['Claude dir', p.claudeConfigDir ? <code>{p.claudeConfigDir}</code> : 'default'],

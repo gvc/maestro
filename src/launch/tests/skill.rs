@@ -222,3 +222,25 @@ fn looks_only_for_the_skills_asked_for() {
     assert!(found.is_empty() && err.is_none());
     assert!(s.runs().is_empty(), "claude ran with every skill on disk");
 }
+
+#[test]
+fn the_built_in_project_has_no_repository_to_look_in() {
+    let mut s = Skills::new();
+    let home = s.e.store.home.clone();
+    s.e.project.name = crate::store::TEMP_PROJECT.into();
+    s.e.project.repo = crate::store::temp_dir(&home);
+    // Before its first launch, its folder is not there: claude runs in the maestro home.
+    assert_eq!(s.found(), Vec::<String>::new());
+    let physical = |path: &Path| {
+        fs::canonicalize(path)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    };
+    assert_eq!(s.runs(), [physical(&home)]);
+
+    // It has no repository, so maestro does not look in its folder.
+    add_skill(&Path::new(&s.e.project.repo).join(".claude/skills/grilling"));
+    assert_eq!(s.found(), Vec::<String>::new());
+    assert_eq!(s.runs()[1], physical(Path::new(&s.e.project.repo)));
+}

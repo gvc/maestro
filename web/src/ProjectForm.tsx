@@ -84,11 +84,13 @@ export function ProjectForm({ project, onSaved, onClose }: ProjectFormProps) {
       {fields.map((field, i) => (
         <Fragment key={field.name}>
           <label>
-            {field.label}
+            {field.name === 'repo' && project?.builtIn ? 'Folder (built-in)' : field.label}
             <input
               value={mine[field.name]}
               onChange={(e) => set(field.name, e.target.value)}
               placeholder={placeholder(field, agent)}
+              // The built-in project keeps its folder.
+              readOnly={field.name === 'repo' && project?.builtIn}
               required={field.required}
               spellCheck={false}
               autoCapitalize="off"

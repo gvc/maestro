@@ -168,9 +168,19 @@ fn errors_create_no_task() {
 
     let (code, _, err_out) = new_env().run("", &["new", "maestro", "Task"]);
     assert!(
-        code == 1 && err_out.contains("no config at "),
+        code == 1
+            && err_out.contains(r#"no project in config.yml has the name or prefix "maestro""#),
         "no config.yml: exit {code}, stderr {err_out:?}"
     );
+}
+
+#[test]
+fn the_built_in_project_takes_tasks_without_a_config() {
+    let e = new_env();
+    let task = e.new_task("", &["temp", "How do I list open ports?"]);
+    assert_eq!((task.id.as_str(), task.project.as_str()), ("TMP-1", "temp"));
+    assert_eq!(e.new_task("", &["tmp", "Next"]).id, "TMP-2");
+    assert!(!Path::new(&e.home).join(store::CONFIG_FILE).exists());
 }
 
 #[test]

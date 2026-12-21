@@ -53,6 +53,8 @@ struct Project<'a> {
     archived: bool,
     /// New tasks are GitHub issues.
     issues: bool,
+    /// The built-in project, whose tasks run in empty folders. Its repo cannot change.
+    built_in: bool,
     /// How many tasks have each status.
     counts: BTreeMap<&'a str, usize>,
 }
@@ -113,6 +115,9 @@ struct Issue<'a> {
 struct Launch<'a> {
     /// The CLI that the agent runs.
     agent_cli: AgentCli,
+    /// The task is of the built-in project: the worktree is a folder without git, and there is no
+    /// branch or PR.
+    temp: bool,
     branch: &'a str,
     worktree: &'a str,
     /// Why the last check of the agent failed.
@@ -224,6 +229,7 @@ impl<'a> Project<'a> {
             keep_done_days: p.keep_done_days,
             archived: p.archived,
             issues: p.backend == Backend::Github,
+            built_in: p.is_temp(),
             counts,
         }
     }
@@ -313,6 +319,7 @@ fn launch<'a>(st: &'a State, t: &'a store::Task) -> Option<Launch<'a>> {
     let done = t.status == Status::Done;
     Some(Launch {
         agent_cli: rec.agent,
+        temp: rec.is_temp(),
         branch: &rec.branch,
         worktree: &rec.worktree,
         agent_error: check.and_then(|c| c.err.as_deref()).filter(|_| !done),

@@ -461,9 +461,11 @@ fn projects_are_added_and_edited_in_each_back_end() {
         };
         s.add_project(project("workbench", "")).unwrap();
         let cfg = s.add_project(project("maestro", "MAE")).unwrap();
+        // Only config.yml has the built-in project.
+        let added: Vec<&Project> = cfg.projects.iter().filter(|p| !p.is_temp()).collect();
         assert_eq!(
-            cfg.projects,
-            [project("maestro", "MAE"), project("workbench", "WOR")]
+            added,
+            [&project("maestro", "MAE"), &project("workbench", "WOR")]
         );
         assert_eq!(s.config().unwrap(), cfg);
 

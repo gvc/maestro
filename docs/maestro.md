@@ -53,6 +53,12 @@ key, an endpoint that refused every connection, and its hook trust bypassed. Its
 working and ready under Codex's own session ID, sleep took that session, and resume reopened the
 conversation.
 
+On 2026-12-21 a task of the built-in project `temp` ran through `maestro web` with a scratch home,
+real Rex and Claude Code 2.1.353. With the parent folder of the temp folders trusted once, the
+agent's tab showed no trust dialog. The agent answered in its tab, wrote a file in its folder and
+reported ready. Sleep and resume kept the folder and the conversation, and `done` deleted the
+folder and the launch record.
+
 ## Usage
 
 ### Setup
@@ -77,6 +83,17 @@ Answer it there. Saying yes trusts the whole repository, so later launches do no
 answered, no hook runs and the task shows no agent state. Codex asks the same about the folder, and
 once more about maestro's hooks (see Agent CLIs).
 
+Each task of the built-in project `temp` runs in a new folder, so Claude Code would ask about each
+one. Trust their parent folder once instead, in each Claude config folder that you use. Claude Code
+then trusts the folders below it:
+
+```sh
+mkdir -p ~/.maestro/tmp && cd ~/.maestro/tmp && claude   # choose "Yes, I trust this folder", then /exit
+cd ~/.maestro/tmp && CLAUDE_CONFIG_DIR=~/.claude-personal claude   # the same for another config folder
+```
+
+maestro writes no Claude Code settings, so it does not do this for you (see Temp tasks).
+
 ### `config.yml`
 
 ```yaml
@@ -98,6 +115,9 @@ plugins:                               # optional; every plugin is on unless it 
 ```
 
 - Unknown keys are an error. Prefixes must be unique.
+- maestro has a built-in project, `temp` (prefix `TMP`), with or without an entry (see Temp
+  tasks). A `temp:` entry sets its other keys. `repo`, `backend` and `issues_repo` under `temp:`
+  are an error. Without `config.yml`, `temp` is the only project.
 - `claude_config_dir` empty and `claude_config_dir: ~/.claude` differ. With the second, Claude
   reads `.claude.json` inside that folder instead of `~/.claude.json`.
 - `agent` is `claude`, `codex` or `opencode`, and any other value is an error. A task can run
@@ -222,6 +242,46 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
   records have the ID in their names.
 - The agent CLI of an issue is a choice of this computer: maestro keeps it beside the cache, and `e`
   shows it as the `agent:` line of the Markdown copy. Another computer runs the project's CLI.
+
+### Temp tasks
+
+`temp` is a project that maestro has built in, with the prefix `TMP`. Use it for a quick question
+or a throwaway job that belongs to no repository. Its agents run in Rex tabs, as other agents do,
+but each one in an empty folder of its own, with no git repository, branch or pull request.
+
+```
+ n  "How do I list open ports?"  ─>  project TMP  ─>  ctrl+enter
+                                          │
+             ~/.maestro/tmp/TMP-3 (empty) + a tab in the Rex session temp + agent
+                                          │
+           the agent answers in its tab  ─>  d y  ─>  the cleanup deletes the folder
+```
+
+- Make the task with `n`, choose `TMP` in the project field, and press `ctrl+enter`. On the web
+  page, the new-task form does the same. `maestro new temp "<title>"` makes the task too.
+- The launch makes the folder `tmp/<ID>` in the maestro home. It fetches nothing and makes no
+  branch.
+- The prompt has the task, then rules of its own: answer in the tab as plain text, keep the files
+  in the folder, write a page only when the user asks for one, and make no commit or pull request.
+  `maestro waiting` and `maestro check` work as in other tasks.
+- The folder stays while the task is open: when its agent stops, sleeps or resumes, and when
+  maestro restarts.
+- Only you end a temp task, with `d` `y` or `maestro done`. The cleanup then deletes the folder and
+  everything in it. Copy out what you want to keep first.
+- `p` and `m` refuse, because a temp task has no PR. maestro runs no PR checks for it. Its details
+  show the folder in place of the branch.
+- The Projects view marks `temp` as built-in. `e` changes its settings and `a` archives it. The
+  first change writes a `temp:` entry at the end of the projects in `config.yml`. The repo field
+  shows the parent folder of the temp folders, `~/.maestro/tmp`, and does not change. `N` refuses the name
+  `temp` and the prefix that `temp` has.
+- A task can move to `temp` with `P`, and away from it, as between other projects with task files.
+- In the Stats view, the sessions of temp tasks count for `temp`, because they start in its folder.
+- The plugins work in `temp`. maestro looks for the skills that they need in the Claude config folder
+  and its plugins only, because `temp` has no repository.
+- Without the trust step of Setup, each launch shows Claude Code's trust dialog in its tab.
+- Without `claude_config_dir`, maestro sets no `CLAUDE_CONFIG_DIR`, as for other projects: the
+  agent gets the one of the Rex pane's login shell, else `~/.claude`. To pin a Claude config folder,
+  set the Claude dir of `temp` with `e`.
 
 ### Keys
 
@@ -367,7 +427,8 @@ archived ones, each with its prefix, its repo and its number of tasks that are n
 ```
 
 `e` opens a form with the settings of the selected project. An optional field that you empty takes
-its key out of `config.yml`, and an empty prefix becomes the default one.
+its key out of `config.yml`, and an empty prefix becomes the default one. The built-in project
+`temp` is in the list too, marked built-in, with its folder in the repo column (see Temp tasks).
 
 - A new prefix applies to new tasks. Tasks keep their IDs. A prefix that another project uses, or
   has in the IDs of its tasks on disk, is refused, because an ID must name one task.
@@ -528,7 +589,8 @@ maestro comment "$id" "Found while testing the signup page."
 ```
 
 - `<project>` is the whole name or prefix of a project in `config.yml`, in upper or lower case:
-  `maestro`, `MAE` or `mae`. An archived project is an error.
+  `maestro`, `MAE` or `mae`. An archived project is an error. The built-in project is `temp` or
+  `TMP`, also without `config.yml`.
 - The title is one argument, so quote it. It cannot start with `-`.
 - Without `-`, maestro does not read stdin and the task gets no description.
 
@@ -549,6 +611,7 @@ maestro comment "$id" "Found while testing the signup page."
   agents/<project>/<ID>.json      agent state, written by the hook
   edits/<ID>-<number>.md          copies of tasks without a file, while `e` has them open
   opencode-plugin/                maestro's plugin for opencode agents, written at their launch
+  tmp/<ID>/                       the folder of a launched temp task, until its cleanup
   look                            plain or cyber, written by `c`
   tui.lock                        locked while a TUI is open
   cleanup.lock                    locked during a cleanup, so the TUI and the server take turns
@@ -575,7 +638,8 @@ to back-ends. A back-end implements one of two traits in `src/store/backend.rs`:
                                      └──> launches, agents, reviews, look
 ```
 
-- `ProjectBackend` loads, adds and edits the projects. maestro has one, and it is `config.yml`.
+- `ProjectBackend` loads, adds and edits the projects. maestro has one, and it is `config.yml`. It
+  gives the built-in project `temp` too, with the keys of its entry, when it has one.
 - `TaskBackend` lists, creates, changes, moves and deletes tasks. Each project names its own with
   `backend`.
 - Launch records, agent states, review pages and the look have no back-end. They describe this
@@ -641,7 +705,9 @@ To add a back-end:
      fetch refspec per branch, and git fails the whole fetch when one of those branches was deleted
      on GitHub.
 
-   maestro then adds the branch to `maestro.<ID>.branch` in the repo's local git config.
+   maestro then adds the branch to `maestro.<ID>.branch` in the repo's local git config. A temp
+   task skips all of this step: it gets the empty folder `tmp/<ID>` of the maestro home, and no
+   branch.
 2. Writes the launch record (agent CLI, session ID, worktree, branch) before the agent starts.
 3. Opens a Rex tab `<ID> <title>` in the Rex session named after the project (created when
    missing), in the worktree, running the task's CLI with maestro's hooks and the prompt (see Agent
@@ -901,7 +967,8 @@ drops out first, then the date, then the state.
 ### Pull requests
 
 - The TUI looks up each launched task's PR with `gh pr view <branch>` in its worktree: at first
-  sight, every 30 seconds, and as soon as the agent turns ready.
+  sight, every 30 seconds, and as soon as the agent turns ready. A temp task has no branch, and no
+  PR check.
 - `p` shows the PR beside the task list (below). maestro opens no pane for a PR until you press it.
 - `o` opens the PR on GitHub with `gh pr view <url> --web`, in the default browser. The page beside
   the list cannot link there, because scena refuses a page that links to another site: go back to
@@ -986,7 +1053,8 @@ each step:
 2. Remove the worktree, but only when `git status --porcelain` is empty. Otherwise the worktree
    stays, the reason (`uncommitted changes in N files`) shows on the task, and cleanup stops there.
    Commit or discard the changes, then press `d` to finish. To give the changes up, press `D`, then
-   `y`: maestro deletes the worktree with them and goes on with step 3.
+   `y`: maestro deletes the worktree with them and goes on with step 3. A temp task has no git: its
+   folder goes with everything in it, and cleanup skips step 3.
 3. Delete the local branch, but only when `gh` says its PR is merged and the branch tip is part of
    the PR head. Otherwise the branch stays.
 4. Remove the launch record. The task leaves the Tasks view.
@@ -1141,7 +1209,8 @@ each launch record:
 - Pane gone: the task shows `■ stopped` with its count of uncommitted files. A Rex pane closes when
   its command exits, which is how a dead agent shows up. `enter` resumes it: a new tab runs
   `claude --resume <session ID>` in the same worktree with the same hooks.
-- Worktree missing: shown in red; no resume.
+- Worktree missing: shown in red; no resume. The same holds for the folder of a temp task, which
+  maestro checks without git.
 
 The first start also runs PR checks (merged → done → cleanup) and any pending cleanups.
 
@@ -1245,6 +1314,10 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - A task launched before branch names dropped the ID has no `maestro.<ID>.branch` until its next
   launch. If its worktree is gone by then, that launch starts a new branch and leaves the old
   `<user>/<id>-<title slug>` branch alone.
+- The cleanup of a temp task deletes its folder only. Files that its agent wrote elsewhere stay.
+- Codex may ask for trust in each new temp folder: trust of `~/.maestro/tmp` may not cover the
+  folders below it. Only Claude Code has been seen to skip the dialog below a trusted folder.
+- The temp project has not run live with Codex or opencode.
 - Cleanup does not delete the remote branch. Turn on GitHub's "Automatically delete head branches"
   for the repository.
 - Cleanup leaves the project's Rex session open with no tabs. The next launch reuses it.

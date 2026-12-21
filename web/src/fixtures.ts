@@ -40,6 +40,7 @@ export function aTask(id: string, change: Partial<Omit<Task, 'can'>> & { can?: P
 export function anAgent(): Launch {
   return {
     agentCli: 'claude',
+    temp: false,
     branch: 'dev/a',
     worktree: '/w',
     agentError: null,
@@ -69,6 +70,7 @@ export function page(tasks: Task[], look: Look = 'plain'): Page {
     keepDoneDays: 0,
     archived: false,
     issues: false,
+    builtIn: false,
     counts: {},
   });
   return { error: null, look, plugins: PLUGINS, projects: [project('a'), project('b')], tasks };

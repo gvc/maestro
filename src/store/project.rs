@@ -11,8 +11,8 @@ use serde_norway::Value;
 
 use super::backend::{ProjectBackend, ProjectCheck};
 use super::config::{
-    AgentCli, CONFIG_FILE, Config, PREFIX_PATTERN, PROJECT_NAME_PATTERN, Project, default_prefix,
-    expand_home, load_config, parse_config, valid_prefix, valid_project_name,
+    AgentCli, CONFIG_FILE, Config, PREFIX_PATTERN, PROJECT_NAME_PATTERN, Project, TEMP_PROJECT,
+    default_prefix, expand_home, load_config, parse_config, valid_prefix, valid_project_name,
 };
 use super::files::permissions;
 use super::task::split_id;
@@ -64,8 +64,8 @@ impl Store {
         self.project_backend = Some(backend);
     }
 
-    /// Reads the projects, sorted by name. A missing `config.yml` is an error of kind
-    /// [`ErrorKind::NotExist`].
+    /// Reads the projects, sorted by name. Without `config.yml`, the built-in project is the only
+    /// one.
     pub fn config(&self) -> Result<Config> {
         self.projects().load()
     }
@@ -79,6 +79,11 @@ impl Store {
             return Err(Error::other(format!(
                 "project name {} must match {PROJECT_NAME_PATTERN}",
                 quote(&p.name)
+            )));
+        }
+        if p.is_temp() {
+            return Err(Error::other(format!(
+                "project {TEMP_PROJECT} is built in: e in the Projects view changes it"
             )));
         }
         if p.prefix.is_empty() {
@@ -102,8 +107,14 @@ impl Store {
     /// The paths follow the rules of [`Store::add_project`]. A project with launched tasks keeps
     /// its repo and its Claude config folder, and is not archived: the worktrees of those tasks are
     /// in the repo, their conversations are in the folder, and their agents must stay in sight.
-    /// When its tasks are GitHub issues, it keeps its prefix too, which names the worktrees.
+    /// When its tasks are GitHub issues, it keeps its prefix too, which names the worktrees. The
+    /// built-in project keeps its repo, the folder of its tasks' folders.
     pub fn edit_project(&self, name: &str, mut edit: ProjectEdit) -> Result<Config> {
+        if name == TEMP_PROJECT && edit.repo.is_some() {
+            return Err(Error::other(format!(
+                "project {TEMP_PROJECT} is built in: its folder cannot change"
+            )));
+        }
         if let Some(prefix) = &mut edit.prefix {
             if prefix.is_empty() {
                 *prefix = default_prefix(name);
@@ -226,7 +237,8 @@ impl ConfigFile {
             Err(e) if e.kind() == io::ErrorKind::NotFound => (Vec::new(), 0o644),
             Err(e) => return Err(Error::path("open", &path, &e)),
         };
-        let config = parse_config(&data, &self.user_home).map_err(|e| e.wrap(path.display()))?;
+        let config =
+            parse_config(&data, &self.home, &self.user_home).map_err(|e| e.wrap(path.display()))?;
         Ok(ConfigText {
             _lock: lock,
             path,
@@ -244,7 +256,7 @@ impl ConfigFile {
         out: &[u8],
         want: &[Project],
     ) -> Result<Option<Config>> {
-        let Ok(cfg) = parse_config(out, &self.user_home) else {
+        let Ok(cfg) = parse_config(out, &self.home, &self.user_home) else {
             return Ok(None);
         };
         if cfg.projects != want || cfg.plugins != file.config.plugins {
@@ -258,8 +270,12 @@ impl ConfigFile {
 }
 
 impl ProjectBackend for ConfigFile {
+    /// A missing `config.yml` reads as an empty one, which has the built-in project.
     fn load(&self) -> Result<Config> {
-        load_config(&self.home, &self.user_home)
+        match load_config(&self.home, &self.user_home) {
+            Err(e) if e.kind() == ErrorKind::NotExist => parse_config(b"", &self.home, ""),
+            loaded => loaded,
+        }
     }
 
     /// Creates `config.yml` when it is missing. The entry goes at the end of the projects mapping,
@@ -287,7 +303,8 @@ impl ProjectBackend for ConfigFile {
     }
 
     /// Only the values of the changed keys change. A key that the entry lacks goes below its last
-    /// one, and the rest of the file, comments included, stays as it is.
+    /// one, and the rest of the file, comments included, stays as it is. The built-in project gets
+    /// an entry at its first change, with its prefix, as [`ConfigFile::add`] appends one.
     fn edit(&self, name: &str, edit: &ProjectEdit, check: ProjectCheck) -> Result<Config> {
         let file = self.read_config_text()?;
         let mut want = file.config.projects.clone();
@@ -299,10 +316,25 @@ impl ProjectBackend for ConfigFile {
         };
         check(&file.config)?;
 
+        let entry = Project {
+            name: p.name.clone(),
+            prefix: p.prefix.clone(),
+            ..Project::default()
+        };
         edit.apply(p, &self.user_home);
+        let keys = edit.keys();
         let out = std::str::from_utf8(&file.data)
             .ok()
-            .and_then(|text| edit_entry(text, name, &edit.keys()));
+            .and_then(|text| edit_entry(text, name, &keys))
+            .or_else(|| {
+                // A second entry of the project would not parse, so a file that has one but
+                // cannot take the change writes nothing.
+                if !entry.is_temp() {
+                    return None;
+                }
+                let added = append_project(&file.data, &entry);
+                edit_entry(std::str::from_utf8(&added).ok()?, name, &keys)
+            });
         // The edit assumes a block-style entry.
         let cfg = match out {
             Some(out) => self.write_config_text(&file, out.as_bytes(), &want)?,

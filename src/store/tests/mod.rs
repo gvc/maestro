@@ -47,6 +47,16 @@ fn new_test_store() -> (TempDir, Store) {
     (dir, s)
 }
 
+/// Returns the built-in project of store `s`, as its config has it without an entry.
+fn temp_project(s: &Store) -> Project {
+    Project {
+        name: super::TEMP_PROJECT.into(),
+        repo: super::temp_dir(&s.home),
+        prefix: super::TEMP_PREFIX.into(),
+        ..Project::default()
+    }
+}
+
 /// Returns the projects of [`github_store`].
 fn github_projects() -> [Project; 2] {
     [("maestro", "MAE"), ("workbench", "WOR")].map(|(name, prefix)| Project {

@@ -34,7 +34,7 @@ struct ClaudePlugin {
 impl Launcher {
     /// Returns which of the skills named `skills` the agents of project `p` have, from any source:
     /// the project's Claude config folder, its repository or a Claude Code plugin that is enabled
-    /// there. With an error, the Claude Code plugins are not known, and the agents may have more
+    /// there. The built-in project has no repository to look in. With an error, the Claude Code plugins are not known, and the agents may have more
     /// skills than the returned ones.
     pub fn skills(
         &self,
@@ -47,7 +47,10 @@ impl Launcher {
         } else {
             &p.claude_config_dir
         });
-        let mut dirs = vec![Path::new(&p.repo).join(".claude").join(SKILLS_DIR)];
+        let mut dirs = Vec::new();
+        if !p.is_temp() {
+            dirs.push(Path::new(&p.repo).join(".claude").join(SKILLS_DIR));
+        }
         // claude makes a config folder that is missing, and a look must not leave one behind.
         let has_config = config.is_dir();
         if has_config {
@@ -80,7 +83,13 @@ impl Launcher {
     fn plugins(&self, deadline: Deadline, p: &Project) -> Result<Vec<ClaudePlugin>> {
         let failed = |msg: String| Error::other(format!("claude plugin list: {msg}"));
         let mut cmd = Command::new(self.bin(AgentCli::Claude)?);
-        cmd.args(["plugin", "list", "--json"]).current_dir(&p.repo);
+        // The folder of the built-in project is made at its first launch.
+        let dir = if p.is_temp() && !Path::new(&p.repo).is_dir() {
+            self.store.home.as_path()
+        } else {
+            Path::new(&p.repo)
+        };
+        cmd.args(["plugin", "list", "--json"]).current_dir(dir);
         exec::add_env(&mut cmd, &self.claude_env(p));
         let out = exec::output(&mut cmd, deadline).map_err(|e| failed(e.to_string()))?;
         if !out.status.success() {

@@ -120,9 +120,11 @@ impl<'a> Facts<'a> {
             ));
         }
         match self.stopped {
-            Some(check) if check.worktree_missing => {
-                Err(format!("{id}: its worktree is missing: {}", rec.worktree))
-            }
+            Some(check) if check.worktree_missing => Err(format!(
+                "{id}: its {} is missing: {}",
+                rec.place(),
+                rec.worktree
+            )),
             None if !self.asleep() => Ok(Start::Focus),
             // A sleeping agent may not have been checked since it fell asleep.
             _ => self.configured("resume").map(|()| Start::Resume),
@@ -156,7 +158,8 @@ impl<'a> Facts<'a> {
             return Err(format!("{id} is not launched"));
         };
         if self.stopped.is_some_and(|c| c.worktree_missing) {
-            return Err(format!("{id}: its worktree is missing: {}", rec.worktree));
+            let place = rec.place();
+            return Err(format!("{id}: its {place} is missing: {}", rec.worktree));
         }
         let ready = self.agent.is_some_and(|a| a.state == AgentState::Ready);
         Ok(!ready && self.stopped.is_none())
@@ -171,6 +174,9 @@ impl<'a> Facts<'a> {
         let Some(rec) = self.launch else {
             return Err(format!("{id} is not launched"));
         };
+        if rec.is_temp() {
+            return Err(format!("{id} is a temp task: it has no PR"));
+        }
         match self.pr {
             None => Err(format!("{id}: its PR is not checked yet")),
             Some(None) => Err(format!("{id} has no PR")),

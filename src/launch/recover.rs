@@ -16,10 +16,12 @@ use crate::store::{AgentCli, Cleanup, Launch, PrPane, Project, Status};
 pub struct Check {
     /// The agent's pane is still in its Rex tab.
     pub running: bool,
-    /// The worktree folder is gone. It is checked only when the agent does not run.
+    /// The worktree folder, or the folder of a temp task, is gone. It is checked only when the
+    /// agent does not run.
     pub worktree_missing: bool,
     /// The number of files git status shows in the worktree: changed, staged or untracked. It is
-    /// counted only when the agent does not run and the worktree is there.
+    /// counted only when the agent does not run and the worktree is there. A temp task has no git,
+    /// and none.
     pub changes: usize,
 }
 
@@ -37,6 +39,12 @@ impl Launcher {
                 ..Check::default()
             });
         }
+        if rec.is_temp() {
+            return Ok(Check {
+                worktree_missing: !exists(&rec.worktree)?,
+                ..Check::default()
+            });
+        }
         self.worktree_changes(deadline, &rec.worktree)
     }
 
@@ -49,15 +57,11 @@ impl Launcher {
                 quote(path)
             )));
         }
-        match fs::symlink_metadata(path) {
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return Ok(Check {
-                    worktree_missing: true,
-                    ..Check::default()
-                });
-            }
-            Err(e) => return Err(Error::path("lstat", Path::new(path), &e)),
+        if !exists(path)? {
+            return Ok(Check {
+                worktree_missing: true,
+                ..Check::default()
+            });
         }
         // A folder inside the main checkout that is no longer a worktree would make git report
         // the main checkout.
@@ -175,17 +179,18 @@ impl Launcher {
                     format!("{id}: its agent is still running"),
                 ));
             }
+            let place = r.place();
             match fs::metadata(&r.worktree) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     return Err(Error::other(format!(
-                        "{id}: its worktree is missing: {}",
+                        "{id}: its {place} is missing: {}",
                         r.worktree
                     )));
                 }
                 Err(e) => return Err(Error::path("stat", Path::new(&r.worktree), &e)),
                 Ok(info) if !info.is_dir() => {
                     return Err(Error::other(format!(
-                        "{id}: its worktree is not a folder: {}",
+                        "{id}: its {place} is not a folder: {}",
                         r.worktree
                     )));
                 }
@@ -209,5 +214,14 @@ impl Launcher {
             self.store.set_status(id, Status::InProgress)?;
         }
         Ok(rec)
+    }
+}
+
+/// Reports whether there is a file or a folder at `path`. A link counts, even when it leads nowhere.
+fn exists(path: &str) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(Error::path("lstat", Path::new(path), &e)),
     }
 }

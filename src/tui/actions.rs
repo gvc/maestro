@@ -195,7 +195,8 @@ impl Model {
     }
 
     /// Starts a PR check for each launched task that is due (see [`PrState::due`]), or whose merge
-    /// returned. A task whose check or merge is running is skipped, and so is a done task.
+    /// returned. A task whose check or merge is running is skipped, and so are a done task and a
+    /// temp task, which has no branch.
     pub(crate) fn check_prs(&mut self) -> Vec<Cmd> {
         let Some(launcher) = self.launcher.clone() else {
             return Vec::new();
@@ -205,7 +206,11 @@ impl Model {
         for (k, rec) in &self.launches {
             let done = self.task(k).is_some_and(|t| t.status == Status::Done);
             let merge = self.merging.get(k);
-            if done || self.pr_checking.contains(k) || merge == Some(&Merge::Running) {
+            if done
+                || rec.is_temp()
+                || self.pr_checking.contains(k)
+                || merge == Some(&Merge::Running)
+            {
                 continue;
             }
             let agent = self.agents.get(k);

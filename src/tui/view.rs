@@ -229,8 +229,13 @@ impl Model {
                 lines.push(Line::from_iter(label.into_iter().chain([placeholder])));
                 continue;
             }
+            let text_style = if form.fixed == Some(i) {
+                th.muted
+            } else {
+                th.text
+            };
             for (j, text) in shown.into_iter().enumerate() {
-                let text = span(text, th.text);
+                let text = span(text, text_style);
                 lines.push(if j == 0 {
                     Line::from_iter(label.clone().into_iter().chain([text]))
                 } else {
@@ -732,7 +737,8 @@ impl Model {
 
     /// Shows where the task's work is: not launched, its branch, its pull request with number,
     /// state and URL, that the diff loads, what is left of a stopped agent's worktree, or, for a
-    /// done task, how its cleanup goes.
+    /// done task, how its cleanup goes. A temp task shows its folder in place of the branch, and
+    /// has no pull request.
     fn work_line(&self, t: &Task) -> Line<'static> {
         let th = &self.theme;
         let k = key_of(t);
@@ -740,7 +746,11 @@ impl Model {
             return Line::from(span("Not launched", th.muted));
         };
         let sep = span(" · ", th.muted);
-        let branch = span(clean(&rec.branch), th.muted);
+        let branch = if rec.is_temp() {
+            span(clean(&self.store.tilde(&rec.worktree)), th.muted)
+        } else {
+            span(clean(&rec.branch), th.muted)
+        };
         let failed =
             |text: String| Line::from(vec![branch.clone(), sep.clone(), span(text, th.danger)]);
         if t.status == Status::Done {
@@ -774,8 +784,11 @@ impl Model {
         }
         if let Some(check) = self.stopped(&k) {
             if check.worktree_missing {
-                let text = clean(&format!("worktree missing: {}", rec.worktree));
+                let text = clean(&format!("{} missing: {}", rec.place(), rec.worktree));
                 return Line::from(span(text, th.danger));
+            }
+            if rec.is_temp() {
+                return Line::from(branch);
             }
             let mut spans = vec![branch, sep.clone(), th.changes_text(check.changes)];
             if let Some(pr) = state

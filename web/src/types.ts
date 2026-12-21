@@ -46,6 +46,8 @@ export interface Project {
   archived: boolean;
   /** New tasks are GitHub issues. */
   issues: boolean;
+  /** The built-in project, whose tasks run in empty folders. Its repo cannot change. */
+  builtIn: boolean;
   /** How many tasks have each status. */
   counts: Partial<Record<string, number>>;
 }
@@ -91,6 +93,8 @@ export interface Comment {
 export interface Launch {
   /** The CLI that the agent runs. */
   agentCli: AgentCli;
+  /** A task of the built-in project: its worktree is a folder without git, with no branch or PR. */
+  temp: boolean;
   branch: string;
   worktree: string;
   agentError: string | null;
