@@ -1,0 +1,2 @@
+- This task is the GitHub issue https://github.com/gvc/maestro/issues/57. Put "Fixes #57" in the description of the pull request, so that its merge closes the issue.
+- Your comments on the task are comments on that issue, and other people read them. Write them for teammates: name neither maestro nor its commands.

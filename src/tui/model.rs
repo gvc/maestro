@@ -163,9 +163,9 @@ impl ListLine<'_> {
 pub struct Model {
     pub(crate) store: Store,
     pub(crate) config: Vec<Project>,
-    /// The projects as the last read of `config.yml` had them. The TUI starts with those of the
-    /// first read, so only a later one can change them.
-    config_read: Option<Config>,
+    /// The projects and the plugin settings as the last read of `config.yml` had them. The TUI
+    /// starts with those of the first read, so only a later one can change them.
+    pub(super) config_read: Option<Config>,
     pub(crate) interval: Duration,
     pub(crate) editor: String,
     pub(crate) launcher: Option<Arc<dyn Launcher>>,
@@ -532,8 +532,9 @@ impl Model {
             (None, config) => self.config_read = Some(config.unwrap_or_default()),
             // An open form names its project by its place in the config, so a change waits for it.
             (Some(last), Some(config)) if *last != config && !self.form.open() => {
-                self.set_config(config.projects.clone());
+                let projects = config.projects.clone();
                 self.config_read = Some(config);
+                self.set_config(projects);
             }
             _ => {}
         }

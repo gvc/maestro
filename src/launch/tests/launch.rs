@@ -11,8 +11,8 @@ use crate::launch::git::{branch_key, same_path};
 use crate::launch::name::MAX_TAB_TITLE;
 use crate::launch::{branch_name, tab_label};
 use crate::plugin::Plugins;
-use crate::store::{self, Launch, RexPane};
-use crate::testkit::Gh;
+use crate::store::{self, Backend, Launch, RexPane, Task};
+use crate::testkit::{self, Gh};
 
 /// Reports whether `s` is a version 4 UUID in lower case.
 fn is_uuid_v4(s: &str) -> bool {
@@ -779,8 +779,10 @@ Work rules:
     );
 }
 
+/// The prompt names the author of each comment that is not the user's. The rules of an issue come
+/// from the GitHub plugin, after the prompt.
 #[test]
-fn the_prompt_of_an_issue_says_who_reads_and_writes_there() {
+fn the_prompt_names_who_wrote_each_comment() {
     let data = b"---\ntitle: Sort the list\nstatus: todo\n---\n\n## Comments\n\n\
                  ### 2026-12-08T10:00:00-03:00\n\nAsk ana.\n\n\
                  ### 2026-12-08T11:00:00-03:00\n\nBy date.\n";
@@ -793,19 +795,32 @@ fn the_prompt_of_an_issue_says_who_reads_and_writes_there() {
     );
     assert!(plain.contains("\n2026-12-08T10:00:00-03:00:\nAsk ana.\n"));
 
-    let url = "https://github.com/gvc/maestro/issues/57";
-    let mut rules = |in_repo| {
-        task.issue = Some(store::IssueRef {
+    let issue = task_with_issue(&task, true);
+    assert_eq!(prompt(&issue, "b", "/bin/maestro"), plain);
+}
+
+/// Returns `task` as issue #57, in the project's repository or in another one.
+fn task_with_issue(task: &Task, in_repo: bool) -> Task {
+    Task {
+        issue: Some(store::IssueRef {
             number: 57,
-            url: url.into(),
+            url: "https://github.com/gvc/maestro/issues/57".into(),
             mine: true,
             in_repo,
-        });
-        let got = prompt(&task, "b", "/bin/maestro");
-        got.strip_prefix(&plain)
-            .expect("only adds rules")
-            .to_owned()
-    };
+        }),
+        ..task.clone()
+    }
+}
+
+/// The rules of the GitHub plugin are those that maestro had before plugins, byte for byte.
+#[test]
+fn the_github_plugin_says_who_reads_and_writes_on_an_issue() {
+    let data = b"---\ntitle: Sort the list\nstatus: todo\n---\n";
+    let task = store::parse("MAE-57", data).unwrap();
+    let plugins = Plugins::builtin();
+    let github = plugins.backend(Backend::Github).unwrap();
+    let rules = |in_repo| github.rules(&task_with_issue(&task, in_repo), "/bin/maestro");
+    let url = "https://github.com/gvc/maestro/issues/57";
     let readers = "- Your comments on the task are comments on that issue, and other people read \
                    them. Write them for teammates: name neither maestro nor its commands.\n";
     assert_eq!(
@@ -822,4 +837,49 @@ fn the_prompt_of_an_issue_says_who_reads_and_writes_there() {
              it in commits or in the pull request.\n{readers}"
         )
     );
+    assert_eq!(
+        github.rules(&task, "/bin/maestro"),
+        "",
+        "a task file gets none"
+    );
+}
+
+/// The agent of an issue gets the rules of the GitHub plugin right after the work rules: the
+/// built-in ones, or those of the user's plugin when there is one.
+#[test]
+fn the_prompt_of_an_issue_ends_with_the_rules_of_the_github_plugin() {
+    let mut e = Env::new();
+    let hub = testkit::github::Github::new(&["gvc/maestro"]);
+    e.project.backend = Backend::Github;
+    e.project.issues_repo = "gvc/maestro".into();
+    e.store.gh = hub.client();
+    e.store.open_backends(&store::Config {
+        projects: vec![e.project.clone()],
+        ..store::Config::default()
+    });
+    e.launcher.store = e.store.clone();
+    let launch = |title: &str| {
+        let task = e.task(title, "", Status::Todo);
+        let rec = e.launcher.launch(CTX, &e.project, &task.id).unwrap();
+        let runs = e.claude.runs();
+        let got = runs.last().unwrap().args.last().unwrap().clone();
+        let plain = prompt(&task, &rec.branch, MAESTRO_BIN);
+        let rules = got.strip_prefix(&plain).expect("rules after the prompt");
+        (task, rules.to_owned())
+    };
+
+    let (task, rules) = launch("Sort the list");
+    let plugins = Plugins::builtin();
+    let github = plugins.backend(Backend::Github).unwrap();
+    assert_eq!(rules, github.rules(&task, MAESTRO_BIN));
+    assert!(rules.contains("It is in another repository"), "{rules}");
+
+    let dir = e.store.home.join("plugins/github");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("plugin.yml"), "kind: backend\n").unwrap();
+    let mine = "- Issue {{number}} at {{url}}.{{^in_repo}} Elsewhere.{{/in_repo}}\n";
+    fs::write(dir.join("rules.md"), mine).unwrap();
+    let (task, rules) = launch("Group the list");
+    let url = task.issue.unwrap().url;
+    assert_eq!(rules, format!("- Issue 2 at {url}. Elsewhere.\n"));
 }

@@ -1,0 +1,4 @@
+# The GitHub issues back-end: a project with backend: github in config.yml keeps its new tasks in
+# GitHub issues. Its code is compiled into maestro. rules.md holds the work rules that the agent of
+# an issue gets after the others.
+kind: backend

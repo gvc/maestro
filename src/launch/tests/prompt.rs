@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::launch::{PROMPTS_DIR, write_missing_prompts};
-use crate::store::IssueRef;
 
 fn write(home: &Path, name: &str, text: &str) {
     let dir = home.join(PROMPTS_DIR);
@@ -54,29 +53,6 @@ fn a_bad_prompt_stops_the_launch_before_it_changes_anything() {
 }
 
 #[test]
-fn an_issue_gets_the_rules_of_the_user_for_its_repository() {
-    let e = Env::new();
-    write(&e.store.home, "task.md", "{{task}}");
-    write(&e.store.home, "issue.md", "Close #{{number}} at {{url}}.");
-    write(&e.store.home, "issue-other-repo.md", "\n");
-    let mut task = e.task("Sort", "", Status::Todo);
-    let prompts = Prompts::load(&e.store.home).unwrap();
-    let mut text = |in_repo| {
-        task.issue = Some(IssueRef {
-            number: 57,
-            url: "https://github.com/o/r/issues/57".into(),
-            mine: true,
-            in_repo,
-        });
-        prompts.task(&task, "b", MAESTRO_BIN)
-    };
-    let plain = "Work on task MAE-1 of the project maestro: Sort\n";
-    let rules = "Close #57 at https://github.com/o/r/issues/57.\n";
-    assert_eq!(text(true), format!("{plain}{rules}"));
-    assert_eq!(text(false), plain);
-}
-
-#[test]
 fn missing_prompts_are_written_and_edited_ones_stay() {
     let home = tempfile::tempdir().unwrap();
     write(home.path(), "task.md", "Mine: {{task}}\n");
@@ -90,10 +66,7 @@ fn missing_prompts_are_written_and_edited_ones_stay() {
         .map(|f| f.unwrap().file_name().into_string().unwrap())
         .collect();
     names.sort();
-    assert_eq!(
-        names,
-        ["issue-other-repo.md", "issue.md", "task.md", "temp.md"]
-    );
+    assert_eq!(names, ["task.md", "temp.md"]);
     // The files that maestro writes load.
     Prompts::load(home.path()).unwrap();
 }

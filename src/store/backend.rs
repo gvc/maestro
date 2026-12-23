@@ -12,17 +12,47 @@ use super::task::split_id;
 use super::{AgentCli, ChecklistItem, Config, Project, ProjectEdit, Status, Task};
 use crate::error::{Error, Result};
 
-/// Where the tasks of a project live: the `backend` key of its entry in `config.yml`.
+/// Where the tasks of a project live: the `backend` key of its entry in `config.yml`. The code of
+/// every back-end is compiled into maestro. One in [`Backend::PLUGINS`] is also a plugin, with the
+/// name that `backend` gives it, which `plugins:` in `config.yml` can turn off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Backend {
-    /// One Markdown file per task, under the maestro home.
+    /// One Markdown file per task, under the maestro home. It is maestro's own, and always on.
     #[default]
     Files,
     /// New tasks are GitHub issues. The project keeps the task files that it has.
     Github,
     /// New tasks are Todoist tasks. The project keeps the task files that it has.
     Todoist,
+}
+
+impl Backend {
+    /// The back-ends that are plugins.
+    pub const PLUGINS: [Backend; 1] = [Backend::Github];
+
+    /// The value of `backend` that names it, which is the name of its plugin, if it is one.
+    pub fn name(self) -> &'static str {
+        match self {
+            Backend::Files => "files",
+            Backend::Github => "github",
+            Backend::Todoist => "todoist",
+        }
+    }
+
+    /// Returns the back-end whose plugin is named `name`.
+    pub fn of_plugin(name: &str) -> Option<Backend> {
+        Backend::PLUGINS.into_iter().find(|b| b.name() == name)
+    }
+
+    /// Where it keeps tasks, for messages: "no other project keeps its tasks in GitHub issues".
+    pub fn place(self) -> &'static str {
+        match self {
+            Backend::Files => "files",
+            Backend::Github => "GitHub issues",
+            Backend::Todoist => "Todoist",
+        }
+    }
 }
 
 /// Holds the tasks of projects. One back-end may hold several projects, and every method names the

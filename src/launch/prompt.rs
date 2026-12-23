@@ -1,10 +1,11 @@
-//! The first prompt of a task's agent. Its text is in four files, in `prompts/` of the maestro
+//! The first prompt of a task's agent. Its text is in two files, in `prompts/` of the maestro
 //! home, where the user can edit them:
 //!
 //! - `task.md`: the prompt of a task;
-//! - `temp.md`: the prompt of a task of the built-in project;
-//! - `issue.md`: what `task.md` gets at its end for a GitHub issue in the project's repository;
-//! - `issue-other-repo.md`: the same for an issue in another repository.
+//! - `temp.md`: the prompt of a task of the built-in project.
+//!
+//! The plugin of the task's back-end adds work rules of its own (see
+//! [`BackendPlugin::rules`](crate::plugin::BackendPlugin::rules)).
 //!
 //! The defaults are compiled in from `prompts/` of the repository. maestro writes them to the
 //! home when it starts, and never over a file that is there.
@@ -28,36 +29,18 @@ struct File {
     default: &'static str,
     /// The placeholders that it may have.
     known: &'static [&'static str],
-    /// Whether it must have `{{task}}`: without it the agent does not learn its task.
-    needs_task: bool,
 }
 
 const TASK: File = File {
     name: "task.md",
     default: include_str!("../../prompts/task.md"),
     known: &["task", "maestro", "id", "branch"],
-    needs_task: true,
 };
 
 const TEMP: File = File {
     name: "temp.md",
     default: include_str!("../../prompts/temp.md"),
     known: &["task", "maestro", "id", "folder"],
-    needs_task: true,
-};
-
-const ISSUE: File = File {
-    name: "issue.md",
-    default: include_str!("../../prompts/issue.md"),
-    known: &["maestro", "id", "url", "number"],
-    needs_task: false,
-};
-
-const ISSUE_OTHER_REPO: File = File {
-    name: "issue-other-repo.md",
-    default: include_str!("../../prompts/issue-other-repo.md"),
-    known: ISSUE.known,
-    needs_task: false,
 };
 
 impl File {
@@ -71,8 +54,8 @@ impl File {
         };
         let bad = |why: String| Error::other(format!("{}: {why}", path.display()));
         let blank: Vec<(&str, &str)> = self.known.iter().map(|name| (*name, "")).collect();
-        template::fill(&text, &blank).map_err(bad)?;
-        if self.needs_task && !text.contains("{{task}}") {
+        template::fill(&text, &blank, &[]).map_err(bad)?;
+        if !text.contains("{{task}}") {
             return Err(bad("no {{task}}: the agent would not get its task".into()));
         }
         Ok(text)
@@ -85,7 +68,7 @@ pub fn write_missing_prompts(home: &Path) -> Result<Vec<(PathBuf, bool)>> {
     let dir = home.join(PROMPTS_DIR);
     fs::create_dir_all(&dir).map_err(|e| Error::path("mkdir", &dir, &e))?;
     let mut files = Vec::new();
-    for file in [TASK, TEMP, ISSUE, ISSUE_OTHER_REPO] {
+    for file in [TASK, TEMP] {
         let path = dir.join(file.name);
         if fs::symlink_metadata(&path).is_ok() {
             files.push((path, false));
@@ -110,52 +93,31 @@ pub fn write_missing_prompts(home: &Path) -> Result<Vec<(PathBuf, bool)>> {
 pub struct Prompts {
     task: String,
     temp: String,
-    issue: String,
-    issue_other_repo: String,
 }
 
 impl Prompts {
     /// Reads the prompts from the maestro home `home`. A missing file gives its default. An unknown
-    /// placeholder is an error, and so is a `task.md` or `temp.md` without `{{task}}`.
+    /// placeholder is an error, and so is a file without `{{task}}`: its agent would not learn its
+    /// task.
     pub fn load(home: &Path) -> Result<Prompts> {
         Ok(Prompts {
             task: TASK.read(home)?,
             temp: TEMP.read(home)?,
-            issue: ISSUE.read(home)?,
-            issue_other_repo: ISSUE_OTHER_REPO.read(home)?,
         })
     }
 
     /// Returns the first prompt of a task's agent. `maestro` is the absolute path of the maestro
     /// binary, which the agent runs to write back to the task.
     pub fn task(&self, t: &Task, branch: &str, maestro: &str) -> String {
-        let cli = shell_word(maestro);
-        let mut b = render(
+        render(
             &self.task,
             &[
                 ("task", &task_text(t)),
-                ("maestro", &cli),
+                ("maestro", &shell_word(maestro)),
                 ("id", &t.id),
                 ("branch", branch),
             ],
-        );
-        if let Some(issue) = &t.issue {
-            let text = if issue.in_repo {
-                &self.issue
-            } else {
-                &self.issue_other_repo
-            };
-            b.push_str(&render(
-                text,
-                &[
-                    ("maestro", &cli),
-                    ("id", &t.id),
-                    ("url", &issue.url),
-                    ("number", &issue.number.to_string()),
-                ],
-            ));
-        }
-        b
+        )
     }
 
     /// Returns the first prompt of the agent of a task of the built-in project, which works in the
@@ -180,7 +142,7 @@ fn render(text: &str, values: &[(&str, &str)]) -> String {
         return String::new();
     }
     // The placeholders were checked when the file was read.
-    let mut b = template::fill(text, values).unwrap_or_default();
+    let mut b = template::fill(text, values, &[]).unwrap_or_default();
     b.push('\n');
     b
 }

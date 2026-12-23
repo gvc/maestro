@@ -1,5 +1,7 @@
 //! Tasks that are GitHub issues, beside tasks in files.
 
+use std::fs;
+
 use super::moves::err_line;
 use super::*;
 use crate::store::{Backend, DELETED_DIR, Launch};
@@ -217,4 +219,40 @@ fn a_task_moves_only_to_a_project_of_its_kind() {
     press_run(&mut m, "enter");
     assert_eq!(err_line(&m), "");
     assert!(selected_line(&m).contains("QUI-1"), "{}", selected_line(&m));
+}
+
+/// `plugins:` in `config.yml` turns the GitHub plugin off and on again, with no restart.
+#[test]
+fn the_issues_go_while_the_github_plugin_is_off() {
+    let (dir, _hub, s, cfg) = issue_fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    let write_config = |plugins: &str| {
+        let config = format!(
+            "projects:\n  maestro:\n    repo: /r/maestro\n    prefix: MAE\n    backend: github\n    \
+             issues_repo: {REPO}\n  quiet:\n    repo: /r/quiet\n    prefix: QUI\n  workbench:\n    \
+             repo: /r/workbench\n    prefix: WOR\n{plugins}"
+        );
+        fs::write(dir.path().join("config.yml"), config).unwrap();
+    };
+    let shown = |m: &Model| rows(m).iter().any(|r| r.contains("MAE-1G"));
+    assert!(shown(&m));
+
+    write_config("plugins:\n  github:\n    enabled: false\n");
+    // The first read takes the config, and the next one lists with it.
+    refresh(&mut m);
+    refresh(&mut m);
+    assert!(!shown(&m));
+    assert!(
+        rows(&m).iter().any(|r| r.contains("MAE-1 ")),
+        "the files stay"
+    );
+    let err = err_line(&m);
+    let why = "error: project maestro keeps its tasks in GitHub issues, and plugin github is";
+    assert!(err.starts_with(why), "{err}");
+
+    write_config("");
+    refresh(&mut m);
+    refresh(&mut m);
+    assert!(shown(&m));
+    assert_eq!(err_line(&m), "");
 }

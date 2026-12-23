@@ -22,9 +22,9 @@ pub use recover::Check;
 use crate::agents::{BIN_ENV, TASK_ENV};
 use crate::error::{Error, Result, quote};
 use crate::exec::{self, Deadline};
-use crate::plugin::Plugin;
+use crate::plugin::{Plugin, Plugins};
 use crate::rex;
-use crate::store::{self, AgentCli, Clock, Launch, PrPane, Project, RexPane, Status, Store};
+use crate::store::{self, AgentCli, Clock, Launch, PrPane, Project, RexPane, Status, Store, Task};
 use crate::{claude, codex, gh, opencode};
 
 /// Launches tasks, focuses the tabs of launched tasks, shows and merges their pull requests, and
@@ -134,6 +134,18 @@ impl Launcher {
         self.start(deadline, p, id, Some(plugin))
     }
 
+    /// The work rules of the plugin of `p`'s back-end for task `t`, read now, so that a change of
+    /// the user's plugin needs no restart. A task in a file gets none.
+    fn backend_rules(&self, p: &Project, t: &Task) -> String {
+        if t.issue.is_none() {
+            return String::new();
+        }
+        let settings = self.store.config().map(|c| c.plugins).unwrap_or_default();
+        let plugins = Plugins::load(Some(&self.store.home), &settings);
+        let plugin = plugins.backend(p.backend);
+        plugin.map_or_else(String::new, |b| b.rules(t, &self.maestro))
+    }
+
     fn start(
         &self,
         deadline: Deadline,
@@ -181,7 +193,8 @@ impl Launcher {
             let path = worktree_path(&p.repo, id);
             let base = branch_name(&self.user, &t.title);
             let branch = self.ensure_worktree(deadline, &p.repo, &path, id, &base)?;
-            let text = prompts.task(&t, &branch, &self.maestro);
+            let mut text = prompts.task(&t, &branch, &self.maestro);
+            text.push_str(&self.backend_rules(p, &t));
             (path, branch, text)
         };
         if let Some(plugin) = plugin {

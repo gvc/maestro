@@ -1,2 +1,0 @@
-- This task is the GitHub issue {{url}}. It is in another repository, so do not name it in commits or in the pull request.
-- Your comments on the task are comments on that issue, and other people read them. Write them for teammates: name neither maestro nor its commands.

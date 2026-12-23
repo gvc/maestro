@@ -1,2 +1,0 @@
-- This task is the GitHub issue {{url}}. Put "Fixes #{{number}}" in the description of the pull request, so that its merge closes the issue.
-- Your comments on the task are comments on that issue, and other people read them. Write them for teammates: name neither maestro nor its commands.

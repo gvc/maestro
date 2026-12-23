@@ -111,8 +111,8 @@ fn test_comment_from_args() {
 fn setup_writes_the_missing_prompts_and_keeps_the_others() {
     let e = new_env();
     let prompts = Path::new(&e.home).join("prompts");
-    let names = ["task.md", "temp.md", "issue.md", "issue-other-repo.md"];
-    let lines = |what: [&str; 4]| -> String {
+    let names = ["task.md", "temp.md"];
+    let lines = |what: [&str; 2]| -> String {
         let lines = what.iter().zip(names);
         lines
             .map(|(what, name)| format!("{what} {}\n", prompts.join(name).display()))
@@ -120,13 +120,13 @@ fn setup_writes_the_missing_prompts_and_keeps_the_others() {
     };
     assert_eq!(
         e.run("", &["setup"]),
-        (0, lines(["wrote"; 4]), String::new())
+        (0, lines(["wrote"; 2]), String::new())
     );
 
     // A second run restores a deleted file and leaves an edited one alone.
     fs::write(prompts.join("task.md"), "Mine: {{task}}\n").unwrap();
     fs::remove_file(prompts.join("temp.md")).unwrap();
-    let want = lines(["kept", "wrote", "kept", "kept"]);
+    let want = lines(["kept", "wrote"]);
     assert_eq!(e.run("", &["setup"]), (0, want, String::new()));
     let task = fs::read_to_string(prompts.join("task.md")).unwrap();
     assert_eq!(task, "Mine: {{task}}\n");
