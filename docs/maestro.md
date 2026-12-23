@@ -365,6 +365,9 @@ but each one in an empty folder of its own, with no git repository, branch or pu
 | `c` | anywhere | turn the cyber look on or off (see Cyber look) |
 | `q`, `ctrl+c` | anywhere | quit |
 
+When the selected task is marked done, goes to sleep or is deleted, the cursor does not follow it. It
+goes to the task below, or to the one above when there is none below.
+
 The hints row lists only the keys that apply to the selected task or project. When the row is too
 narrow, `↑↓ select` drops out first, then `q quit`, then `D delete`, then `/ project`, then
 `o github`. At 80 columns a todo task's row has neither `↑↓ select` nor `q quit`, and with both `g`

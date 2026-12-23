@@ -140,6 +140,21 @@ fn shift_d_asks_and_then_deletes_the_task() {
 }
 
 #[test]
+fn a_delete_leaves_the_cursor_in_place() {
+    let (_dir, s, cfg) = fixture();
+    let mut m = open(&s, &cfg, 80, 24);
+    press(&mut m, &["down", "D"]); // MAE-1
+    press_run(&mut m, "y");
+    assert!(selected_line(&m).contains("WOR-1 "), "the task below");
+    press(&mut m, &["D"]);
+    press_run(&mut m, "y");
+    assert!(
+        selected_line(&m).contains("MAE-2 "),
+        "none below: the one above"
+    );
+}
+
+#[test]
 fn shift_d_refuses_a_task_that_somebody_works_on() {
     let (_dir, _hub, s, cfg) = issue_fixture();
     s.create_launch(&Launch {

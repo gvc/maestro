@@ -48,17 +48,19 @@ fn test_s_puts_a_ready_agent_to_sleep_and_enter_wakes_it() {
     p.press("s");
     assert_eq!(f.calls().slept, ["maestro/MAE-2"]);
     assert_eq!(err_line(&p.m), "");
-    // It stays selected, in a group of its own between In progress and Todo.
+    // It moves to a group of its own between In progress and Todo. The cursor stays, on the task
+    // that was below it.
     assert_eq!(
         list(&p.m)[..5],
         [
             "◐ In progress 1",
-            "  MAE-5                 Keep going",
+            "› MAE-5                 Keep going",
             "☾ Sleeping 1",
-            "› MAE-2    ☾ sleeping   Fix the login redirect",
+            "  MAE-2    ☾ sleeping   Fix the login redirect",
             "○ Todo 2",
         ]
     );
+    p.select("MAE-2");
     assert_eq!(
         detail(&p.m)[1],
         "MAE-2 · ◐ in progress · maestro · ☾ sleeping"
@@ -85,6 +87,41 @@ fn test_s_puts_a_ready_agent_to_sleep_and_enter_wakes_it() {
 }
 
 #[test]
+fn test_sleep_leaves_the_cursor_in_place() {
+    // From the last row, the cursor goes up.
+    let (_dir, f) = new_pr_fixture();
+    set_agent(&f.store, "MAE-2", "ready");
+    create(&f.store, &maestro(), "Keep going", Status::InProgress); // MAE-5
+    record(&f.store, "MAE-5", 5, Cleanup::default());
+    set_agent(&f.store, "MAE-5", "ready");
+    for id in ["MAE-1", "WOR-1"] {
+        f.store.set_status(id, Status::Backlog).unwrap();
+    }
+    let mut p = open_pr(&f);
+    p.select("MAE-5");
+    p.press("s");
+    assert!(selected_line(&p.m).contains("MAE-2 "));
+
+    // The user moved on before the agent slept: the cursor stays where they put it.
+    let (_dir, f, mut p) = with_agent("ready");
+    let cmds = p.m.update(key("s"));
+    press(&mut p.m, &["down", "down"]);
+    run(&mut p.m, cmds, false);
+    assert_eq!(f.calls().slept, ["maestro/MAE-2"]);
+    assert!(selected_line(&p.m).contains("WOR-1 "));
+
+    // With no other task, it stays on the one that sleeps.
+    let (_dir, f) = new_pr_fixture();
+    set_agent(&f.store, "MAE-2", "ready");
+    for id in ["MAE-1", "WOR-1"] {
+        f.store.set_status(id, Status::Backlog).unwrap();
+    }
+    let mut p = open_pr(&f);
+    p.press("s");
+    assert!(selected_line(&p.m).contains("MAE-2    ☾ sleeping"));
+}
+
+#[test]
 fn test_s_asks_before_it_stops_an_agent_that_is_not_ready() {
     for state in ["working", "waiting"] {
         let (_dir, f, mut p) = with_agent(state);
@@ -101,6 +138,7 @@ fn test_s_asks_before_it_stops_an_agent_that_is_not_ready() {
         p.press("s");
         p.press("y");
         assert_eq!(f.calls().slept, ["maestro/MAE-2"], "{state}");
+        p.select("MAE-2");
         assert!(selected_line(&p.m).contains("☾ sleeping"), "{state}");
     }
 
@@ -129,6 +167,7 @@ fn test_s_on_a_stopped_agent_moves_it_to_sleeping() {
     );
     p.press("s");
     assert_eq!(f.calls().slept, ["maestro/MAE-2"]);
+    p.select("MAE-2");
     assert!(selected_line(&p.m).contains("☾ sleeping"));
     assert_eq!(work_line(&p.m), "dev/mae-2-fix · 2 uncommitted files");
 }
@@ -192,6 +231,7 @@ fn test_a_failed_sleep_shows_its_error() {
 fn test_a_failed_wake_shows_its_error() {
     let (_dir, f, mut p) = with_agent("ready");
     p.press("s");
+    p.select("MAE-2");
     f.calls().resume_err = Some("rex window new: cannot connect to the server".into());
     p.press("enter");
     assert_eq!(
@@ -236,6 +276,7 @@ fn test_a_check_from_before_the_sleep_does_not_wake_the_task() {
     }
     p.advance(crate::watch::PR_INTERVAL);
     p.poll();
+    p.select("MAE-2");
     assert!(selected_line(&p.m).contains("☾ sleeping"));
     p.press("enter");
     assert_eq!(f.calls().resumed, ["maestro/MAE-2"]);
