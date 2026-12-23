@@ -813,14 +813,13 @@ checks and cleanup read the branch from the launch record.
 
 The default prompt carries the title, description, numbered checklist and comments, plus work rules:
 work on this branch, open a PR only when asked for new work and at most one, answer anything else
-without a PR as an HTML page, show pages for review with scena (a Claude artifact without scena),
-write them in scena's Swiss look unless told otherwise, open web pages with terminal-browser (the
-default browser without it), keep the task ID and maestro out of commits and the PR, run `maestro
-waiting` before ending a turn with a question for the user, tick items with `maestro check`, comment
-the PR link and a short summary with `maestro comment`, and then make the PR's page with `maestro
-review`. For an issue, the prompt also gives its link and the rules above (see Tasks in GitHub
-issues), and names the author of each comment that is not yours. A launch with the key of a plugin
-adds its rules: `g` the grilling rules and `J` the junji rules (see Plugins).
+without a PR as an HTML page, publish pages for review as Claude artifacts, keep the task ID and
+maestro out of commits and the PR, run `maestro waiting` before ending a turn with a question for
+the user, tick items with `maestro check`, comment the PR link and a short summary with `maestro
+comment`, and then make the PR's page with `maestro review`. For an issue, the prompt also gives its
+link and the rules above (see Tasks in GitHub issues), and names the author of each comment that is
+not yours. A launch with the key of a plugin adds its rules: `g` the grilling rules and `J` the
+junji rules (see Plugins).
 
 ### Prompts
 
@@ -1662,20 +1661,11 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   or docs change. Questions, reviews and investigations end without a PR, and `d` marks them done.
 - The agent writes such an answer as an HTML page outside the worktree: an untracked file there
   would block cleanup.
-- Pages, documents and other artifacts for review go to scena with `scena open <file>` when the
-  `scena` command is available. scena keeps its own copy of the page, so the review outlives the
-  file. Without scena, the agent publishes a Claude artifact. Markdown files meant for the repo
-  are committed, not reviewed this way.
-- Agents write their scena pages with the scena skill and `--taste index`, its Swiss grid with black
-  type and red accents. Without a taste the skill leaves the look to each agent. The prompt says
-  both "index" and "Swiss", because scena has no taste called `swiss`. A task that asks for another
-  taste or look gets that one. maestro writes the page of `maestro review` itself, so that page
-  keeps its own style sheet.
-- The agent opens web pages with `terminal-browser new-tab <url>` when the `terminal-browser`
-  command is available, so the page shows in a pane next to the agent. Without it, the agent uses
-  the default browser. With both commands, `scena open --no-browser --json <file>` prints the
-  review's `launcher_url`, and the agent opens that link with terminal-browser. `scena open` alone
-  would start the desktop browser.
+- Agents publish pages, documents and other artifacts for review as Claude artifacts. Markdown files
+  meant for the repo are committed, not reviewed this way.
+- The default prompt names no tool that you must install, such as scena or terminal-browser. If you
+  want agents to use one, add a rule to `task.md` and `temp.md`. `p` still uses both for the page of
+  a PR.
 - `p` opens the PR in maestro's tab because you review and merge from the task list. It used to
   switch to the agent's tab, and you had to find your way back for each PR.
 - The text above the diff is the comment that the agent writes when it opens the PR. The agent knows
