@@ -23,6 +23,7 @@ pub mod scena;
 pub mod store;
 #[cfg(test)]
 mod testkit;
+pub mod todoist;
 pub mod tui;
 pub mod usage;
 mod watch;

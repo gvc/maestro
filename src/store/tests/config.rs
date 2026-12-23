@@ -220,6 +220,38 @@ fn the_issues_repo_belongs_to_the_github_back_end() {
 }
 
 #[test]
+fn a_todoist_back_end_needs_a_project_of_its_own() {
+    let config = |keys: &str| {
+        let data = format!("projects:\n  a:\n    repo: /a\n{keys}");
+        parse(data.as_bytes(), "").map_err(|e| e.to_string())
+    };
+    let keys = "    backend: todoist\n    todoist_project: 6Jf8VQXxpwv56VQ7\n";
+    let cfg = config(keys).unwrap();
+    assert_eq!(cfg.projects[0].backend, Backend::Todoist);
+    assert_eq!(cfg.projects[0].todoist_project, "6Jf8VQXxpwv56VQ7");
+    for (keys, want) in [
+        (
+            "    backend: todoist\n",
+            r#"project "a": backend: todoist needs todoist_project: maestro login todoist lists the IDs"#,
+        ),
+        (
+            "    backend: todoist\n    todoist_project: Work stuff\n",
+            r#"project "a": todoist_project "Work stuff" is not a project ID"#,
+        ),
+        (
+            "    todoist_project: 6Jf8VQXxpwv56VQ7\n",
+            r#"project "a": todoist_project needs backend: todoist"#,
+        ),
+        (
+            &format!("{keys}  b:\n    repo: /b\n{keys}"),
+            r#"projects "a" and "b" share the todoist_project "6Jf8VQXxpwv56VQ7""#,
+        ),
+    ] {
+        assert_eq!(config(keys).unwrap_err(), want);
+    }
+}
+
+#[test]
 fn the_agent_of_a_project_is_claude_by_default() {
     let data = "projects:
   a: {repo: /a}
@@ -360,6 +392,7 @@ fn the_built_in_project_takes_no_repo_and_keeps_its_tasks_in_files() {
         ("repo", "~/code/scratch"),
         ("backend", "github"),
         ("issues_repo", "gvc/tasks"),
+        ("todoist_project", "6Jf8VQXxpwv56VQ7"),
     ] {
         let data = format!("projects:\n  temp:\n    {key}: {value}\n");
         let err = parse(data.as_bytes(), "/Users/u").unwrap_err().to_string();

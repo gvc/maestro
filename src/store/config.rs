@@ -147,6 +147,10 @@ pub struct Project {
     /// the project's own. Only the GitHub back-end reads it.
     #[serde(deserialize_with = "or_zero")]
     pub issues_repo: String,
+    /// The ID of the Todoist project whose tasks are the project's. Only the Todoist back-end reads
+    /// it, and needs it.
+    #[serde(deserialize_with = "or_zero")]
+    pub todoist_project: String,
 }
 
 /// Reads a value that may be null; null gives the type's zero value, as go-yaml does.
@@ -310,6 +314,7 @@ pub fn parse_config(data: &[u8], home: &Path, user_home: &str) -> Result<Config>
     };
     let mut cfg = Config::default();
     let mut prefixes: HashMap<String, String> = HashMap::new();
+    let mut todoist: HashMap<String, String> = HashMap::new();
     let mut projects = raw.projects.unwrap_or_default();
     // The built-in project is there without an entry, and checked as if it had one.
     projects.entry(TEMP_PROJECT.into()).or_insert(None);
@@ -351,6 +356,18 @@ pub fn parse_config(data: &[u8], home: &Path, user_home: &str) -> Result<Config>
                 )));
             }
         }
+        check_todoist(&name, &p)?;
+        if p.backend == Backend::Todoist
+            && let Some(other) = todoist.insert(p.todoist_project.clone(), name.clone())
+        {
+            // Each task would be two.
+            return Err(Error::other(format!(
+                "projects {} and {} share the todoist_project {}",
+                quote(&other),
+                quote(&name),
+                quote(&p.todoist_project)
+            )));
+        }
         p.repo = expand_home(&p.repo, user_home);
         p.claude_config_dir = expand_home(&p.claude_config_dir, user_home);
         if p.prefix.is_empty() {
@@ -381,6 +398,22 @@ pub fn parse_config(data: &[u8], home: &Path, user_home: &str) -> Result<Config>
     Ok(cfg)
 }
 
+/// Checks the key that links project `name` to Todoist.
+fn check_todoist(name: &str, p: &Project) -> Result<()> {
+    let id = &p.todoist_project;
+    let wrong = match (p.backend, id.as_str()) {
+        (Backend::Todoist, "") => {
+            "backend: todoist needs todoist_project: maestro login todoist lists the IDs".into()
+        }
+        (Backend::Todoist, _) if !id.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+            format!("todoist_project {} is not a project ID", quote(id))
+        }
+        (Backend::Todoist, _) | (_, "") => return Ok(()),
+        _ => "todoist_project needs backend: todoist".into(),
+    };
+    Err(Error::other(format!("project {}: {wrong}", quote(name))))
+}
+
 /// Refuses the keys that the entry of the built-in project cannot set: its tasks have no
 /// repository, and they are files.
 fn check_temp(p: &Project) -> Result<()> {
@@ -388,6 +421,7 @@ fn check_temp(p: &Project) -> Result<()> {
         ("repo", !p.repo.is_empty()),
         ("backend", p.backend != Backend::Files),
         ("issues_repo", !p.issues_repo.is_empty()),
+        ("todoist_project", !p.todoist_project.is_empty()),
     ];
     match set.iter().find(|(_, set)| *set) {
         Some((key, _)) => Err(Error::other(format!(

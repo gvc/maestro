@@ -371,6 +371,7 @@ projects:
         archived: true,
         backend: Backend::Files,
         issues_repo: String::new(),
+        todoist_project: String::new(),
     };
     assert_eq!(cfg.project("app"), Some(&changed));
     let names: Vec<&str> = cfg.projects.iter().map(|p| p.name.as_str()).collect();

@@ -26,6 +26,7 @@ export function aTask(id: string, change: Partial<Omit<Task, 'can'>> & { can?: P
     checklist: [],
     comments: [],
     issue: null,
+    link: null,
     kept: false,
     agentCli: null,
     agent: null,
@@ -69,7 +70,7 @@ export function page(tasks: Task[], look: Look = 'plain'): Page {
     model: '',
     keepDoneDays: 0,
     archived: false,
-    issues: false,
+    backend: 'files' as const,
     builtIn: false,
     counts: {},
   });

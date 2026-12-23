@@ -763,3 +763,44 @@ fn web_takes_only_a_port() {
         );
     }
 }
+
+#[test]
+fn a_login_needs_a_known_service_and_a_token() {
+    let e = new_env();
+    for args in [
+        &["login"][..],
+        &["login", "paper"],
+        &["login", "todoist", "x"],
+    ] {
+        let (code, _, err_out) = e.run("", args);
+        assert_eq!(code, 2, "{args:?}");
+        assert!(
+            err_out.contains("login needs a service: todoist"),
+            "{err_out}"
+        );
+    }
+    // Neither reaches Todoist.
+    for token in ["", "two words"] {
+        let (code, out, err_out) = e.run(token, &["login", "todoist"]);
+        assert_eq!((code, out.as_str()), (1, ""));
+        assert_eq!(err_out, "maestro: this is not a Todoist API token\n");
+    }
+    assert!(!Path::new(&e.home).join("todoist-token").exists());
+}
+
+#[test]
+fn a_login_prints_the_projects() {
+    let hub = testkit::todoist::Todoist::new(&["P1"]);
+    let e = new_env();
+    let mut store = e.store.clone();
+    store.todoist.path = hub.client().path;
+    let mut out = Vec::new();
+    let token = format!("{}\n", testkit::todoist::TOKEN);
+    login_todoist(&store, Cursor::new(token), &mut out).unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "Logged in to Todoist as Guila.\n\nThe todoist_project of each of your projects:\n  P1  Project P1\n"
+    );
+    let kept = fs::read_to_string(Path::new(&e.home).join("todoist-token")).unwrap();
+    assert_eq!(kept, testkit::todoist::TOKEN);
+}

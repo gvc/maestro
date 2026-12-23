@@ -18,7 +18,8 @@ fn workbench_project() -> Project {
 }
 
 /// Runs `test` on a store with task files, then on one whose two projects share a back-end in
-/// memory, then on one whose two projects have issues on GitHub.
+/// memory, then on one whose two projects have issues on GitHub, then on one
+/// whose two projects have tasks in Todoist.
 fn on_each_task_backend(test: impl Fn(&Store)) {
     let (_home, files) = new_test_store();
     test(&files);
@@ -36,6 +37,11 @@ fn on_each_task_backend(test: impl Fn(&Store)) {
     test(&github);
     let written = github.home.join(PROJECTS_DIR).exists();
     assert!(!written, "issues went to files");
+
+    let (_home, _hub, todoist) = todoist_store();
+    test(&todoist);
+    let written = todoist.home.join(PROJECTS_DIR).exists();
+    assert!(!written, "Todoist tasks went to files");
 }
 
 fn new_task(s: &Store, title: &str) -> Task {

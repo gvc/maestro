@@ -3,7 +3,7 @@
 //! not succeed.
 
 use std::env;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -48,7 +48,16 @@ impl Deadline {
 /// Runs `cmd` with no input and returns what it printed and how it ended. At `deadline` the
 /// program is killed. The error is Go's text for a command that did not run.
 pub(crate) fn output(cmd: &mut Command, deadline: Deadline) -> Result<Output> {
-    run(cmd, deadline, None)
+    run(cmd, deadline, None, None)
+}
+
+/// Runs `cmd` as [`output`] does, with `input` as its stdin.
+pub(crate) fn output_with_input(
+    cmd: &mut Command,
+    deadline: Deadline,
+    input: Vec<u8>,
+) -> Result<Output> {
+    run(cmd, deadline, None, Some(input))
 }
 
 /// Runs `cmd` as [`output`] does, but stops waiting for its output `delay` after it ended, as
@@ -58,17 +67,34 @@ pub(crate) fn output_with_wait_delay(
     deadline: Deadline,
     delay: Duration,
 ) -> Result<Output> {
-    run(cmd, deadline, Some(delay))
+    run(cmd, deadline, Some(delay), None)
 }
 
-fn run(cmd: &mut Command, deadline: Deadline, delay: Option<Duration>) -> Result<Output> {
+fn run(
+    cmd: &mut Command,
+    deadline: Deadline,
+    delay: Option<Duration>,
+    input: Option<Vec<u8>>,
+) -> Result<Output> {
     if deadline.passed() {
         return Err(Error::other("context deadline exceeded"));
     }
-    cmd.stdin(Stdio::null())
+    let stdin = if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    };
+    cmd.stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| start_error(cmd, &e))?;
+    if let (Some(input), Some(mut pipe)) = (input, child.stdin.take()) {
+        // On a thread: the program may print before it has read everything. One that ends early
+        // closes the pipe, and its exit status says why.
+        thread::spawn(move || {
+            let _ = pipe.write_all(&input);
+        });
+    }
     let failed = |e: io::Error| Error::other(error::reason(&e));
     if deadline.0.is_none() && delay.is_none() {
         return child.wait_with_output().map_err(failed);

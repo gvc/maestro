@@ -242,10 +242,11 @@ impl<'a> Facts<'a> {
             return Ok(());
         }
         let others = |p: &Project| p.name != self.task.project && !p.archived;
-        Err(match &self.task.issue {
+        Err(match backend_of(self.task) {
             _ if !config.iter().any(others) => "no other project in config.yml: N adds one".into(),
-            Some(_) => "no other project keeps its tasks in GitHub issues".into(),
-            None => "no other project keeps its tasks in files".into(),
+            Backend::Github => "no other project keeps its tasks in GitHub issues".into(),
+            Backend::Todoist => "no other project keeps its tasks in Todoist".into(),
+            Backend::Files => "no other project keeps its tasks in files".into(),
         })
     }
 
@@ -282,10 +283,20 @@ pub(crate) fn change_status(t: &Task, from: &Status, to: &Status) -> Rule<()> {
     ))
 }
 
-/// Whether task `t` can move to project `p`: an issue stays an issue, and a file stays a file.
+/// Where task `t` is.
+fn backend_of(t: &Task) -> Backend {
+    if t.issue.is_some() {
+        Backend::Github
+    } else if t.link.is_some() {
+        Backend::Todoist
+    } else {
+        Backend::Files
+    }
+}
+
+/// Whether task `t` can move to project `p`: a task stays in its back-end.
 pub(crate) fn takes(p: &Project, t: &Task) -> bool {
-    let issues = p.backend == Backend::Github;
-    p.name != t.project && !p.archived && issues == t.issue.is_some()
+    p.name != t.project && !p.archived && p.backend == backend_of(t)
 }
 
 /// Whether done task `t` of `project` is inside the project's keep period. A project missing from
