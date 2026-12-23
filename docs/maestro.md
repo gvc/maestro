@@ -1466,9 +1466,9 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - Without a readable `config.yml`, the CLI looks for every task in files, so that agents can still
   write to those. A task of another back-end is then an unknown task.
 - A task cannot move from one back-end to another.
-- The Todoist back-end has run only against the fake in its tests. The real API has only refused a
-  wrong token. Nobody has checked yet that the answer to a command has what the command changed. When
-  it has nothing, maestro asks again.
+- The Todoist back-end ran on a real account on 2026-12-23: the login, new tasks, a comment, the
+  backlog, done, a task from the Todoist app, a delete and a reopen. A move between two Todoist
+  projects, a shared project and a recurring task have run only against the fake in the tests.
 - Two computers that give out the same Todoist ID at the same moment sort it out at the next read:
   the older task keeps the ID. An agent that was launched on the other one keeps a worktree with the
   old ID.
