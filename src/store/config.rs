@@ -137,6 +137,10 @@ pub struct Project {
     /// How many days a done task stays in the Done view. Zero means [`DEFAULT_KEEP_DONE_DAYS`].
     #[serde(deserialize_with = "or_zero")]
     pub keep_done_days: i64,
+    /// How many agents `maestro start` may have at work in the project at once. Zero means that it
+    /// starts none: only the user launches tasks.
+    #[serde(deserialize_with = "or_zero")]
+    pub auto_agents: i64,
     /// The project takes no new tasks, and the TUI hides the ones it has.
     #[serde(deserialize_with = "or_zero")]
     pub archived: bool,
@@ -340,11 +344,16 @@ pub fn parse_config(data: &[u8], home: &Path, user_home: &str) -> Result<Config>
                 quote(&name)
             )));
         }
-        if p.keep_done_days < 0 {
-            return Err(Error::other(format!(
-                "project {}: keep_done_days must not be negative",
-                quote(&name)
-            )));
+        for (key, value) in [
+            ("keep_done_days", p.keep_done_days),
+            ("auto_agents", p.auto_agents),
+        ] {
+            if value < 0 {
+                return Err(Error::other(format!(
+                    "project {}: {key} must not be negative",
+                    quote(&name)
+                )));
+            }
         }
         if !p.issues_repo.is_empty() {
             if p.backend != Backend::Github {

@@ -6,11 +6,11 @@ List                                    Forms
   /          filter by project            shift+tab, ↑   previous field
   esc        show all projects            ← →            move the cursor
   ↑ ↓, k j   select, or scroll            alt+← alt+→    move by word
-  n          new task or project          ctrl+a ctrl+e  jump to the start, end
-  N          new project                  backspace      delete a character
-  enter      launch, focus or resume      alt+backspace  delete the word before
-  g          launch to grill              alt+delete     delete the word after
-  J          launch to plan               enter          create, save or apply
+  n, N       new task or project          ctrl+a ctrl+e  jump to the start, end
+  enter      launch, focus or resume      backspace      delete a character
+  g          launch to grill              alt+backspace  delete the word before
+  J          launch to plan               alt+delete     delete the word after
+  A          launch to work alone         enter          create, save or apply
   p, o       the PR here, on GitHub       ctrl+enter     create and launch
   m          merge the PR                 esc            cancel
   s          put the agent to sleep

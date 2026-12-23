@@ -53,6 +53,9 @@ pub struct Launch {
     /// Code, the only CLI before maestro had others.
     #[serde(skip_serializing_if = "AgentCli::is_default")]
     pub agent: AgentCli,
+    /// `maestro start` launched the task, and not a key or a button of the user.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
 }
 
 impl GoStruct for Launch {
@@ -66,6 +69,7 @@ impl GoStruct for Launch {
         "cleanup",
         "asleep",
         "agent",
+        "auto",
     ];
 
     fn read_field<'de, A: MapAccess<'de>>(
@@ -82,7 +86,8 @@ impl GoStruct for Launch {
             5 => read_time(map, &mut self.launched),
             6 => map.next_value_seed(Fill(&mut self.cleanup)),
             7 => read_value(map, &mut self.asleep),
-            _ => read_value(map, &mut self.agent),
+            8 => read_value(map, &mut self.agent),
+            _ => read_value(map, &mut self.auto),
         }
     }
 }

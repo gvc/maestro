@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Makes a scratch maestro home with a scratch repository, and prints the path of a maestro that uses
+# only them. The environment of a shell gets lost between the commands of an agent and in tmux, and
+# maestro would then run on the user's own home, so the path is all that you need to keep.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+cargo build --quiet --locked
+qa=$(mktemp -d)
+mkdir -p "$qa/home" "$qa/bin" "$qa/repo/scripts"
+
+# `maestro start` wants these files in the repository of the task.
+cp AGENTS.md QA.md REVIEW.md "$qa/repo"
+cp scripts/agent-check "$qa/repo/scripts"
+git init -q -b main "$qa/repo"
+git -C "$qa/repo" add .
+git -C "$qa/repo" -c user.name=QA -c user.email=qa@example.com commit -q -m start
+printf 'projects:\n  qa:\n    repo: %s/repo\n    auto_agents: 1\n' "$qa" >"$qa/home/config.yml"
+
+# The stand-in for Claude Code keeps its arguments, and with them the prompt. maestro also asks it for
+# its plugins, to find their skills.
+cat >"$qa/bin/claude" <<STUB
+#!/bin/sh
+[ "\$1" = plugin ] && { echo '[]'; exit 0; }
+printf '%s\n' "\$@" >'$qa/args'
+exec sleep 600
+STUB
+cat >"$qa/maestro" <<WRAPPER
+#!/bin/sh
+export MAESTRO_HOME='$qa/home' PATH='$qa/bin':"\$PATH"
+exec '$PWD/target/debug/maestro' "\$@"
+WRAPPER
+chmod +x "$qa/bin/claude" "$qa/maestro"
+
+"$qa/maestro" new qa "Try a task" >/dev/null
+echo "$qa/maestro"

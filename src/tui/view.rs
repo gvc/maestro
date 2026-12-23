@@ -686,6 +686,9 @@ impl Model {
         if cli != AgentCli::Claude {
             meta.extend([sep.clone(), span(cli.title(), th.muted)]);
         }
+        if self.launches.get(&key_of(t)).is_some_and(|rec| rec.auto) {
+            meta.extend([sep.clone(), span("auto-started", th.muted)]);
+        }
         let agent = self.agent_shown(&key_of(t));
         if !agent.glyph.is_empty() {
             meta.push(sep.clone());

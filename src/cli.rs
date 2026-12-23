@@ -13,6 +13,7 @@ use crate::error::{Error, ErrorKind, Result, quote};
 use crate::exec::{self, Deadline};
 use crate::launch::{Launcher, Prompts, write_missing_prompts};
 use crate::store::{self, AgentCli, Config, Status, Store, valid_id};
+use crate::watch::LAUNCH_TIMEOUT;
 use crate::{gh, rex, tui, usage, web};
 
 /// The usage text, printed by `maestro help` and after a usage error.
@@ -21,6 +22,7 @@ pub const USAGE_TEXT: &str = "usage:
   maestro setup                    write the missing prompt files to the maestro home, to edit them there
   maestro new <project> <title> [--backlog] [--agent <CLI>] [-]
                                    create a task and print its ID (with -, its description is read from stdin)
+  maestro start <ID>               launch the task with an agent that works alone, when its project allows it
   maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
   maestro check <ID> <N>           tick checklist item N of the task
   maestro done <ID>                mark the task done; the TUI then closes its tab and removes its worktree
@@ -168,6 +170,25 @@ fn run(
             // The task exists even when its ID cannot be printed, so the error names it.
             print(&mut stdout, &format!("{}\n", task.id))
                 .map_err(|err| err.wrap(format_args!("created {}", task.id)))?;
+            Ok(())
+        }
+        "start" => {
+            let &[id] = rest else {
+                return Err(Failure::Usage("start needs exactly one task ID".into()));
+            };
+            let store = open_store(getenv)?;
+            let cfg = store.config()?;
+            let task = store.get(id)?;
+            let project = cfg.project(&task.project).ok_or_else(|| {
+                Error::other(format!("project {} is not in config.yml", task.project))
+            })?;
+            // A scheduled job runs this outside Rex, where PATH may have no rex.
+            let client = rex::Client {
+                path: rex::find(&getenv("PATH"), &getenv("HOME")),
+                ..rex::Client::default()
+            };
+            let launcher = new_launcher(store, client, getenv)?;
+            launcher.launch_auto(Deadline::after(LAUNCH_TIMEOUT), project, id)?;
             Ok(())
         }
         "comment" => {

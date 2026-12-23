@@ -1401,6 +1401,7 @@ fn records_written_match_go() {
             },
             asleep: false,           // newer than the Go version
             agent: AgentCli::Claude, // newer than the Go version
+            auto: false,             // newer than the Go version
         };
         assert_eq!(
             marshal_indent(&l).unwrap() + "\n",

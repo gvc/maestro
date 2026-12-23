@@ -108,6 +108,7 @@ projects:
     permission_mode: acceptEdits       # optional; Claude Code only; passed to claude as --permission-mode
     model: sonnet                      # optional; the model of the project's CLI; Claude's default: opus
     keep_done_days: 14                 # optional; days done tasks stay in the Done view; default: 7
+    auto_agents: 2                     # optional; tasks that `maestro start` may have open at once; default: 0
     archived: true                     # optional; hides the project and its tasks; default: false
     backend: github                    # optional; where new tasks go: files (default), github or todoist
     issues_repo: gvc/tasks             # optional; only with github; default: the GitHub repo of `repo`
@@ -135,6 +136,9 @@ plugins:                               # optional; every plugin is on unless it 
   opencode agents without a `model` get their CLI's default too.
 - Without `keep_done_days`, or with `0`, a done task stays in the Done view for 7 days. Tasks of a
   project that is not in `config.yml` get 7 days too. A negative value is an error.
+- Without `auto_agents`, or with `0`, `maestro start` launches nothing in the project: only you do. A
+  negative value is an error. The forms do not show the key: set it by hand (see Agents that work
+  alone).
 - `backend` is `files`, `github` or `todoist`, and any other value is an error. With `github`, new
   tasks are GitHub issues (see Tasks in GitHub issues), and `issues_repo` has the form `OWNER/REPO`.
   `github` is also the name of the plugin of that back-end (see Plugins). With `todoist`, new tasks
@@ -360,6 +364,7 @@ but each one in an empty folder of its own, with no git repository, branch or pu
 | `enter` | launched task | focus its agent tab, resume a stopped agent, or wake a sleeping one and focus its new tab |
 | `g` | todo or backlog task of a project with the grilling skill | launch with an agent that grills you before it builds (the grilling plugin; see Grilling) |
 | `J` | todo or backlog task of a project with the junji skill | launch with an agent that writes a junji plan before it builds (the junji plugin; see Junji) |
+| `A` | todo or backlog task | launch with an agent that works alone (the auto plugin; see Agents that work alone) |
 | a plugin's key | todo or backlog task of a project with the plugin's skill, if it names one | launch with the plugin's rules after the prompt (see Plugins) |
 | `p` | launched task with a PR | show the PR beside the task list: the summary and the diff (see Pull requests) |
 | `o` | launched task with a PR | open the PR on GitHub, in the default browser (see Pull requests) |
@@ -620,6 +625,7 @@ maestro                          open the task list
 maestro setup                    write the missing prompt files to the maestro home, to edit them there
 maestro new <project> <title> [--backlog] [--agent <CLI>] [-]
                                  create a task and print its ID (with -, its description is read from stdin)
+maestro start <ID>               launch the task with an agent that works alone, when its project allows it
 maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
 maestro check <ID> <N>           tick checklist item N of the task
 maestro done <ID>                mark the task done; the TUI then closes its tab and removes its worktree
@@ -685,6 +691,7 @@ maestro comment "$id" "Found while testing the signup page."
   tmp/<ID>/                       the folder of a launched temp task, until its cleanup
   look                            plain or cyber, written by `c`
   tui.lock                        locked while a TUI is open
+  start.lock                      locked during `maestro start`, so two of them keep to the limit
   cleanup.lock                    locked during a cleanup, so the TUI and the server take turns
 ```
 
@@ -868,13 +875,14 @@ restart. Agents that already run keep the prompt they got.
 A plugin is one of two kinds:
 
 - A launch mode: a key that launches a todo or backlog task as `enter` does, with the plugin's
-  rules after the prompt. maestro comes with two, `grilling` on `g` and `junji` on `J`. You can add
+  rules after the prompt. maestro comes with three: `grilling` on `g`, `junji` on `J` and `auto` on
+  `A`. You can add
   your own, and replace a built-in one.
 - A back-end: where the projects that name it in `backend` keep their tasks. maestro comes with
   one, `github` (see Tasks in GitHub issues). Its code is compiled into maestro, so you cannot add
   one, but you can replace its rules.
 
-All three are on by default, and `plugins:` in `config.yml` turns any of them off. A plugin is a
+All four are on by default, and `plugins:` in `config.yml` turns any of them off. A plugin is a
 folder named after the plugin, with two files:
 
 ```
@@ -1016,6 +1024,61 @@ before it builds.
 
 The rules are in `plugins/junji/rules.md`. maestro does not read `.koi/`, so it shows no
 phases. junji needs the `koi` command. Without it, the agent asks you to install it.
+
+### Agents that work alone
+
+`A` launches a todo or backlog task as `enter` does, with rules for an agent that you do not watch.
+`maestro start <ID>` does the same without a key press, so a script, a scheduled job or another agent
+can start a task.
+
+```
+ a script, a job ──> maestro new ──> maestro start ──┐
+                                                     ├──> agent with the auto rules
+ you ──────────────────────────────> A ──────────────┘               │
+                                                                     v
+      build ──> scripts/agent-check ──> QA.md ──> a fresh reviewer ──> draft PR ──> you
+        ^               │                 │              │  (REVIEW.md)
+        └───────────────┴─────────────────┴──────────────┘  at most 3 rounds
+```
+
+The agent first checks that the task still makes sense. If it does not, it says why and builds
+nothing. Else it comments a plan and how it will prove the result, decides itself what is easy to
+undo, and goes around the loop. It asks before it does what other people see or what it cannot undo,
+such as a merge, a message or a deploy. It makes backlog tasks for other work that it finds, three at
+most. The rules are in `plugins/auto/rules.md`.
+
+The rules use these files of the repository. maestro's own repository has all of them, to copy from:
+
+| File | What it says |
+|---|---|
+| `AGENTS.md` | how to work here, and what an agent may do alone |
+| `scripts/agent-setup` | makes a new worktree ready, optional |
+| `scripts/agent-check` | runs every check, and exits 0 when all pass |
+| `QA.md` | how to try the result as a user does, and the evidence to keep |
+| `REVIEW.md` | what a reviewer looks for, and what it leaves out |
+
+A package can have its own `QA.md` and `REVIEW.md`, which add to those in the root.
+
+`A` works in every repository, and an agent without the files does what it can. `maestro start` is
+stricter, because nobody looked at the task. It launches nothing and exits 1 when:
+
+- the project has no `auto_agents` in `config.yml`, or is archived;
+- `auto_agents` tasks that `maestro start` launched are open. A task counts until it is done or
+  asleep, so work that waits for your review counts too. The task stays in its list. Nothing starts
+  it later by itself;
+- the default branch of `origin`, as of the last fetch, lacks `AGENTS.md`, `scripts/agent-check`,
+  `QA.md` or `REVIEW.md`. Tasks of `temp` need none of them;
+- the plugin `auto` is off.
+
+A plugin of yours that replaces `auto` can have a `skill`. Only the TUI and the web page look for it;
+`maestro start` launches without that check.
+
+The details of a task that `maestro start` launched show `auto-started` in the TUI, and the row
+"Started: by maestro start" on the web page.
+
+A job outside your shell needs a `PATH` with the CLI of the agent, `git` and `gh`. maestro finds `rex`
+without it. An agent still follows the permission settings of its CLI, so it can stop at a permission
+prompt. A new repository also shows Claude Code's trust dialog first (see Setup).
 
 ### Skills that plugins need
 
@@ -1450,6 +1513,9 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 
 ### Known gaps
 
+- `maestro start` has no queue. When the limit is reached, whoever ran it has to run it again.
+- The `auto` rules ask the agent to keep to the loop. maestro does not check that it ran
+  `scripts/agent-check`, tried the flows of `QA.md` or had its diff reviewed.
 - A launch stops when maestro cannot fetch even the default branch of `origin`, offline too: fix the
   remote or the credentials, then launch again. The error shown comes from the first fetch, the one
   of all branches. The fetch never prompts for a password; it fails instead.
@@ -1648,6 +1714,18 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - Each task is one Markdown file under `~/.maestro/`. Tasks stay editable by hand, and parallel
   agents write to separate files. One shared file would mean write conflicts.
 - Agents write through the CLI (`new`, `comment`, `check`, `done`) and never edit task files.
+- The files that say how to work in a repository are in that repository, and maestro brings only the
+  loop. An agent that maestro did not start can use them too, their changes go through review, and
+  Claude Code's `/code-review` already reads `REVIEW.md`.
+- The agent runs `scripts/agent-setup`, not maestro. A setup can need a sign-in or fail, and the agent
+  can read the output and act on it. A launch would only stop.
+- The loop is text for one agent, with a fresh agent for the review. maestro has no daemon that could
+  move a task from step to step.
+- `auto_agents` is off by default. It counts open tasks and not only busy agents, because finished work
+  that waits for your review would pile up otherwise.
+- `maestro start` needs the files and `A` does not. You can judge if a task fits a repository without
+  them. A script cannot.
+- A PR of an agent that works alone stays a draft, and `m` does not merge a draft. You mark it ready.
 - A task has the number of its issue, so #57 and MAE-57 are the same thing. The `G` is for the
   numbers that task files already had.
 - The status of an issue is a label. A field of a GitHub project would need one more permission for

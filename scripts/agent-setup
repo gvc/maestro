@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Makes a new worktree ready for scripts/agent-check. It is safe to run again.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+for tool in rustup cargo node pnpm git; do
+  command -v "$tool" >/dev/null || { echo "agent-setup: $tool is missing: see README.md, What you need" >&2; exit 1; }
+done
+
+# The checks run offline, so everything that they need comes now.
+rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+rustup toolchain install "$rust" --profile minimal --component rustfmt --component clippy --no-self-update
+cargo fetch --locked
+(cd web && pnpm install --frozen-lockfile)
+
+echo "agent-setup: ok"

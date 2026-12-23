@@ -36,6 +36,9 @@ use crate::template;
 /// The folder of the user's plugins in the maestro home.
 pub const PLUGINS_DIR: &str = "plugins";
 
+/// The launch mode of an agent that works alone. `maestro start` launches with it.
+pub const AUTO: &str = "auto";
+
 const MANIFEST_FILE: &str = "plugin.yml";
 const RULES_FILE: &str = "rules.md";
 
@@ -51,7 +54,7 @@ struct Builtin {
 }
 
 /// The built-in plugins. The launch modes are in the order of their keys in the hints and the help.
-const BUILTINS: [Builtin; 3] = [
+const BUILTINS: [Builtin; 4] = [
     Builtin {
         name: "grilling",
         manifest: include_str!("../../plugins/grilling/plugin.yml"),
@@ -61,6 +64,11 @@ const BUILTINS: [Builtin; 3] = [
         name: "junji",
         manifest: include_str!("../../plugins/junji/plugin.yml"),
         rules: include_str!("../../plugins/junji/rules.md"),
+    },
+    Builtin {
+        name: AUTO,
+        manifest: include_str!("../../plugins/auto/plugin.yml"),
+        rules: include_str!("../../plugins/auto/rules.md"),
     },
     Builtin {
         name: "github",

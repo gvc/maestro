@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Runs every check of the repository, as CI does: the sensors of .koi/sensors, then the types, the
+# build and the tests of the web page. They run at the same time. The logs of the checks that fail
+# are printed at the end. Exit 0 means that all passed.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+[ -d web/node_modules ] || { echo "agent-check: run scripts/agent-setup first" >&2; exit 1; }
+
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+names=() pids=()
+check() {
+  local name=$1; shift
+  "$@" >"$logs/$name" 2>&1 &
+  names+=("$name") pids+=("$!")
+}
+
+for sensor in .koi/sensors/*.sh; do
+  check "$(basename "$sensor" .sh)" bash "$sensor"
+done
+# The build of the page goes to a folder of its own: cargo reads web/dist while it compiles.
+check web-types web/node_modules/.bin/tsc --noEmit -p web
+check web-build sh -c 'cd web && node_modules/.bin/vite build --outDir "$1" --emptyOutDir' sh "$logs/dist"
+check web-test sh -c 'cd web && node_modules/.bin/vitest run'
+
+failed=()
+for i in "${!pids[@]}"; do
+  if wait "${pids[$i]}"; then
+    echo "pass  ${names[$i]}"
+  else
+    echo "FAIL  ${names[$i]}"
+    failed+=("${names[$i]}")
+  fi
+done
+if [ "${#failed[@]}" -eq 0 ]; then
+  echo "agent-check: ok"
+  exit 0
+fi
+for name in "${failed[@]}"; do
+  printf '\n===== %s\n' "$name"
+  tail -n 200 "$logs/$name"
+done
+printf '\nagent-check: failed: %s\n' "${failed[*]}"
+exit 1

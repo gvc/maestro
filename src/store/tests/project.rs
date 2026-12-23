@@ -368,6 +368,7 @@ projects:
         permission_mode: "acceptEdits".into(),
         model: String::new(),
         keep_done_days: 3,
+        auto_agents: 0,
         archived: true,
         backend: Backend::Files,
         issues_repo: String::new(),

@@ -1,0 +1,7 @@
+# The agent works alone: it checks that the task still makes sense, decides what is easy to undo,
+# proves its work and stops before anything that other people see. `maestro start` launches with
+# these rules too.
+key: A
+label: auto
+verb: works alone
+help: launch to work alone

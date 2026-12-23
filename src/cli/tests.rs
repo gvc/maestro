@@ -258,6 +258,47 @@ fn open_needs_a_link_to_a_launched_task() {
     }
 }
 
+#[test]
+fn start_needs_a_project_that_allows_it() {
+    let e = new_env();
+    let p = Project {
+        name: "maestro".into(),
+        repo: "/r".into(),
+        prefix: "MAE".into(),
+        ..Project::default()
+    };
+    e.store.create(&p, "Task", "", Status::Todo).unwrap();
+    let config = |projects: &str| {
+        fs::write(Path::new(&e.home).join(store::CONFIG_FILE), projects).unwrap();
+    };
+    let check = |args: &[&str], want_code: i32, want: &str| {
+        let (code, out, err_out) = e.run("", args);
+        assert!(
+            code == want_code && out.is_empty() && err_out.starts_with(want),
+            "{args:?}: exit {code}, stdout {out:?}, stderr {err_out:?}"
+        );
+    };
+    check(
+        &["start"],
+        2,
+        "maestro: start needs exactly one task ID\nusage:",
+    );
+    config("projects:\n  other:\n    repo: /o\n");
+    check(
+        &["start", "MAE-1"],
+        1,
+        "maestro: project maestro is not in config.yml\n",
+    );
+    config("projects:\n  maestro:\n    repo: /r\n");
+    check(&["start", "MAE-9"], 1, "maestro: unknown task MAE-9\n");
+    check(
+        &["start", "MAE-1"],
+        1,
+        "maestro: project maestro lets only you launch tasks: set its auto_agents in config.yml\n",
+    );
+    assert_eq!(e.store.get("MAE-1").unwrap().status, Status::Todo);
+}
+
 /// A browser or Terminal opens a link outside Rex, where `PATH` has no rex.
 #[test]
 fn open_shows_the_tab_without_rex_in_path() {

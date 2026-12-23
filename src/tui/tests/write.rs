@@ -89,13 +89,13 @@ fn test_hints_list_the_keys_of_the_selected_task() {
     press(&mut m, &["down"]); // MAE-1, todo: too many keys for 80 columns with ↑↓ and q
     assert_eq!(
         hints(&m),
-        "/ project  n new  enter launch  g grill  b backlog  P move  D delete  e edit"
+        "/ project  n new  enter launch  g grill  A auto  b backlog  P move  e edit"
     );
     check_widths(&m, 80, 24);
     press(&mut m, &["2"]);
     assert_eq!(
         hints(&m),
-        "/ project  n new  enter launch  g grill  t todo  P move  D delete  e edit"
+        "/ project  n new  enter launch  g grill  A auto  t todo  P move  e edit"
     );
     press(&mut m, &["n"]); // the dialog has its own keys
     let dialog = |m: &Model, text: &str| {
