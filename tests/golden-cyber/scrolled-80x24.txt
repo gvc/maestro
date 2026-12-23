@@ -1,5 +1,5 @@
 ▌1 TASKS▐  2 BACKLOG   3 DONE   4 STATS   5 PROJECTS   / all projects     ? keys
-/ project  n new  enter launch  g grill  b backlog  P move  D delete  e edit
+/ project  n new  enter launch  g grill  A auto  b backlog  P move  e edit
 ┃  WOR-27   Scroll task 26                                workbench     Dec 08 ┃
 ┃  WOR-28   Scroll task 27                                workbench     Dec 08 ┃
 ┃  WOR-29   Scroll task 28                                workbench     Dec 08 ┃

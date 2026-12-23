@@ -53,7 +53,7 @@ fn a_plugin_of_the_user_has_its_key() {
     let (_dir, f, mut p) = open_home(|home| add_plugin(home, "review", "r", ""));
     assert_eq!(
         hints(&p.m),
-        "/ project  n new  enter launch  g grill  r review  b backlog  P move  e edit"
+        "n new  enter launch  g grill  A auto  r review  b backlog  P move  e edit"
     );
     press(&mut p.m, &["?"]);
     let help = screen(&p.m);
@@ -90,7 +90,11 @@ fn config_turns_a_plugin_off() {
     });
     f.calls().junji = vec!["maestro".into()];
     // The key of junji is free for another plugin.
-    assert!(hints(&p.m).contains("g grill  J jot"), "{}", hints(&p.m));
+    assert!(
+        hints(&p.m).contains("g grill  A auto  J jot"),
+        "{}",
+        hints(&p.m)
+    );
     press(&mut p.m, &["?"]);
     let help = screen(&p.m).join("\n");
     assert!(!help.contains("launch to plan") && help.contains("launch to jot"));
@@ -111,7 +115,7 @@ fn no_skill_check_runs_when_no_plugin_needs_a_skill() {
     assert!(f.calls().skill_checks.is_empty());
     assert_eq!(
         hints(&p.m),
-        "/ project  n new  enter launch  b backlog  P move  D delete  e edit  q quit"
+        "/ project  n new  enter launch  A auto  b backlog  P move  D delete  e edit"
     );
 }
 
@@ -153,4 +157,17 @@ fn the_reserved_keys_hold_the_keys_of_the_views() {
             assert!(RESERVED_KEYS.contains(key), "move key {key}");
         }
     }
+}
+
+#[test]
+fn a_launches_an_agent_that_works_alone_in_every_project() {
+    let (_dir, f, mut p) = open_home(|_| {});
+    assert!(hints(&p.m).contains("A auto"), "{}", hints(&p.m));
+    press_run(&mut p.m, "A");
+    assert_eq!(f.calls().with, ["auto:maestro/MAE-1"]);
+    press(&mut p.m, &["A"]);
+    assert_eq!(
+        err_line(&p.m),
+        "error: MAE-1 is launched: A works alone only at launch; ask its agent in its tab"
+    );
 }

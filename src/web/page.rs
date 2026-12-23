@@ -120,6 +120,8 @@ struct Launch<'a> {
     /// The task is of the built-in project: the worktree is a folder without git, and there is no
     /// branch or PR.
     temp: bool,
+    /// `maestro start` launched the task.
+    auto: bool,
     branch: &'a str,
     worktree: &'a str,
     /// Why the last check of the agent failed.
@@ -323,6 +325,7 @@ fn launch<'a>(st: &'a State, t: &'a store::Task) -> Option<Launch<'a>> {
     Some(Launch {
         agent_cli: rec.agent,
         temp: rec.is_temp(),
+        auto: rec.auto,
         branch: &rec.branch,
         worktree: &rec.worktree,
         agent_error: check.and_then(|c| c.err.as_deref()).filter(|_| !done),

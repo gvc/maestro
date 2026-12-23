@@ -97,6 +97,8 @@ export interface Launch {
   agentCli: AgentCli;
   /** A task of the built-in project: its worktree is a folder without git, with no branch or PR. */
   temp: boolean;
+  /** `maestro start` launched the task. */
+  auto: boolean;
   branch: string;
   worktree: string;
   agentError: string | null;

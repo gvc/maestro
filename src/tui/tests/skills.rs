@@ -29,7 +29,7 @@ fn g_shows_only_in_projects_with_the_grilling_skill() {
     press(&mut p.m, &["down"]); // MAE-1, todo
     assert_eq!(
         hints(&p.m),
-        "/ project  n new  enter launch  b backlog  P move  D delete  e edit  q quit"
+        "/ project  n new  enter launch  A auto  b backlog  P move  D delete  e edit"
     );
     // There g does nothing and says nothing.
     let before = screen(&p.m);
@@ -68,7 +68,7 @@ fn j_shows_only_in_projects_with_the_junji_skill() {
     press(&mut p.m, &["up"]); // MAE-1, todo
     assert_eq!(
         hints(&p.m),
-        "/ project  n new  enter launch  g grill  J junji  b backlog  P move  e edit"
+        "n new  enter launch  g grill  J junji  A auto  b backlog  P move  e edit"
     );
     let cmds = p.m.update(key("J"));
     assert!(selected_line(&p.m).contains("⠋ launching"));

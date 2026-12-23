@@ -191,3 +191,19 @@ fn test_layout_drop_order() {
         assert_eq!(got, Columns { issue: 2, ..want });
     }
 }
+
+#[test]
+fn the_details_say_that_maestro_start_launched_the_task() {
+    let (_dir, s, cfg) = fixture();
+    super::recover::record(&s, "MAE-2", 1, Default::default());
+    let meta = |m: &Model| detail(m)[1].clone();
+    let mut m = open(&s, &cfg, 80, 24); // MAE-2 selected
+    assert!(!meta(&m).contains("auto-started"), "{}", meta(&m));
+    s.update_launch("maestro", "MAE-2", |r| {
+        r.auto = true;
+        Ok(())
+    })
+    .unwrap();
+    refresh(&mut m);
+    assert_eq!(meta(&m), "MAE-2 · ◐ in progress · maestro · auto-started");
+}

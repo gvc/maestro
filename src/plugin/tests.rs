@@ -49,7 +49,7 @@ fn error(plugins: &Plugins) -> &str {
 fn grilling_and_junji_are_built_in() {
     let plugins = Plugins::builtin();
     assert_eq!(plugins.errors(), [] as [String; 0]);
-    assert_eq!(names(&plugins), ["grilling", "junji"]);
+    assert_eq!(names(&plugins), ["grilling", "junji", "auto"]);
     let g = plugins.by_key("g").unwrap();
     let words = (g.label.as_str(), g.verb.as_str(), g.help.as_str());
     assert_eq!(words, ("grill", "grills", "launch to grill"));
@@ -61,7 +61,19 @@ fn grilling_and_junji_are_built_in() {
     assert_eq!(plugins.skills(), ["grilling", "junji"]);
 }
 
-/// The built-in rules are those that maestro had before plugins, byte for byte.
+#[test]
+fn auto_works_in_every_project() {
+    let plugins = Plugins::builtin();
+    let a = plugins.by_key("A").unwrap();
+    assert_eq!((a.name.as_str(), a.skill.as_str()), (AUTO, ""));
+    let words = (a.label.as_str(), a.verb.as_str(), a.help.as_str());
+    assert_eq!(words, ("auto", "works alone", "launch to work alone"));
+    let rules = a.rules("MAE-12", MAESTRO);
+    assert!(rules.contains("'/opt/maestro tools/maestro' comment MAE-12"));
+    assert!(rules.contains("'/opt/maestro tools/maestro' new <project>"));
+}
+
+/// The rules of grilling and junji are those that maestro had before plugins, byte for byte.
 #[test]
 fn the_built_in_rules_have_not_changed() {
     let plugins = Plugins::builtin();
@@ -94,7 +106,7 @@ fn rules_fill_the_placeholders() {
 fn the_plugins_of_the_user_come_after_the_built_in_ones_by_name() {
     let dir = tempfile::tempdir().unwrap();
     add(dir.path(), "zed", &manifest("z"), "Z rules.");
-    add(dir.path(), "audit", &manifest("A"), "A rules.");
+    add(dir.path(), "audit", &manifest("u"), "A rules.");
     add(
         dir.path(),
         "review",
@@ -105,7 +117,7 @@ fn the_plugins_of_the_user_come_after_the_built_in_ones_by_name() {
     assert_eq!(plugins.errors(), [] as [String; 0]);
     assert_eq!(
         names(&plugins),
-        ["grilling", "junji", "audit", "review", "zed"]
+        ["grilling", "junji", "auto", "audit", "review", "zed"]
     );
     let review = plugins.by_key("r").unwrap();
     assert_eq!(
@@ -125,7 +137,11 @@ fn a_plugin_of_the_user_replaces_the_built_in_one_of_its_name() {
         "My grilling rules for {{id}}.",
     );
     let plugins = load(dir.path());
-    assert_eq!(names(&plugins), ["grilling", "junji"], "it keeps its place");
+    assert_eq!(
+        names(&plugins),
+        ["grilling", "junji", "auto"],
+        "it keeps its place"
+    );
     let g = plugins.by_key("g").unwrap();
     assert_eq!(
         g.rules("MAE-1", MAESTRO),
@@ -183,7 +199,7 @@ fn a_bad_plugin_is_left_out_with_an_error() {
         let dir = tempfile::tempdir().unwrap();
         add(dir.path(), "review", &manifest, rules);
         let plugins = load(dir.path());
-        assert_eq!(names(&plugins), ["grilling", "junji"], "{what}");
+        assert_eq!(names(&plugins), ["grilling", "junji", "auto"], "{what}");
         let err = error(&plugins);
         assert!(err.starts_with("plugin review: "), "{what}: {err}");
         assert!(err.contains(want), "{what}: {err}");
@@ -195,7 +211,7 @@ fn a_bad_plugin_is_left_out_with_an_error() {
     let plugins = load(dir.path());
     let err = error(&plugins);
     assert!(err.contains("review/rules.md: no such file"), "{err}");
-    assert_eq!(names(&plugins), ["grilling", "junji"]);
+    assert_eq!(names(&plugins), ["grilling", "junji", "auto"]);
 }
 
 #[test]
@@ -216,7 +232,7 @@ fn a_plugin_cannot_take_a_key_that_is_taken() {
     add(dir.path(), "review", &manifest("r"), "R.");
     add(dir.path(), "reread", &manifest("r"), "R.");
     let plugins = load(dir.path());
-    assert_eq!(names(&plugins), ["grilling", "junji", "reread"]);
+    assert_eq!(names(&plugins), ["grilling", "junji", "auto", "reread"]);
     assert_eq!(
         plugins.errors(),
         [
@@ -236,7 +252,7 @@ fn config_turns_plugins_off() {
     let dir = tempfile::tempdir().unwrap();
     add(dir.path(), "junior", &manifest("J"), "J.");
     let plugins = load(dir.path());
-    assert_eq!(names(&plugins), ["grilling", "junji"]);
+    assert_eq!(names(&plugins), ["grilling", "junji", "auto"]);
     assert_eq!(
         error(&plugins),
         "plugin junior: key J is taken by plugin junji"
@@ -245,10 +261,13 @@ fn config_turns_plugins_off() {
     // A plugin that is off takes no key.
     let plugins = Plugins::load(Some(dir.path()), &off(&["junji"]));
     assert_eq!(plugins.errors(), [] as [String; 0]);
-    assert_eq!(names(&plugins), ["grilling", "junior"]);
+    assert_eq!(names(&plugins), ["grilling", "auto", "junior"]);
     assert_eq!(plugins.skills(), ["grilling"]);
 
-    let plugins = Plugins::load(Some(dir.path()), &off(&["grilling", "junior", "junji"]));
+    let plugins = Plugins::load(
+        Some(dir.path()),
+        &off(&["grilling", "junior", "junji", "auto"]),
+    );
     assert_eq!(
         (names(&plugins), plugins.errors()),
         (vec![], &[] as &[String])
@@ -256,7 +275,10 @@ fn config_turns_plugins_off() {
     assert!(plugins.skills().is_empty());
 
     let on = BTreeMap::from([("junji".to_owned(), PluginSetting::default())]);
-    assert_eq!(names(&Plugins::load(None, &on)), ["grilling", "junji"]);
+    assert_eq!(
+        names(&Plugins::load(None, &on)),
+        ["grilling", "junji", "auto"]
+    );
 }
 
 #[test]
@@ -264,7 +286,7 @@ fn config_cannot_name_a_plugin_that_is_not_there() {
     let dir = tempfile::tempdir().unwrap();
     add(dir.path(), "broken", "key: [", "B.");
     let plugins = Plugins::load(Some(dir.path()), &off(&["junij", "broken"]));
-    assert_eq!(names(&plugins), ["grilling", "junji"]);
+    assert_eq!(names(&plugins), ["grilling", "junji", "auto"]);
     assert_eq!(plugins.errors().len(), 2, "{:?}", plugins.errors());
     assert!(plugins.errors()[0].starts_with("plugin broken: "));
     assert_eq!(
@@ -280,7 +302,7 @@ fn only_folders_with_a_plugin_name_are_plugins() {
     add(dir.path(), "-dash", &manifest("x"), "X.");
     fs::write(dir.path().join("plugins/README.md"), "notes").unwrap();
     let plugins = load(dir.path());
-    assert_eq!(names(&plugins), ["grilling", "junji"]);
+    assert_eq!(names(&plugins), ["grilling", "junji", "auto"]);
     let err = error(&plugins);
     assert!(
         err.starts_with("plugin ") && err.contains("plugins/-dash: the name must match"),
@@ -294,7 +316,7 @@ fn a_home_without_plugins_has_the_built_in_ones() {
     assert_eq!(load(dir.path()), Plugins::builtin());
     fs::write(dir.path().join(PLUGINS_DIR), "a file").unwrap();
     let plugins = load(dir.path());
-    assert_eq!(names(&plugins), ["grilling", "junji"]);
+    assert_eq!(names(&plugins), ["grilling", "junji", "auto"]);
     assert!(
         error(&plugins).starts_with("read "),
         "{:?}",
@@ -321,7 +343,11 @@ fn backend_manifest() -> &'static str {
 #[test]
 fn github_is_a_built_in_back_end() {
     let plugins = Plugins::builtin();
-    assert_eq!(names(&plugins), ["grilling", "junji"], "it has no key");
+    assert_eq!(
+        names(&plugins),
+        ["grilling", "junji", "auto"],
+        "it has no key"
+    );
     let github = plugins.backend(Backend::Github).unwrap();
     assert_eq!(
         (github.name.as_str(), github.dir.as_ref()),
@@ -360,7 +386,7 @@ fn config_turns_the_github_plugin_off() {
     let plugins = Plugins::load(None, &off(&["github"]));
     assert_eq!(plugins.errors(), [] as [String; 0]);
     assert!(plugins.backend(Backend::Github).is_none());
-    assert_eq!(names(&plugins), ["grilling", "junji"]);
+    assert_eq!(names(&plugins), ["grilling", "junji", "auto"]);
 }
 
 #[test]
@@ -420,7 +446,7 @@ fn a_back_end_needs_code_in_maestro_and_keeps_its_kind() {
         )
     );
     assert_eq!(plugins.backend(Backend::Github).unwrap().dir, None);
-    assert_eq!(names(&plugins), ["grilling", "junji"]);
+    assert_eq!(names(&plugins), ["grilling", "junji", "auto"]);
 
     // Nor does a back-end replace a launch mode: it would need code of that name.
     let dir = tempfile::tempdir().unwrap();
@@ -431,7 +457,7 @@ fn a_back_end_needs_code_in_maestro_and_keeps_its_kind() {
         err.ends_with("maestro has no back-end named junji"),
         "{err}"
     );
-    assert_eq!(names(&plugins), ["grilling", "junji"]);
+    assert_eq!(names(&plugins), ["grilling", "junji", "auto"]);
 }
 
 #[test]

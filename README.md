@@ -140,6 +140,9 @@ These keys cover most of the work. Press `?` in maestro to see all of them.
 - `maestro new <project> "<title>"` creates a task from a script, or from another agent.
 - The Stats view shows the tokens that your Claude Code sessions used, and what they would cost at
   API prices.
+- `A` starts an agent that works alone. It tests its work, has a second agent review it and leaves you a
+  draft pull request. `maestro start` does the same from a script, in repositories that
+  [have the files for it](docs/maestro.md#agents-that-work-alone).
 - `g` starts an agent that asks you about the task before it builds. The key appears when you have
   the `grilling` skill from [mattpocock/skills](https://github.com/mattpocock/skills).
 - `p` shows a page with the agent's summary and the diff when you install
@@ -172,11 +175,12 @@ tasks.
 ## Development
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
-cd web && pnpm install && pnpm test
+scripts/agent-setup   # once: the Rust version, the crates and the npm packages
+scripts/agent-check   # every check, as CI runs them
 ```
+
+[AGENTS.md](AGENTS.md) says how to change maestro, [QA.md](QA.md) how to try a change, and
+[REVIEW.md](REVIEW.md) what a reviewer looks for.
 
 The tests use scripts in place of Rex, `gh` and the agents, so they start no real agent.
 [How it works](docs/maestro.md#how-it-works) and [Decisions](docs/maestro.md#decisions) in the

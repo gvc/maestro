@@ -139,6 +139,7 @@ function LaunchFacts({ task }: { task: Task }) {
   const { pr, stopped, cleanup } = launch;
   const rows: [string, ReactNode][] = [];
   if (agent) rows.push(['Agent', <AgentState agent={agent} />]);
+  if (launch.auto) rows.push(['Started', 'by maestro start']);
   const place = launch.temp ? 'folder' : 'worktree';
   if (stopped?.worktreeMissing) rows.push(['', `Its ${place} is missing.`]);
   else if (stopped && stopped.changes > 0) {

@@ -618,11 +618,13 @@ const CLI: &[Case] = &[
 
 /// The usage text of each command newer than the Go version. The test takes it out of the output,
 /// so the table keeps what Go printed.
-const NEWER_USAGE: [&str; 7] = [
+const NEWER_USAGE: [&str; 8] = [
     "  maestro setup                    write the missing prompt files to the maestro home, to edit them there
 ",
     "  maestro new <project> <title> [--backlog] [--agent <CLI>] [-]
                                    create a task and print its ID (with -, its description is read from stdin)
+",
+    "  maestro start <ID>               launch the task with an agent that works alone, when its project allows it
 ",
     "  maestro review <ID>              make the review page of the task's PR, so that it is ready to show
 ",

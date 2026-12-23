@@ -6,11 +6,11 @@ List
   /          filter by project
   esc        show all projects
   ↑ ↓, k j   select, or scroll
-  n          new task or project
-  N          new project
+  n, N       new task or project
   enter      launch, focus or resume
   g          launch to grill
   J          launch to plan
+  A          launch to work alone
   p, o       the PR here, on GitHub
   m          merge the PR
   s          put the agent to sleep

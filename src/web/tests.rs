@@ -292,6 +292,7 @@ fn the_page_has_the_plugins_that_are_on() {
     let page = page(&board);
     let plugins = json!([
         {"name": "grilling", "key": "g", "label": "grill", "help": "launch to grill"},
+        {"name": "auto", "key": "A", "label": "auto", "help": "launch to work alone"},
         {"name": "review", "key": "r", "label": "review", "help": "launch to review"},
     ]);
     assert_eq!(page["plugins"], plugins);
@@ -324,7 +325,7 @@ fn the_page_has_the_plugins_that_are_on() {
         error.contains("plugin review: ") && error.contains("key must be one character"),
         "{error}"
     );
-    assert_eq!(page["plugins"].as_array().unwrap().len(), 1);
+    assert_eq!(page["plugins"].as_array().unwrap().len(), 2);
 }
 
 #[test]

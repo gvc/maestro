@@ -32,7 +32,7 @@ export function aTask(id: string, change: Partial<Omit<Task, 'can'>> & { can?: P
     agent: null,
     launch: null,
     cannot,
-    plugins: { grilling: `no grilling`, junji: `no junji` },
+    plugins: { grilling: `no grilling`, junji: `no junji`, auto: `no auto` },
     ...change,
     can: { ...NOTHING, ...change.can },
   };
@@ -42,6 +42,7 @@ export function anAgent(): Launch {
   return {
     agentCli: 'claude',
     temp: false,
+    auto: false,
     branch: 'dev/a',
     worktree: '/w',
     agentError: null,
@@ -57,6 +58,7 @@ export function anAgent(): Launch {
 export const PLUGINS: Plugin[] = [
   { name: 'grilling', key: 'g', label: 'grill', help: 'launch to grill' },
   { name: 'junji', key: 'J', label: 'junji', help: 'launch to plan' },
+  { name: 'auto', key: 'A', label: 'auto', help: 'launch to work alone' },
 ];
 
 export function page(tasks: Task[], look: Look = 'plain'): Page {

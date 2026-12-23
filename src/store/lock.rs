@@ -14,6 +14,8 @@ use crate::exec::Deadline;
 const TUI_LOCK: &str = "tui.lock";
 /// The file, inside the maestro home, that a cleanup holds a lock on.
 const CLEANUP_LOCK: &str = "cleanup.lock";
+/// The file, inside the maestro home, that `maestro start` holds a lock on.
+const START_LOCK: &str = "start.lock";
 
 /// How long to wait before the next try to get a lock.
 const RETRY: Duration = Duration::from_millis(50);
@@ -47,15 +49,27 @@ impl Store {
 
     /// Waits until no other process cleans up a task, and keeps them waiting until the lock drops.
     pub(crate) fn lock_cleanup(&self, deadline: Deadline) -> Result<HomeLock> {
+        self.lock_alone(CLEANUP_LOCK, "cleaning up", deadline)
+    }
+
+    /// Waits until no other process starts a task with `maestro start`, and keeps them waiting
+    /// until the lock drops, so that two starts never both take the last free place of a project.
+    pub(crate) fn lock_start(&self, deadline: Deadline) -> Result<HomeLock> {
+        self.lock_alone(START_LOCK, "starting a task", deadline)
+    }
+
+    /// Takes the lock on the file `name` of the home for this process alone. `doing` says in the
+    /// error what the process that kept it does.
+    fn lock_alone(&self, name: &str, doing: &str, deadline: Deadline) -> Result<HomeLock> {
         create_dir_all(&self.home)?;
-        let path = self.home.join(CLEANUP_LOCK);
+        let path = self.home.join(name);
         let file = open(&path)?;
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(HomeLock { _file: file }),
                 Err(TryLockError::WouldBlock) if !deadline.passed() => thread::sleep(RETRY),
                 Err(TryLockError::WouldBlock) => {
-                    return Err(Error::other("another maestro is still cleaning up"));
+                    return Err(Error::other(format!("another maestro is still {doing}")));
                 }
                 Err(TryLockError::Error(e)) => {
                     return Err(Error::other(format!(

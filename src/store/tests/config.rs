@@ -158,6 +158,11 @@ fn test_parse_config_errors() {
             "projects:\n  a:\n    repo: /a\n    keep_done_days: -1\n",
             "keep_done_days",
         ),
+        (
+            "negative limit",
+            "projects:\n  a:\n    repo: /a\n    auto_agents: -1\n",
+            "auto_agents must not be negative",
+        ),
     ] {
         match parse(data.as_bytes(), "/Users/u") {
             Err(err) if err.to_string().contains(want) => {}
@@ -179,6 +184,17 @@ fn test_keep_done() {
         ..Project::default()
     };
     assert_eq!(p.keep_done(), SignedDuration::from_hours(30 * 24));
+}
+
+#[test]
+fn a_project_lets_maestro_start_agents_only_when_it_says_so() {
+    let limit = |line: &str| {
+        let data = format!("projects:\n  a:\n    repo: /a\n{line}");
+        parse(data.as_bytes(), "").unwrap().projects[0].auto_agents
+    };
+    assert_eq!(limit(""), 0);
+    assert_eq!(limit("    auto_agents: null\n"), 0);
+    assert_eq!(limit("    auto_agents: 2\n"), 2);
 }
 
 #[test]

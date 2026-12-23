@@ -2,6 +2,7 @@
 //! agent's CLI in the worktree: Claude Code, Codex or opencode. A task of the built-in project gets
 //! an empty folder in place of the worktree, and no branch.
 
+mod auto;
 mod cleanup;
 mod git;
 mod name;
@@ -118,7 +119,7 @@ impl Launcher {
     /// error is [`ErrorKind::Launched`](crate::error::ErrorKind::Launched). When Rex fails to
     /// open the tab, the record is removed and the worktree kept, so a new launch reuses it.
     pub fn launch(&self, deadline: Deadline, p: &Project, id: &str) -> Result<Launch> {
-        self.start(deadline, p, id, None)
+        self.start(deadline, p, id, None, false)
     }
 
     /// Launches the task as [`Launcher::launch`] does, with the rules of `plugin` after the prompt.
@@ -131,7 +132,7 @@ impl Launcher {
         id: &str,
         plugin: &Plugin,
     ) -> Result<Launch> {
-        self.start(deadline, p, id, Some(plugin))
+        self.start(deadline, p, id, Some(plugin), false)
     }
 
     /// The work rules of the plugin of `p`'s back-end for task `t`, read now, so that a change of
@@ -152,6 +153,7 @@ impl Launcher {
         p: &Project,
         id: &str,
         plugin: Option<&Plugin>,
+        auto: bool,
     ) -> Result<Launch> {
         let t = self.store.get(id)?;
         if t.project != p.name {
@@ -213,6 +215,7 @@ impl Launcher {
             branch: branch.clone(),
             launched: Some(self.now()),
             agent: cli,
+            auto,
             ..Launch::default()
         };
         self.store.create_launch(&rec)?;
