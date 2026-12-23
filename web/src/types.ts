@@ -44,8 +44,8 @@ export interface Project {
   /** Zero means the default. */
   keepDoneDays: number;
   archived: boolean;
-  /** New tasks are GitHub issues. */
-  issues: boolean;
+  /** Where new tasks go. */
+  backend: 'files' | 'github' | 'todoist';
   /** The built-in project, whose tasks run in empty folders. Its repo cannot change. */
   builtIn: boolean;
   /** How many tasks have each status. */
@@ -64,6 +64,8 @@ export interface Task {
   checklist: Item[];
   comments: Comment[];
   issue: { number: number; url: string; mine: boolean } | null;
+  /** The address of the task in Todoist. */
+  link: string | null;
   /** The done task is inside its keep period. */
   kept: boolean;
   /** The task's own agent CLI. Null follows the project. */

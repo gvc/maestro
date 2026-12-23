@@ -100,6 +100,7 @@ impl TaskBackend for MemoryTasks {
             comments: Vec::new(),
             agent,
             issue: None,
+            link: None,
             raw: Vec::new(),
         };
         tasks.push(task.clone());

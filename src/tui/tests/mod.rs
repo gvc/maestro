@@ -24,6 +24,7 @@ mod spinner;
 mod stats;
 mod temp;
 mod theme;
+mod todoist;
 mod write;
 
 use jiff::ZonedDateTime;

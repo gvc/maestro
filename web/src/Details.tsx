@@ -6,6 +6,9 @@ import { post, taskPath } from './server';
 import { cliTitle, type AgentCli, type Project, type Task } from './types';
 import { PR_GLYPHS, STATUS_GLYPHS, statusWord } from './views';
 
+/** Where the new tasks of a project go, by its back-end. */
+const BACKENDS = { files: 'files', github: 'GitHub issues', todoist: 'Todoist' };
+
 /** Tells the user why an action failed. */
 export type Report = (error: string) => void;
 
@@ -51,7 +54,7 @@ interface TaskDetailsProps extends ButtonsProps {
 }
 
 export function TaskDetails({ task, projectCli, onError, ...buttons }: TaskDetailsProps) {
-  const { issue, checklist, comments } = task;
+  const { issue, link, checklist, comments } = task;
   const ticked = checklist.filter((item) => item.done).length;
   // The CLI that its agent runs, else the one it would run. Claude Code goes without saying.
   const cli = task.launch?.agentCli ?? task.agentCli ?? projectCli;
@@ -74,6 +77,7 @@ export function TaskDetails({ task, projectCli, onError, ...buttons }: TaskDetai
               {!issue.mine && ' of another user'}
             </Link>
           )}
+          {link && <Link to={link}>in Todoist</Link>}
         </p>
         <h1>{task.title}</h1>
       </header>
@@ -265,7 +269,7 @@ export function ProjectDetails({ project: p, onEdit, onArchive }: ProjectDetails
     ['Permissions', p.permissionMode || 'default'],
     ['Model', p.model || 'default'],
     ['Done tasks', p.keepDoneDays ? `kept ${p.keepDoneDays} days` : 'kept 7 days'],
-    ['New tasks', p.issues ? 'GitHub issues' : 'files'],
+    ['New tasks', BACKENDS[p.backend]],
     ['Tasks', counts.join(', ') || 'none'],
   ];
   return (

@@ -11,21 +11,17 @@
 //! own.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::backend::{TaskBackend, TaskEdit, check_deletable, check_movable};
 use super::files::Files;
+use super::service::{AgentClis, Reads, lock, read_json, write_json};
 use super::task::ISSUE_SUFFIX;
-use super::{
-    AgentCli, DirLock, Project, Status, Task, create_dir_all, id_order, issue, write_atomic,
-};
+use super::{AgentCli, DirLock, Project, Status, Task, create_dir_all, id_order, issue};
 use crate::error::{Error, ErrorKind, Result};
 use crate::exec::Deadline;
 use crate::gh::{
@@ -47,9 +43,6 @@ const SUFFIXED_FILE: &str = "suffixed.json";
 /// for it, and it is the user's choice on this computer, so it stays here.
 const AGENTS_FILE: &str = "agents.json";
 
-/// The time between two reads of the issues of a project while the TUI is open.
-pub(super) const READ_INTERVAL: Duration = Duration::from_secs(30);
-
 /// How long one request may take.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -64,15 +57,7 @@ struct Shared {
     gh: gh::Client,
     /// The projects of this back-end, by name.
     projects: Mutex<BTreeMap<String, Project>>,
-    reads: Mutex<BTreeMap<String, Read>>,
-}
-
-/// The last read of a project's issues that this process did for [`TaskBackend::list`].
-#[derive(Default)]
-struct Read {
-    running: bool,
-    started: Option<Instant>,
-    err: Option<String>,
+    reads: Reads,
 }
 
 /// What [`CACHE_FILE`] holds.
@@ -154,7 +139,7 @@ impl Github {
             files,
             gh,
             projects: Mutex::default(),
-            reads: Mutex::default(),
+            reads: Reads::default(),
         }))
     }
 
@@ -208,30 +193,9 @@ impl Github {
         read_json(&self.dir(&p.name).join(SUFFIXED_FILE))
     }
 
-    /// Returns the agent CLIs of the issues of project `name`, by issue number. A name that is not
-    /// a CLI is left out.
-    fn agents(&self, name: &str) -> Result<BTreeMap<i64, AgentCli>> {
-        let names: BTreeMap<i64, String> = read_json(&self.dir(name).join(AGENTS_FILE))?;
-        Ok(names
-            .into_iter()
-            .filter_map(|(number, cli)| Some((number, AgentCli::parse(&cli).ok()?)))
-            .collect())
-    }
-
-    /// Sets the agent CLI of issue `number` of project `name`, whose directory is locked. `None`
-    /// takes it out.
-    fn set_agent(&self, name: &str, number: i64, agent: Option<AgentCli>) -> Result<()> {
-        let mut agents = self.agents(name)?;
-        let before = agents.clone();
-        match agent {
-            Some(cli) => agents.insert(number, cli),
-            None => agents.remove(&number),
-        };
-        if agents == before {
-            return Ok(());
-        }
-        let names: BTreeMap<i64, &str> = agents.iter().map(|(n, cli)| (*n, cli.name())).collect();
-        write_json(&self.dir(name).join(AGENTS_FILE), &names)
+    /// The agent CLIs of the issues of project `name`, by issue number.
+    fn agents(&self, name: &str) -> AgentClis {
+        AgentClis(self.dir(name).join(AGENTS_FILE))
     }
 
     /// Returns `issue` as task `id` of `p`, with the agent CLI that the task names.
@@ -387,30 +351,16 @@ impl Github {
     /// Starts a read of the issues of `p` on a thread when the last one is old, and returns the
     /// error of the last one.
     fn read_when_due(&self, p: &Project) -> Option<Error> {
-        let mut reads = lock(&self.0.reads);
-        let read = reads.entry(p.name.clone()).or_default();
-        let due = read.started.is_none_or(|at| at.elapsed() >= READ_INTERVAL);
-        if due && !read.running && !p.archived {
-            read.running = true;
-            read.started = Some(Instant::now());
-            let (this, name) = (self.clone(), p.name.clone());
-            thread::spawn(move || {
-                let err = this.read(&name).err();
-                let mut reads = lock(&this.0.reads);
-                let read = reads.entry(name.clone()).or_default();
-                read.running = false;
-                read.err = err.map(|e| e.wrap(format_args!("issues of {name}")).to_string());
-            });
-        }
-        read.err.clone().map(Error::other)
+        let this = self.clone();
+        self.0
+            .reads
+            .when_due(p, "issues of", move |name| this.read(name))
     }
 
     /// Waits for the read that [`Github::read_when_due`] started.
     #[cfg(test)]
     pub fn settle(&self, project: &str) {
-        while lock(&self.0.reads).get(project).is_some_and(|r| r.running) {
-            thread::sleep(Duration::from_millis(5));
-        }
+        self.0.reads.settle(project);
     }
 }
 
@@ -437,7 +387,10 @@ impl TaskBackend for Github {
         match self.project(project) {
             Ok(p) => {
                 errs.extend(self.read_when_due(&p));
-                match self.issues(&p).and_then(|i| Ok((i, self.agents(&p.name)?))) {
+                match self
+                    .issues(&p)
+                    .and_then(|i| Ok((i, self.agents(&p.name).all()?)))
+                {
                     Ok((issues, agents)) => {
                         tasks.extend(issues.iter().map(|(id, i)| self.task(i, id, &p, &agents)))
                     }
@@ -456,7 +409,7 @@ impl TaskBackend for Github {
         }
         let p = self.project(project)?;
         let issues = self.issues(&p)?;
-        let agents = self.agents(&p.name)?;
+        let agents = self.agents(&p.name).all()?;
         let issue = issues.iter().find(|(i, _)| i == id);
         issue
             .map(|(_, i)| self.task(i, id, &p, &agents))
@@ -501,7 +454,7 @@ impl TaskBackend for Github {
         cache.changes += 1;
         cache.put(made.clone());
         self.save(&p, &cache)?;
-        self.set_agent(&p.name, number, agent)?;
+        self.agents(&p.name).set(number, agent)?;
         let id = id_of(&p, number, &self.suffixed(&p)?);
         Ok(Task {
             agent,
@@ -560,7 +513,7 @@ impl TaskBackend for Github {
             let p = self.project(project)?;
             let number = self.number(&p, id)?;
             let (_lock, _) = self.lock(&p)?;
-            let now = self.agents(&p.name)?.get(&number).copied();
+            let now = self.agents(&p.name).get(&number)?;
             if agent.from != now && agent.to != now {
                 return Err(Error::other(format!(
                     "task {id}: the agent changed during the edit"
@@ -577,7 +530,7 @@ impl TaskBackend for Github {
         let p = self.project(project)?;
         let number = self.number(&p, id)?;
         let (_lock, _) = self.lock(&p)?;
-        self.set_agent(&p.name, number, agent.to)
+        self.agents(&p.name).set(number, agent.to)
     }
 
     /// GitHub keeps the comments and the assignment, and gives the issue a number in its new
@@ -614,9 +567,9 @@ impl TaskBackend for Github {
             cache.changes += 1;
             self.save(p, cache)?;
         }
-        let agent = self.agents(&from.name)?.get(&number).copied();
-        self.set_agent(&to.name, moved.number, agent)?;
-        self.set_agent(&from.name, number, None)?;
+        let agent = self.agents(&from.name).get(&number)?;
+        self.agents(&to.name).set(moved.number, agent)?;
+        self.agents(&from.name).set(number, None)?;
         let id = id_of(&to, moved.number, &self.suffixed(&to)?);
         Ok(Task {
             agent,
@@ -640,7 +593,7 @@ impl TaskBackend for Github {
         cache.changes += 1;
         cache.issues.retain(|i| i.number != number);
         self.save(&p, &cache)?;
-        self.set_agent(&p.name, number, None)
+        self.agents(&p.name).set(number, None)
     }
 
     fn file(&self, project: &str, id: &str) -> Option<PathBuf> {
@@ -656,23 +609,4 @@ fn id_of(p: &Project, number: i64, suffixed: &BTreeSet<i64>) -> String {
         return format!("{id}{ISSUE_SUFFIX}");
     }
     id
-}
-
-/// A panic leaves no data half written behind these locks.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// Reads the JSON file at `path`. No file, or one that another version wrote, reads as the default.
-fn read_json<T: DeserializeOwned + Default>(path: &Path) -> Result<T> {
-    match fs::read(path) {
-        Ok(data) => Ok(serde_json::from_slice(&data).unwrap_or_default()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
-        Err(e) => Err(Error::path("open", path, &e)),
-    }
-}
-
-fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
-    let data = serde_json::to_vec(value).map_err(|e| Error::other(e.to_string()))?;
-    write_atomic(path, &data, 0o600)
 }

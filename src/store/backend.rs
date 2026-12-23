@@ -6,14 +6,14 @@
 
 use std::path::PathBuf;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::task::split_id;
 use super::{AgentCli, ChecklistItem, Config, Project, ProjectEdit, Status, Task};
 use crate::error::{Error, Result};
 
 /// Where the tasks of a project live: the `backend` key of its entry in `config.yml`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Backend {
     /// One Markdown file per task, under the maestro home.
@@ -21,6 +21,8 @@ pub enum Backend {
     Files,
     /// New tasks are GitHub issues. The project keeps the task files that it has.
     Github,
+    /// New tasks are Todoist tasks. The project keeps the task files that it has.
+    Todoist,
 }
 
 /// Holds the tasks of projects. One back-end may hold several projects, and every method names the

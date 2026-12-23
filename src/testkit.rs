@@ -7,6 +7,7 @@
 )]
 
 pub mod github;
+pub mod todoist;
 
 use std::collections::BTreeMap;
 use std::fs;

@@ -711,6 +711,14 @@ impl Model {
             };
             meta.extend([span(" · ", th.muted), span(text, th.muted)]);
         }
+        if let Some(link) = &t.link {
+            let used: usize = meta.iter().map(|s| width(&s.content)).sum();
+            let url = clean(link);
+            // Half an address is of no use.
+            let fits = used + width(" · ") + width(&url) <= self.bottom_cells();
+            let text = if fits { url } else { "in Todoist".into() };
+            meta.extend([span(" · ", th.muted), span(text, th.muted)]);
+        }
 
         let last = match t.comments.last() {
             None => Line::from(span("No comments", th.muted)),

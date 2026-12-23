@@ -4,8 +4,8 @@
 
 maestro is a terminal command center for coding agents, written in Rust with
 [ratatui](https://ratatui.rs). It follows the main loop of [alto](https://www.usealto.dev/), but
-keeps tasks in Markdown files under `~/.maestro/`, or in GitHub issues, instead of Linear. You manage
-tasks. maestro manages the worktrees, branches, terminal tabs and agents.
+keeps tasks in Markdown files under `~/.maestro/`, in GitHub issues or in Todoist, instead of Linear.
+You manage tasks. maestro manages the worktrees, branches, terminal tabs and agents.
 
 The loop:
 
@@ -107,8 +107,9 @@ projects:
     model: sonnet                      # optional; the model of the project's CLI; Claude's default: opus
     keep_done_days: 14                 # optional; days done tasks stay in the Done view; default: 7
     archived: true                     # optional; hides the project and its tasks; default: false
-    backend: github                    # optional; where new tasks go: files (default) or github
+    backend: github                    # optional; where new tasks go: files (default), github or todoist
     issues_repo: gvc/tasks             # optional; only with github; default: the GitHub repo of `repo`
+    todoist_project: 6Jf8VQXxpwv56VQ7  # required with todoist, and only there; the ID of the Todoist project
 plugins:                               # optional; every plugin is on unless it is here
   junji:
     enabled: false                     # turns the plugin off: its key does nothing
@@ -116,8 +117,8 @@ plugins:                               # optional; every plugin is on unless it 
 
 - Unknown keys are an error. Prefixes must be unique.
 - maestro has a built-in project, `temp` (prefix `TMP`), with or without an entry (see Temp
-  tasks). A `temp:` entry sets its other keys. `repo`, `backend` and `issues_repo` under `temp:`
-  are an error. Without `config.yml`, `temp` is the only project.
+  tasks). A `temp:` entry sets its other keys. `repo`, `backend`, `issues_repo` and
+  `todoist_project` under `temp:` are an error. Without `config.yml`, `temp` is the only project.
 - `claude_config_dir` empty and `claude_config_dir: ~/.claude` differ. With the second, Claude
   reads `.claude.json` inside that folder instead of `~/.claude.json`.
 - `agent` is `claude`, `codex` or `opencode`, and any other value is an error. A task can run
@@ -130,9 +131,10 @@ plugins:                               # optional; every plugin is on unless it 
   opencode agents without a `model` get their CLI's default too.
 - Without `keep_done_days`, or with `0`, a done task stays in the Done view for 7 days. Tasks of a
   project that is not in `config.yml` get 7 days too. A negative value is an error.
-- `backend` is `files` or `github`, and any other value is an error. With `github`, new tasks are
-  GitHub issues (see Tasks in GitHub issues). `issues_repo` has the form `OWNER/REPO`. The forms do
-  not show the two keys: set them by hand.
+- `backend` is `files`, `github` or `todoist`, and any other value is an error. With `github`, new
+  tasks are GitHub issues (see Tasks in GitHub issues), and `issues_repo` has the form `OWNER/REPO`.
+  With `todoist`, new tasks are in the Todoist project `todoist_project` (see Tasks in Todoist). The
+  forms do not show the three keys: set them by hand.
 - `plugins:` turns plugins off (see Plugins). An entry may only name a plugin that exists, built in
   or in `~/.maestro/plugins/`, and `enabled` is its only key. A wrong entry shows as an error, and
   the projects and the other plugins still load.
@@ -243,6 +245,52 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
 - The agent CLI of an issue is a choice of this computer: maestro keeps it beside the cache, and `e`
   shows it as the `agent:` line of the Markdown copy. Another computer runs the project's CLI.
 
+### Tasks in Todoist
+
+With `backend: todoist`, the new tasks of a project are tasks of one Todoist project. To set it up:
+
+1. Copy your API token from the Todoist settings, under Integrations > Developer.
+2. Run `maestro login todoist` and paste the token. maestro checks it, keeps it in
+   `~/.maestro/todoist-token`, and lists your Todoist projects with their IDs.
+3. Set `backend: todoist` and `todoist_project: <ID>` in the project's entry of `config.yml`.
+
+The project keeps the task files that it has. They show beside the Todoist tasks and work as before,
+and new IDs follow the highest number of both.
+
+| In maestro | In Todoist |
+|---|---|
+| a task of the project | a task of the Todoist project that is not a subtask and is not assigned to another person |
+| ID `MAE-57` | the last line of the description: `maestro: MAE-57` |
+| backlog | in the section `Backlog` |
+| todo | in no section, or in any other one |
+| in progress | in the section `In progress` |
+| done | completed |
+| description | the description, less its checklist and the line with the ID |
+| checklist | the `## Checklist` section of the description |
+| comments | the comments of the task |
+| agent CLI of the task | not in Todoist: `~/.maestro/todoist/<project>/agents.json` |
+
+- maestro reads the changes every 30 seconds while the TUI or `maestro web` is open. A change that
+  you or an agent makes through maestro shows at once.
+- A task that you add in a Todoist app gets its ID at the next read, and shows from then on. A task
+  that was completed before it had an ID never shows.
+- maestro hides the line with the ID, and writes it again when you remove it. When two tasks have
+  the same ID, such as a task and its copy, the older one keeps it and the other gets a new one. A
+  Todoist task also gets a new ID when a task file has the one it had.
+- `done` ends a recurring task for good. When you tick one in an app, it moves to its next date and
+  stays open.
+- `D` completes the task and changes its line to `maestro: deleted MAE-57`, which hides it. To undo
+  it, reopen the task in Todoist.
+- maestro makes the two sections when it first needs them. It leaves subtasks, dates, priorities and
+  labels alone.
+- `P` moves a task only to a project that keeps its tasks in Todoist too. Its comments go with it.
+- The details of a task show its address in Todoist, or `in Todoist` when the line is too short.
+- Without a connection, the last known tasks stay on screen and the error line says why. A change
+  then fails.
+- Two projects cannot have the same `todoist_project`.
+- Everybody who shares the Todoist project can read the comments of your agents. The prompt does not
+  say so.
+
 ### Temp tasks
 
 `temp` is a project that maestro has built in, with the prefix `TMP`. Use it for a quick question
@@ -307,7 +355,7 @@ but each one in an empty folder of its own, with no git repository, branch or pu
 | `s` | launched in-progress task | put its agent to sleep (see Sleep); asks first when the agent is not ready |
 | `d`, then `y` | in-progress task | mark done and close its tab |
 | `d` | done task with a launch record | run its cleanup again |
-| `D`, then `y` | todo or backlog task, not launched | delete the task (see Task files and Tasks in GitHub issues) |
+| `D`, then `y` | todo or backlog task, not launched | delete the task (see Task files, Tasks in GitHub issues and Tasks in Todoist) |
 | `D`, then `y` | done task whose worktree was kept | delete the worktree and its uncommitted changes (see Done and cleanup) |
 | `b` | todo task, Tasks view | move to backlog |
 | `t` | backlog task, Backlog view | move to todo |
@@ -563,6 +611,7 @@ maestro review <ID>              make the review page of the task's PR, so that 
 maestro open <URL>               show the agent tab of the task in a maestro://task/<ID> link
 maestro waiting <ID>             show the task's agent as waiting for the user when its turn ends
 maestro web [--port <N>]         serve a web page with the tasks on this computer, until ctrl+c
+maestro login todoist            keep your Todoist API token, and list your Todoist projects
 maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
 maestro hook --agent <CLI> [<ID>]
                                  the same from a hook of codex or opencode; without an ID, $MAESTRO_TASK's
@@ -594,6 +643,8 @@ maestro comment "$id" "Found while testing the signup page."
 - The title is one argument, so quote it. It cannot start with `-`.
 - Without `-`, maestro does not read stdin and the task gets no description.
 
+`maestro login todoist` asks for the token without showing it. From a pipe, it reads all of stdin.
+
 ## How it works
 
 ### Store
@@ -606,6 +657,9 @@ maestro comment "$id" "Found while testing the signup page."
   issues/<project>/cache.json     the last known issues of a project with `backend: github`
   issues/<project>/suffixed.json  the issues that have a `G` in their ID
   issues/<project>/agents.json    the issues that run another agent CLI than their project's
+  todoist-token                   your Todoist API token, written by `maestro login todoist`
+  todoist/<project>/cache.json    the last known tasks of a project with `backend: todoist`
+  todoist/<project>/agents.json   its tasks that run another agent CLI than their project's
   launches/<project>/<ID>.json    one launch record per launched task
   reviews/<project>/<ID>.html     the page that `p` shows, until cleanup
   agents/<project>/<ID>.json      agent state, written by the hook
@@ -634,7 +688,8 @@ to back-ends. A back-end implements one of two traits in `src/store/backend.rs`:
                                      │         │ `backend` of each project
                                      │         v
                                      ├──> TaskBackend ──┬──> files
-                                     │                  └──> GitHub issues
+                                     │                  ├──> GitHub issues
+                                     │                  └──> Todoist
                                      └──> launches, agents, reviews, look
 ```
 
@@ -678,6 +733,21 @@ The GitHub back-end (`src/store/github.rs`) runs `gh api graphql` for every call
   CLI does not call `list`, so it never waits for a read of all issues.
 - The task files go through the `files` back-end. An ID with a file is that file's task.
 
+The Todoist back-end (`src/store/todoist.rs`) calls the Sync API with `curl` (`src/todoist.rs`):
+
+- Each answer has a token, and a request with that token gets only what changed since then. So a read
+  is one request for each project. The first one gets everything, then the completed tasks, because
+  the highest ID may be on one of them.
+- A write takes the lock of the project's `todoist/` folder, gets the changes, checks them, and then
+  sends its commands in one request. The answer brings the cache up to date.
+- Todoist runs the commands of a request in order and goes on after one that fails. The cache then
+  has what did change, and the command fails with Todoist's reason.
+- A read drops its result when the token in the cache changed in the meantime.
+- `curl` gets the whole request on stdin, because other users of the computer can see the arguments
+  of a process.
+
+`src/store/service.rs` has what this back-end and the GitHub one share.
+
 To add a back-end:
 
 1. Implement `TaskBackend` in a new file under `src/store/`.
@@ -685,8 +755,8 @@ To add a back-end:
    second place.
 3. Add the keys that link a project to the service to `Project` in `src/store/config.rs`.
 4. Run the tests of `src/store/tests/backend.rs` on it. They already run on the files, on a
-   back-end in memory and on GitHub issues, with a script in place of `gh` that remembers its
-   issues (`src/testkit/github.rs`).
+   back-end in memory, on GitHub issues and on Todoist. The last two have a script in place of `gh`
+   and `curl` that remembers its tasks (`src/testkit/github.rs`, `src/testkit/todoist.rs`).
 
 ### Launch
 
@@ -1395,7 +1465,13 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   it, then delete it.
 - Without a readable `config.yml`, the CLI looks for every task in files, so that agents can still
   write to those. A task of another back-end is then an unknown task.
-- A task cannot move from a file to an issue, or back.
+- A task cannot move from one back-end to another.
+- The Todoist back-end has run only against the fake in its tests. The real API has only refused a
+  wrong token. Nobody has checked yet that the answer to a command has what the command changed. When
+  it has nothing, maestro asks again.
+- Two computers that give out the same Todoist ID at the same moment sort it out at the next read:
+  the older task keeps the ID. An agent that was launched on the other one keeps a worktree with the
+  old ID.
 - Two computers that change one issue at the same moment can undo each other: GitHub has no call that
   changes an issue only when nobody else did. The lock covers one computer.
 - You need write access to the repository of the issues, to make the labels and to be assigned.
@@ -1494,7 +1570,18 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   numbers that task files already had.
 - The status of an issue is a label. A field of a GitHub project would need one more permission for
   `gh`, and the list of issues does not show it.
-- Old task files are not copied to GitHub. Their IDs are in branches, records and other tasks.
+- maestro calls Todoist's Sync API and not its MCP server. The MCP tools answer a language model: a
+  list shortens long descriptions, comments take a request for each task, and the creation date is
+  missing. The server also asks for an OAuth login, whose scope does not cover deletes.
+- The ID of a Todoist task is in its description, because Todoist has no field for it and a file here
+  would give each computer other IDs.
+- The status of a Todoist task is a section. A task is in one section at a time, while it can have
+  two labels, and the board of the project then shows the workflow.
+- The checklist of a Todoist task is text. Todoist completes the subtasks with their task, so a done
+  task would lose which items were open.
+- `D` completes a Todoist task, because Todoist cannot bring a deleted one back.
+- maestro runs `curl` as it runs `gh`, so it needs no HTTP client of its own.
+- Old task files are not copied to GitHub or Todoist. Their IDs are in branches, records and other tasks.
 - The back-ends are traits inside the binary. An HTTP server or plugins would each add a process to
   manage, and maestro has no daemon.
 - Projects and tasks have separate traits, because maestro must read the entry of a project to know

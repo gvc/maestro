@@ -51,8 +51,8 @@ struct Project<'a> {
     /// Zero means the default.
     keep_done_days: i64,
     archived: bool,
-    /// New tasks are GitHub issues.
-    issues: bool,
+    /// Where new tasks go.
+    backend: Backend,
     /// The built-in project, whose tasks run in empty folders. Its repo cannot change.
     built_in: bool,
     /// How many tasks have each status.
@@ -73,6 +73,8 @@ struct Task<'a> {
     checklist: Vec<Item<'a>>,
     comments: Vec<Comment<'a>>,
     issue: Option<Issue<'a>>,
+    /// The address of the task in Todoist.
+    link: Option<&'a str>,
     /// The done task is inside its keep period.
     kept: bool,
     /// The task's own agent CLI. None follows the project.
@@ -228,7 +230,7 @@ impl<'a> Project<'a> {
             model: &p.model,
             keep_done_days: p.keep_done_days,
             archived: p.archived,
-            issues: p.backend == Backend::Github,
+            backend: p.backend,
             built_in: p.is_temp(),
             counts,
         }
@@ -280,6 +282,7 @@ impl<'a> Task<'a> {
                 url: &i.url,
                 mine: i.mine,
             }),
+            link: t.link.as_deref(),
             kept: t.status == Status::Done && rules::kept(t, st.project(&t.project), now),
             agent_cli: t.agent,
             agent: agent(st, t),
