@@ -1,65 +1,189 @@
-//! The first prompt of a task's agent.
+//! The first prompt of a task's agent. Its text is in four files, in `prompts/` of the maestro
+//! home, where the user can edit them:
+//!
+//! - `task.md`: the prompt of a task;
+//! - `temp.md`: the prompt of a task of the built-in project;
+//! - `issue.md`: what `task.md` gets at its end for a GitHub issue in the project's repository;
+//! - `issue-other-repo.md`: the same for an issue in another repository.
+//!
+//! The defaults are compiled in from `prompts/` of the repository. maestro writes them to the
+//! home when it starts, and never over a file that is there.
 
 use std::fmt::Write;
+use std::fs;
+use std::io;
+use std::path::Path;
 
+use crate::error::{Error, Result};
 use crate::gotime;
-use crate::store::{IssueRef, Task};
+use crate::store::Task;
+use crate::template;
 
-/// Returns the first prompt of a task's agent: the task, then the work rules. `maestro` is the
-/// absolute path of the maestro binary, which the agent runs to write back to the task.
-pub fn prompt(t: &Task, branch: &str, maestro: &str) -> String {
-    let mut b = task_text(t);
-    let (id, cli) = (&t.id, shell_word(maestro));
-    let _ = write!(
-        b,
-        r#"
-Work rules:
-- Work in this worktree, on the branch {branch}.
-- Open a pull request only when you are asked for new work, such as a code or docs change. Open at most one pull request for this task.
-- For a question, a review or an investigation, answer without a pull request. Write the answer as an HTML page outside this worktree and show it for review.
-- To show a page, a document or another artifact for review, use scena when the scena command is available: scena open <file>. Without scena, publish it as a Claude artifact. Markdown files meant to be committed are not for review: commit them.
-- When you write a page for scena, use the scena skill with --taste index, its Swiss look, unless the task or the user asks for another taste or look.
-- To open a web page, use terminal-browser when the terminal-browser command is available: terminal-browser new-tab <url or file>. Without terminal-browser, use the default browser. With both commands, open the review with scena open --no-browser --json <file>, then open its launcher_url with terminal-browser new-tab.
-- Commits and the pull request must not show that maestro tracks this work. Keep the task ID and the maestro commands out of their titles, messages, description and comments: write "Fix the login redirect", not "Fix the login redirect ({id})".
-- When you end your turn with a question for the user, run this first, so that maestro shows that you wait for an answer: {cli} waiting {id}
-- When you finish a checklist item, tick it: {cli} check {id} <item number>
-- When the pull request is open, comment a short summary with its link: {cli} comment {id} "<summary and link>"
-  (or pipe the text into {cli} comment {id})
-  The user reads this summary above the diff. Say what changes, why, and what to check first. After a later push, comment what it changes, with the link again.
-- After each of these comments, run this: {cli} review {id}
-  It makes the page that the user reads in maestro, with your summary, the description and the diff of the pull request, so that it is ready to open. Run it again when you change the title or the description. Do not open this page or make another one for the pull request.
-"#
-    );
-    if let Some(issue) = &t.issue {
-        b.push_str(&issue_rules(issue));
-    }
-    b
+/// The folder of the prompts in the maestro home.
+pub const PROMPTS_DIR: &str = "prompts";
+
+/// A file of the prompts.
+struct File {
+    name: &'static str,
+    default: &'static str,
+    /// The placeholders that it may have.
+    known: &'static [&'static str],
+    /// Whether it must have `{{task}}`: without it the agent does not learn its task.
+    needs_task: bool,
 }
 
-/// Returns the first prompt of the agent of a task of the built-in project, which works in the
-/// empty folder `folder`, with no git: the task, then rules for a quick answer in the agent's tab.
-/// `maestro` is the absolute path of the maestro binary.
-pub fn temp_prompt(t: &Task, folder: &str, maestro: &str) -> String {
-    let mut b = task_text(t);
-    let (id, cli) = (&t.id, shell_word(maestro));
-    let _ = write!(
-        b,
-        r#"
-Work rules:
-- This is a quick task in an empty folder of its own: {folder}. It is not a git repository. Make no commit and open no pull request.
-- Answer here, in this terminal, as plain text. Write an HTML page or another document only when the user asks for one.
-- Keep the files you make in this folder, unless the user names another place. maestro deletes the folder when the user marks the task done.
-- To show a page or a document that the user asks for, use scena when the scena command is available: scena open <file>. Without scena, publish it as a Claude artifact. Use the scena skill with --taste index, its Swiss look, unless the user asks for another taste or look.
-- To open a web page, use terminal-browser when the terminal-browser command is available: terminal-browser new-tab <url or file>. Without terminal-browser, use the default browser.
-- When you end your turn with a question for the user, run this first, so that maestro shows that you wait for an answer: {cli} waiting {id}
-- When you finish a checklist item, tick it: {cli} check {id} <item number>
-"#
-    );
+const TASK: File = File {
+    name: "task.md",
+    default: include_str!("../../prompts/task.md"),
+    known: &["task", "maestro", "id", "branch"],
+    needs_task: true,
+};
+
+const TEMP: File = File {
+    name: "temp.md",
+    default: include_str!("../../prompts/temp.md"),
+    known: &["task", "maestro", "id", "folder"],
+    needs_task: true,
+};
+
+const ISSUE: File = File {
+    name: "issue.md",
+    default: include_str!("../../prompts/issue.md"),
+    known: &["maestro", "id", "url", "number"],
+    needs_task: false,
+};
+
+const ISSUE_OTHER_REPO: File = File {
+    name: "issue-other-repo.md",
+    default: include_str!("../../prompts/issue-other-repo.md"),
+    known: ISSUE.known,
+    needs_task: false,
+};
+
+impl File {
+    /// Reads the file from the maestro home `home`. A missing file gives the default.
+    fn read(&self, home: &Path) -> Result<String> {
+        let path = home.join(PROMPTS_DIR).join(self.name);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(self.default.to_owned()),
+            Err(e) => return Err(Error::path("open", &path, &e)),
+        };
+        let bad = |why: String| Error::other(format!("{}: {why}", path.display()));
+        let blank: Vec<(&str, &str)> = self.known.iter().map(|name| (*name, "")).collect();
+        template::fill(&text, &blank).map_err(bad)?;
+        if self.needs_task && !text.contains("{{task}}") {
+            return Err(bad("no {{task}}: the agent would not get its task".into()));
+        }
+        Ok(text)
+    }
+}
+
+/// Writes the prompts that are missing in the maestro home `home`, with their default text.
+pub fn write_missing_prompts(home: &Path) -> Result<()> {
+    let dir = home.join(PROMPTS_DIR);
+    fs::create_dir_all(&dir).map_err(|e| Error::path("mkdir", &dir, &e))?;
+    for file in [TASK, TEMP, ISSUE, ISSUE_OTHER_REPO] {
+        let path = dir.join(file.name);
+        if fs::symlink_metadata(&path).is_ok() {
+            continue;
+        }
+        // A link puts the whole text in place in one step, and fails when a file is there by now.
+        let tmp = dir.join(format!(".{}.{}", file.name, std::process::id()));
+        fs::write(&tmp, file.default).map_err(|e| Error::path("write", &tmp, &e))?;
+        let linked = fs::hard_link(&tmp, &path);
+        let _ = fs::remove_file(&tmp);
+        match linked {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
+                return Err(Error::path("write", &path, &e));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The text of the prompts, with their placeholders.
+pub struct Prompts {
+    task: String,
+    temp: String,
+    issue: String,
+    issue_other_repo: String,
+}
+
+impl Prompts {
+    /// Reads the prompts from the maestro home `home`. A missing file gives its default. An unknown
+    /// placeholder is an error, and so is a `task.md` or `temp.md` without `{{task}}`.
+    pub fn load(home: &Path) -> Result<Prompts> {
+        Ok(Prompts {
+            task: TASK.read(home)?,
+            temp: TEMP.read(home)?,
+            issue: ISSUE.read(home)?,
+            issue_other_repo: ISSUE_OTHER_REPO.read(home)?,
+        })
+    }
+
+    /// Returns the first prompt of a task's agent. `maestro` is the absolute path of the maestro
+    /// binary, which the agent runs to write back to the task.
+    pub fn task(&self, t: &Task, branch: &str, maestro: &str) -> String {
+        let cli = shell_word(maestro);
+        let mut b = render(
+            &self.task,
+            &[
+                ("task", &task_text(t)),
+                ("maestro", &cli),
+                ("id", &t.id),
+                ("branch", branch),
+            ],
+        );
+        if let Some(issue) = &t.issue {
+            let text = if issue.in_repo {
+                &self.issue
+            } else {
+                &self.issue_other_repo
+            };
+            b.push_str(&render(
+                text,
+                &[
+                    ("maestro", &cli),
+                    ("id", &t.id),
+                    ("url", &issue.url),
+                    ("number", &issue.number.to_string()),
+                ],
+            ));
+        }
+        b
+    }
+
+    /// Returns the first prompt of the agent of a task of the built-in project, which works in the
+    /// empty folder `folder`, with no git. `maestro` is the absolute path of the maestro binary.
+    pub fn temp(&self, t: &Task, folder: &str, maestro: &str) -> String {
+        render(
+            &self.temp,
+            &[
+                ("task", &task_text(t)),
+                ("maestro", &shell_word(maestro)),
+                ("id", &t.id),
+                ("folder", folder),
+            ],
+        )
+    }
+}
+
+/// Fills `text` and makes it end with one line break. Blank text gives nothing.
+fn render(text: &str, values: &[(&str, &str)]) -> String {
+    let text = text.trim_end();
+    if text.is_empty() {
+        return String::new();
+    }
+    // The placeholders were checked when the file was read.
+    let mut b = template::fill(text, values).unwrap_or_default();
+    b.push('\n');
     b
 }
 
 /// Returns the task as the first prompt gives it: its ID, project and title, then its
-/// description, numbered checklist and comments.
+/// description, numbered checklist and comments. It has no line break at its end.
 fn task_text(t: &Task) -> String {
     let mut b = format!(
         "Work on task {} of the project {}: {}\n",
@@ -87,23 +211,8 @@ fn task_text(t: &Task) -> String {
             let _ = write!(b, "\n{time}{by}:\n{}\n", c.text);
         }
     }
+    b.truncate(b.trim_end().len());
     b
-}
-
-/// Returns the work rules of a task that is a GitHub issue.
-fn issue_rules(issue: &IssueRef) -> String {
-    let IssueRef { number, url, .. } = issue;
-    let link = if issue.in_repo {
-        format!(
-            "Put \"Fixes #{number}\" in the description of the pull request, so that its merge closes the issue."
-        )
-    } else {
-        "It is in another repository, so do not name it in commits or in the pull request.".into()
-    };
-    format!(
-        "- This task is the GitHub issue {url}. {link}\n\
-         - Your comments on the task are comments on that issue, and other people read them. Write them for teammates: name neither maestro nor its commands.\n"
-    )
 }
 
 /// Returns `s` as one shell word: unchanged when it holds only safe characters, else

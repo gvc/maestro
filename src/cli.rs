@@ -11,7 +11,7 @@ use crate::agents::{self, TASK_ENV};
 use crate::claude::Payload;
 use crate::error::{Error, ErrorKind, Result, quote};
 use crate::exec::{self, Deadline};
-use crate::launch::Launcher;
+use crate::launch::{Launcher, write_missing_prompts};
 use crate::store::{self, AgentCli, Config, Status, Store, valid_id};
 use crate::{gh, rex, tui, usage, web};
 
@@ -236,6 +236,8 @@ fn run(
                 _ => return Err(Failure::Usage("web takes only --port <N>".into())),
             };
             let store = open_store(getenv)?;
+            // A launch uses the default text of a prompt that could not be written.
+            let _ = write_missing_prompts(&store.home);
             // In a Rex pane, focus goes to the app that shows the pane. Elsewhere PATH may have no
             // rex.
             let client = rex::Client {
@@ -489,6 +491,8 @@ fn run_tui(
     // While it holds, a web server leaves the merged and done tasks to this TUI. A home where files
     // cannot be locked is no reason not to open.
     let _open = store.lock_tui();
+    // A launch uses the default text of a prompt that could not be written.
+    let _ = write_missing_prompts(&store.home);
     let pane = getenv(rex::PANE_ENV);
     // Inside Rex, focus goes to the app that shows the TUI.
     let client = rex::Client {

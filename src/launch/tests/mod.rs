@@ -4,6 +4,7 @@ mod agents;
 mod cleanup;
 mod launch;
 mod pr;
+mod prompt;
 mod recover;
 mod review;
 mod skill;
@@ -18,7 +19,7 @@ use jiff::civil::date;
 use jiff::tz::{Offset, TimeZone};
 use tempfile::TempDir;
 
-use super::Launcher;
+use super::{Launcher, Prompts};
 use crate::exec::Deadline;
 use crate::store::{Project, Status, Store, Task};
 use crate::testkit::{self, Claude, Rex, git};
@@ -95,6 +96,18 @@ impl Env {
     fn worktree(&self) -> String {
         format!("{}/.claude/worktrees/MAE-1", self.project.repo)
     }
+}
+
+/// The default prompt of a task.
+fn prompt(t: &Task, branch: &str, maestro: &str) -> String {
+    let home = tempfile::tempdir().unwrap();
+    Prompts::load(home.path()).unwrap().task(t, branch, maestro)
+}
+
+/// The default prompt of a task of the built-in project.
+fn temp_prompt(t: &Task, folder: &str, maestro: &str) -> String {
+    let home = tempfile::tempdir().unwrap();
+    Prompts::load(home.path()).unwrap().temp(t, folder, maestro)
 }
 
 /// Writes `content` to the file `name` in the repository `dir` and commits it.

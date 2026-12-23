@@ -16,7 +16,7 @@ use jiff::ZonedDateTime;
 
 pub use name::{WORKTREES_DIR, branch_name, tab_label, worktree_path};
 pub(crate) use prompt::shell_word;
-pub use prompt::{prompt, temp_prompt};
+pub use prompt::{PROMPTS_DIR, Prompts, write_missing_prompts};
 pub use recover::Check;
 
 use crate::agents::{BIN_ENV, TASK_ENV};
@@ -163,6 +163,9 @@ impl Launcher {
         let cli = t.agent_cli(p);
         // A missing CLI stops the launch before it changes anything.
         let bin = self.bin(cli)?;
+        // So does a prompt file with an error. Each launch reads the files, so an edit needs no
+        // restart.
+        let prompts = Prompts::load(&self.store.home)?;
         let session = match cli {
             AgentCli::Claude => uuid::Uuid::new_v4().to_string(),
             // Codex names the session itself, and its hooks report it.
@@ -172,13 +175,13 @@ impl Launcher {
 
         let (path, branch, mut text) = if p.is_temp() {
             let path = self.store.make_temp_folder(id)?;
-            let text = temp_prompt(&t, &path, &self.maestro);
+            let text = prompts.temp(&t, &path, &self.maestro);
             (path, String::new(), text)
         } else {
             let path = worktree_path(&p.repo, id);
             let base = branch_name(&self.user, &t.title);
             let branch = self.ensure_worktree(deadline, &p.repo, &path, id, &base)?;
-            let text = prompt(&t, &branch, &self.maestro);
+            let text = prompts.task(&t, &branch, &self.maestro);
             (path, branch, text)
         };
         if let Some(plugin) = plugin {

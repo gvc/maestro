@@ -655,6 +655,7 @@ maestro comment "$id" "Found while testing the signup page."
 ```
 ~/.maestro/
   config.yml
+  prompts/                        the first prompts of agents, which you can edit (see Prompts)
   projects/<project>/<ID>.md      task files
   deleted/<project>/<ID>.md       task files that `D` deleted
   issues/<project>/cache.json     the last known issues of a project with `backend: github`
@@ -790,7 +791,8 @@ To add a back-end:
 4. Saves the Rex session, tab and pane in the record, then sets the task in progress.
 
 If Rex fails to open the tab, the record is removed and the worktree kept for the next try. A CLI
-that is not on the PATH stops the launch before it makes the worktree.
+that is not on the PATH stops the launch before it makes the worktree. So does a prompt file with an
+error (see Prompts).
 
 Branch names carry no task ID, so the git config key `maestro.<ID>.branch` tells a task's own
 branch from another task's. It holds every branch the task got, the current one last, and it stays
@@ -806,17 +808,41 @@ after cleanup deletes a branch. A new name is taken when:
 So a task relaunched after its branch was deleted gets a new name, such as `<user>/<slug>-2`. PR
 checks and cleanup read the branch from the launch record.
 
-The prompt carries the title, description, numbered checklist and comments, plus work rules: work
-on this branch, open a PR only when asked for new work and at most one, answer anything else
+The default prompt carries the title, description, numbered checklist and comments, plus work rules:
+work on this branch, open a PR only when asked for new work and at most one, answer anything else
 without a PR as an HTML page, show pages for review with scena (a Claude artifact without scena),
 write them in scena's Swiss look unless told otherwise, open web pages with terminal-browser (the
-default browser without it), keep the task ID and maestro out of commits and the PR, run
-`maestro waiting` before ending a turn with a question for the user, tick items with
-`maestro check`, comment the PR link and a short summary with `maestro comment`, and then make the
-PR's page with `maestro review`. For an issue, the prompt also gives its link and the
-rules above (see Tasks in GitHub issues), and names the author of each comment that is not yours.
-A launch with the key of a plugin adds its rules: `g` the grilling rules and `J` the junji rules
-(see Plugins).
+default browser without it), keep the task ID and maestro out of commits and the PR, run `maestro
+waiting` before ending a turn with a question for the user, tick items with `maestro check`, comment
+the PR link and a short summary with `maestro comment`, and then make the PR's page with `maestro
+review`. For an issue, the prompt also gives its link and the rules above (see Tasks in GitHub
+issues), and names the author of each comment that is not yours. A launch with the key of a plugin
+adds its rules: `g` the grilling rules and `J` the junji rules (see Plugins).
+
+### Prompts
+
+The text of the prompt is in four files in `~/.maestro/prompts/` (`$MAESTRO_HOME/prompts/`). Edit
+them to change what agents are told. Each launch reads them, so an edit needs no build and no
+restart. Agents that already run keep the prompt they got.
+
+| File | Text | Placeholders |
+|---|---|---|
+| `task.md` | the prompt of a task | `{{task}}` `{{maestro}}` `{{id}}` `{{branch}}` |
+| `temp.md` | the prompt of a task of the project `temp` | `{{task}}` `{{maestro}}` `{{id}}` `{{folder}}` |
+| `issue.md` | goes after `task.md` when the task is an issue of the project's repository | `{{maestro}}` `{{id}}` `{{url}}` `{{number}}` |
+| `issue-other-repo.md` | the same, for an issue of another repository | as `issue.md` |
+
+- `{{task}}` is the ID, project, title, description, checklist and comments of the task. `task.md`
+  and `temp.md` must have it. `{{maestro}}` is the path of the maestro binary, quoted for the shell.
+- Any other `{{...}}` is an error. A file with an error stops the launch, and the message names the
+  file.
+- The TUI and `maestro web` write the missing files when they start, with the default text from
+  `prompts/` of this repository. They never change a file that is there. To get a default back,
+  delete the file. Until the next start, launches use the default from the binary.
+- An empty `issue.md` or `issue-other-repo.md` adds nothing.
+- maestro depends on some of the rules. Without `maestro waiting`, a task that waits for your answer
+  shows as ready. Without `maestro comment` and `maestro review`, the page of a pull request has no
+  summary from the agent and is not ready before you press `p`.
 
 ### Plugins
 
@@ -1427,8 +1453,10 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - maestro does not find a skill that a Claude Code plugin has outside its `skills/` folder when only
   the marketplace entry names the path, and not `plugin.json`. It also ignores `skillOverrides` in
   Claude Code's settings, so `g` or `J` stays when its skill is turned off there.
-- Plugins are only launch modes. The tool lines of the work rules (scena, terminal-browser), the
-  back-ends and the looks are still built into the binary.
+- Plugins are only launch modes. The back-ends and the looks are still built into the binary.
+- A new version of maestro does not update the files in `~/.maestro/prompts/`, whether you
+  edited them or not. Delete a file to get the new default.
+- The prompts are the same for all projects.
 - A plugin's rules cannot be turned off per project. A plugin with a `skill` can: the project's
   agents then lack the skill.
 - There is no command that lists the plugins or copies a built-in one into `~/.maestro/plugins/`.
@@ -1786,7 +1814,12 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - A name under `plugins:` that matches no plugin is an error, as unknown keys of `config.yml` are,
   so a typo does not leave a plugin on. It does not stop the projects from loading: the CLI and the
   TUI still work.
-- Templates know only `{{maestro}}` and `{{id}}`, and any other placeholder fails when the plugin is
+- The prompts are files in the maestro home, so a change needs no build. maestro writes them there,
+  so you edit a file that exists and do not have to find the default text first. The defaults stay
+  in the binary for a new home and for a deleted file.
+- A prompt file with an error stops the launch. With the default in its place, an agent would start
+  without your rules and you might not notice.
+- Rules know only `{{maestro}}` and `{{id}}`, and any other placeholder fails when the plugin is
   read, not in an agent's prompt. The task's title, branch and project are already in the prompt.
 - The web page gets the plugins from the server: their keys, labels and help, and for each task
   whether each one can run. A new plugin needs no change to the web app.

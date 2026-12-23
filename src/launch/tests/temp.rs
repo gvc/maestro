@@ -7,7 +7,7 @@ use std::path::Path;
 use super::*;
 use crate::claude;
 use crate::gh;
-use crate::launch::{Check, temp_prompt};
+use crate::launch::Check;
 use crate::store::{Launch, RexPane, TEMP_PREFIX, TEMP_PROJECT, temp_dir};
 use crate::testkit::Gh;
 

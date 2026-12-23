@@ -23,6 +23,7 @@ use serde::Deserialize;
 use crate::error::{Error, reason};
 use crate::launch::shell_word;
 use crate::store::{CONFIG_FILE, PluginSetting};
+use crate::template;
 
 /// The folder of the user's plugins in the maestro home.
 pub const PLUGINS_DIR: &str = "plugins";
@@ -123,7 +124,8 @@ impl Plugin {
         if rules.is_empty() {
             return Err(format!("{}: no rules", file(RULES_FILE)));
         }
-        fill(rules, "", "").map_err(|e| format!("{}: {e}", file(RULES_FILE)))?;
+        template::fill(rules, &[("maestro", ""), ("id", "")])
+            .map_err(|e| format!("{}: {e}", file(RULES_FILE)))?;
         Ok(Plugin {
             name: name.to_owned(),
             key: m.key,
@@ -151,35 +153,11 @@ impl Plugin {
     /// binary.
     pub fn rules(&self, id: &str, maestro: &str) -> String {
         // The placeholders were checked when the plugin was read.
-        let rules = fill(&self.rules, &shell_word(maestro), id).unwrap_or_default();
+        let cli = shell_word(maestro);
+        let values = [("maestro", cli.as_str()), ("id", id)];
+        let rules = template::fill(&self.rules, &values).unwrap_or_default();
         format!("\n{rules}\n")
     }
-}
-
-/// Fills the placeholders of `rules`: `{{maestro}}` with `maestro` and `{{id}}` with `id`. Any
-/// other placeholder is an error, and so is a `{{` without its `}}`.
-fn fill(rules: &str, maestro: &str, id: &str) -> Result<String, String> {
-    let mut out = String::with_capacity(rules.len());
-    let mut rest = rules;
-    while let Some(open) = rest.find("{{") {
-        out.push_str(&rest[..open]);
-        let inside = &rest[open + 2..];
-        let Some(close) = inside.find("}}") else {
-            return Err("{{ without }}".into());
-        };
-        match &inside[..close] {
-            "maestro" => out.push_str(maestro),
-            "id" => out.push_str(id),
-            other => {
-                return Err(format!(
-                    "unknown placeholder {{{{{other}}}}}: use {{{{maestro}}}} or {{{{id}}}}"
-                ));
-            }
-        }
-        rest = &inside[close + 2..];
-    }
-    out.push_str(rest);
-    Ok(out)
 }
 
 /// Reports whether `name` can name a plugin: as a project, `^[A-Za-z0-9][A-Za-z0-9._-]*$`.

@@ -5,7 +5,6 @@ use std::fs;
 
 use super::*;
 use crate::agents::{self, BIN_ENV, TASK_ENV};
-use crate::launch::prompt;
 use crate::store::{AgentCli, AgentState, Launch};
 use crate::{codex, opencode};
 

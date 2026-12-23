@@ -9,7 +9,7 @@ use crate::error::ErrorKind;
 use crate::gh;
 use crate::launch::git::{branch_key, same_path};
 use crate::launch::name::MAX_TAB_TITLE;
-use crate::launch::{branch_name, prompt, tab_label};
+use crate::launch::{branch_name, tab_label};
 use crate::plugin::Plugins;
 use crate::store::{self, Launch, RexPane};
 use crate::testkit::Gh;
