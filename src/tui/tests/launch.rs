@@ -330,8 +330,11 @@ impl PrModel {
         run(&mut self.m, cmds, true);
     }
 
-    /// Moves the selection down to task `id`.
+    /// Moves the selection to the top of the list, then down to task `id`.
     pub fn select(&mut self, id: &str) {
+        for _ in 0..10 {
+            self.press("up");
+        }
         for _ in 0..10 {
             if selected_line(&self.m).contains(&format!("{id} ")) {
                 return;

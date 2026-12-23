@@ -526,6 +526,8 @@ impl Model {
     }
 
     fn apply(&mut self, loaded: Loaded) {
+        let rows = self.rows();
+        let was_put_away = self.put_away(&self.selected);
         match (&self.config_read, loaded.config) {
             (None, config) => self.config_read = Some(config.unwrap_or_default()),
             // An open form names its project by its place in the config, so a change waits for it.
@@ -575,7 +577,29 @@ impl Model {
             let done = |t: &Task| t.status == Status::Done && key_of(t) == *k;
             self.launches.contains_key(k) && !tasks.iter().any(done)
         });
+        if !was_put_away && self.put_away(&self.selected) {
+            self.select_neighbor(&rows);
+        }
         self.reselect(self.sel_index);
+    }
+
+    /// Whether task `k` is done or its agent sleeps: the user is finished with it for now.
+    fn put_away(&self, k: &TaskKey) -> bool {
+        self.asleep(k) || self.task(k).is_some_and(|t| t.status == Status::Done)
+    }
+
+    /// Selects the row that was below the selected one in `before`, the rows of the last read, or
+    /// the one above it when there is none below. Rows that left the list since are skipped. The
+    /// selection stays when no other row is left.
+    fn select_neighbor(&mut self, before: &[TaskKey]) {
+        let Some(i) = before.iter().position(|k| *k == self.selected) else {
+            return;
+        };
+        let rows = self.rows();
+        let mut near = before[i + 1..].iter().chain(before[..i].iter().rev());
+        if let Some(k) = near.find(|k| rows.contains(k)) {
+            self.selected = k.clone();
+        }
     }
 
     fn press(&mut self, key: &Key) -> Vec<Cmd> {

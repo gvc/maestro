@@ -349,13 +349,14 @@ fn test_japanese_shows_in_the_dark_mode_only() {
     }
 }
 
-/// MAE-2 launched and put to sleep in the middle of a turn, with the cyber look at rest.
+/// MAE-2 launched, put to sleep in the middle of a turn and selected again, with the cyber look at
+/// rest.
 fn asleep(width: u16, height: u16) -> (TempDir, Model) {
     let (dir, s, cfg) = cyber_fixture();
     record(&s, "MAE-2", 2, Cleanup::default());
     let mut m = open_with_launcher(&s, &cfg, Arc::new(Fake::new(&s)));
     m.update(Msg::Size(width, height));
-    for k in ["s", "y"] {
+    for k in ["s", "y", "down"] {
         let cmds = m.update(key(k));
         run(&mut m, cmds, true);
     }

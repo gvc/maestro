@@ -110,6 +110,36 @@ fn test_d_key_on_a_task_not_launched() {
     assert!(!hints(&m).contains("d "), "{}", hints(&m));
 }
 
+/// The cursor does not follow a done task to the Done group, where its cleanup runs.
+#[test]
+fn test_done_moves_the_cursor_to_the_next_task() {
+    let (_dir, f) = new_pr_fixture();
+    f.calls().kept = "uncommitted changes in 1 file".into(); // so MAE-2 stays listed
+    let mut p = open_pr(&f);
+    mark_done(&mut p);
+    index_of(&screen(&p.m), "✓ Done 1");
+    assert!(selected_line(&p.m).contains("MAE-1 "));
+    later(&mut p);
+    assert!(selected_line(&p.m).contains("MAE-1 "));
+
+    // From the last row, the cursor goes up.
+    let (_dir, f) = new_pr_fixture();
+    f.calls().kept = "uncommitted changes in 1 file".into();
+    create(
+        &f.store,
+        &project("alpha", "ALP"),
+        "Above",
+        Status::InProgress,
+    ); // ALP-1
+    for id in ["MAE-1", "WOR-1"] {
+        f.store.set_status(id, Status::Backlog).unwrap();
+    }
+    let mut p = open_pr(&f);
+    p.select("MAE-2");
+    mark_done(&mut p);
+    assert!(selected_line(&p.m).contains("ALP-1 "));
+}
+
 // go: internal/tui TestKeptWorktreeShowsWhy
 #[test]
 fn test_kept_worktree_shows_why() {
@@ -117,6 +147,7 @@ fn test_kept_worktree_shows_why() {
     f.calls().kept = "uncommitted changes in 2 files".into();
     let mut p = open_pr(&f);
     mark_done(&mut p);
+    p.select("MAE-2");
 
     let lines = screen(&p.m);
     let done = index_of(&lines, "✓ Done 1");
@@ -170,6 +201,7 @@ fn test_shift_d_deletes_a_kept_worktree() {
     assert!(p.m.confirm.is_none() && !hints(&p.m).contains("D delete"));
 
     mark_done(&mut p);
+    p.select("MAE-2");
     p.press("D");
     assert_eq!(
         hints(&p.m),
@@ -202,6 +234,7 @@ fn test_shift_d_failure_shows_and_can_be_tried_again() {
     f.calls().kept = "uncommitted changes in 1 file".into();
     let mut p = open_pr(&f);
     mark_done(&mut p);
+    p.select("MAE-2");
 
     f.calls().clean_err = Some("git worktree: Permission denied".into());
     p.press("D");
@@ -224,6 +257,7 @@ fn test_cleanup_failure_shows_in_the_work_line() {
     f.calls().clean_err = Some("rex window close: server not running".into());
     let mut p = open_pr(&f);
     mark_done(&mut p);
+    p.select("MAE-2");
 
     assert_eq!(
         work_line(&p.m),
@@ -253,6 +287,7 @@ fn test_cleanup_while_running() {
     f.calls().kept = "uncommitted changes in 1 file".into();
     let mut p = open_pr(&f);
     mark_done(&mut p);
+    p.select("MAE-2");
     let cmds = p.m.update(key("d")); // the cleanup command does not run yet
     assert!(!cmds.is_empty(), "d on a kept worktree returned no command");
     assert_eq!(work_line(&p.m), "dev/mae-2-fix · cleaning up");
