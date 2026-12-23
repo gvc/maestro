@@ -47,6 +47,7 @@ pub(super) fn task(issue: &Issue, id: &str, p: &Project) -> Task {
             mine: issue.viewer_did_author,
             in_repo: p.issues_repo.is_empty(),
         }),
+        link: None,
         raw: Vec::new(),
     }
 }
@@ -138,7 +139,7 @@ fn comments(issue: &Issue) -> Vec<Comment> {
 }
 
 /// GitHub writes times in UTC. The TUI shows a time in the zone that it has.
-fn local_time(time: &str) -> Option<ZonedDateTime> {
+pub(super) fn local_time(time: &str) -> Option<ZonedDateTime> {
     parse_rfc3339(time).map(|t| t.with_time_zone(TimeZone::system()))
 }
 
@@ -147,16 +148,16 @@ fn unix_lines(text: &str) -> String {
 }
 
 /// The parts of the text of an issue.
-struct Text {
+pub(super) struct Text {
     /// Everything outside the checklist sections, without the blank space around it.
-    description: String,
+    pub description: String,
     /// The checklist sections, with their headings.
     sections: String,
-    checklist: Vec<ChecklistItem>,
+    pub checklist: Vec<ChecklistItem>,
 }
 
 impl Text {
-    fn of(body: &str) -> Text {
+    pub fn of(body: &str) -> Text {
         let body = unix_lines(body);
         let mut description: Vec<&[u8]> = Vec::new();
         let mut sections: Vec<&[u8]> = Vec::new();
@@ -220,7 +221,7 @@ pub(super) fn edited_body(body: &str, edit: &TaskEdit, want: &Task) -> Result<St
     }
     let got = Text::of(&out);
     if got.description != want.description || got.checklist != want.checklist {
-        return Err(Error::other("the text of an issue cannot hold this edit"));
+        return Err(Error::other("the text cannot hold this edit"));
     }
     Ok(out)
 }

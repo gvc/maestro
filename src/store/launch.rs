@@ -9,8 +9,9 @@ use serde::Serialize;
 use serde::de::MapAccess;
 
 use super::record::{Fill, GoStruct, read_record, read_time, read_value, write_record, write_time};
-use super::{AgentCli, Store, config, read_dir, valid_id};
+use super::{AgentCli, Store, config, create_dir_all, read_dir, valid_id};
 use crate::error::{Error, ErrorKind, Result, quote};
+use crate::filepath;
 
 /// The directory, inside the maestro home, that holds one directory of launch records per
 /// project.
@@ -83,6 +84,41 @@ impl GoStruct for Launch {
             7 => read_value(map, &mut self.asleep),
             _ => read_value(map, &mut self.agent),
         }
+    }
+}
+
+impl Launch {
+    /// Whether the task is of the built-in project: its agent works in a folder of its own, with
+    /// no git, branch or pull request.
+    pub fn is_temp(&self) -> bool {
+        self.project == config::TEMP_PROJECT
+    }
+
+    /// The word for the folder of the agent, in messages: worktree, or folder for a temp task.
+    pub fn place(&self) -> &'static str {
+        if self.is_temp() { "folder" } else { "worktree" }
+    }
+}
+
+impl Store {
+    /// The folder of task `id` of the built-in project: `tmp/<id>` in the maestro home, as an
+    /// absolute path. Its launch makes it, and its cleanup deletes it.
+    pub fn temp_folder(&self, id: &str) -> String {
+        filepath::join(&[&config::temp_dir(&self.home), id])
+    }
+
+    /// Makes the folder of task `id` of the built-in project, and returns its path. A folder that
+    /// is there already stays as it is.
+    pub fn make_temp_folder(&self, id: &str) -> Result<String> {
+        if !valid_id(id) {
+            return Err(Error::new(
+                ErrorKind::InvalidId,
+                format!("invalid task ID {}", quote(id)),
+            ));
+        }
+        let dir = self.temp_folder(id);
+        create_dir_all(dir.as_ref())?;
+        Ok(dir)
     }
 }
 

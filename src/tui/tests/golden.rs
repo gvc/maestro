@@ -192,7 +192,7 @@ fn stopped(size: (u16, u16)) -> State {
 /// MAE-5 put to sleep.
 fn sleeping(size: (u16, u16)) -> State {
     let mut state = stopped(size);
-    keys(&mut state, &["s"]);
+    keys(&mut state, &["s", "up"]); // back to MAE-5 from the task below it
     state
 }
 

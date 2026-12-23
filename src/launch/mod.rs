@@ -1,5 +1,6 @@
 //! Gives a task its agent: a git worktree and branch, a launch record, and a Rex tab that runs the
-//! agent's CLI in the worktree: Claude Code, Codex or opencode.
+//! agent's CLI in the worktree: Claude Code, Codex or opencode. A task of the built-in project gets
+//! an empty folder in place of the worktree, and no branch.
 
 mod cleanup;
 mod git;
@@ -14,8 +15,8 @@ use std::sync::Mutex;
 use jiff::ZonedDateTime;
 
 pub use name::{WORKTREES_DIR, branch_name, tab_label, worktree_path};
-pub use prompt::prompt;
 pub(crate) use prompt::shell_word;
+pub use prompt::{PROMPTS_DIR, Prompts, write_missing_prompts};
 pub use recover::Check;
 
 use crate::agents::{BIN_ENV, TASK_ENV};
@@ -106,7 +107,7 @@ impl Launcher {
     /// Gives the task `id` of project `p` its agent, in this order:
     ///
     /// 1. the git worktree and branch, from the project repository, with the branch recorded in
-    ///    the repository's git config;
+    ///    the repository's git config; for the built-in project, an empty folder and no branch;
     /// 2. the launch record (agent CLI, worktree, branch, session ID);
     /// 3. a Rex tab, in the session labelled with the project name, running the task's agent CLI
     ///    with maestro's hooks and the launch prompt;
@@ -168,10 +169,15 @@ impl Launcher {
         if self.store.get_launch(&p.name, id).is_ok() {
             return Err(store::launched_error(id));
         }
-        check_repo(p)?;
+        if !p.is_temp() {
+            check_repo(p)?;
+        }
         let cli = t.agent_cli(p);
         // A missing CLI stops the launch before it changes anything.
         let bin = self.bin(cli)?;
+        // So does a prompt file with an error. Each launch reads the files, so an edit needs no
+        // restart.
+        let prompts = Prompts::load(&self.store.home)?;
         let session = match cli {
             AgentCli::Claude => uuid::Uuid::new_v4().to_string(),
             // Codex names the session itself, and its hooks report it.
@@ -179,12 +185,18 @@ impl Launcher {
             AgentCli::Opencode => opencode::new_session_id(),
         };
 
-        let path = worktree_path(&p.repo, id);
-        let base = branch_name(&self.user, &t.title);
-        let branch = self.ensure_worktree(deadline, &p.repo, &path, id, &base)?;
-
-        let mut text = prompt(&t, &branch, &self.maestro);
-        text.push_str(&self.backend_rules(p, &t));
+        let (path, branch, mut text) = if p.is_temp() {
+            let path = self.store.make_temp_folder(id)?;
+            let text = prompts.temp(&t, &path, &self.maestro);
+            (path, String::new(), text)
+        } else {
+            let path = worktree_path(&p.repo, id);
+            let base = branch_name(&self.user, &t.title);
+            let branch = self.ensure_worktree(deadline, &p.repo, &path, id, &base)?;
+            let mut text = prompts.task(&t, &branch, &self.maestro);
+            text.push_str(&self.backend_rules(p, &t));
+            (path, branch, text)
+        };
         if let Some(plugin) = plugin {
             text.push_str(&plugin.rules(id, &self.maestro));
         }
@@ -351,8 +363,11 @@ impl Launcher {
     }
 
     /// Returns the pull request of the launched task's branch, or `None` when the branch has
-    /// none. gh runs in the task's worktree.
+    /// none. gh runs in the task's worktree. A temp task has no branch, so no pull request.
     pub fn pr(&self, deadline: Deadline, rec: &Launch) -> Result<Option<gh::Pr>> {
+        if rec.is_temp() {
+            return Ok(None);
+        }
         self.gh_client()?
             .pr_for_branch(deadline, &rec.worktree, &rec.branch)
     }
@@ -424,6 +439,12 @@ impl Launcher {
     pub fn merge(&self, deadline: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()> {
         self.gh_client()?
             .merge(deadline, &rec.worktree, &pr.url, &pr.head_ref_oid)
+    }
+
+    /// Opens pull request `pr` on GitHub, in the default browser. The review page cannot link to
+    /// it: scena refuses a page with an address in a link.
+    pub fn browse_pr(&self, deadline: Deadline, pr: &gh::Pr) -> Result<()> {
+        self.gh_client()?.browse(deadline, &pr.url)
     }
 
     fn gh_client(&self) -> Result<&gh::Client> {

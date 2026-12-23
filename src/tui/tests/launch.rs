@@ -43,6 +43,8 @@ pub(super) struct Calls {
     pub pr_checks: Vec<String>,
     pub shown: Vec<String>, // project/ID#number
     pub show_err: Option<String>,
+    pub browsed: Vec<String>, // URL
+    pub browse_err: Option<String>,
     pub merged: Vec<String>, // project/ID#number
     pub merge_err: Option<String>,
 
@@ -201,6 +203,12 @@ impl Launcher for Fake {
         fail(&calls.show_err)
     }
 
+    fn browse_pr(&self, _: Deadline, pr: &gh::Pr) -> Result<()> {
+        let mut calls = self.calls();
+        calls.browsed.push(pr.url.clone());
+        fail(&calls.browse_err)
+    }
+
     fn merge(&self, _: Deadline, rec: &Launch, pr: &gh::Pr) -> Result<()> {
         let mut calls = self.calls();
         let merged = format!("{}/{}#{}", rec.project, rec.id, pr.number);
@@ -322,8 +330,11 @@ impl PrModel {
         run(&mut self.m, cmds, true);
     }
 
-    /// Moves the selection down to task `id`.
+    /// Moves the selection to the top of the list, then down to task `id`.
     pub fn select(&mut self, id: &str) {
+        for _ in 0..10 {
+            self.press("up");
+        }
         for _ in 0..10 {
             if selected_line(&self.m).contains(&format!("{id} ")) {
                 return;

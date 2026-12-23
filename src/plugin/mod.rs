@@ -30,7 +30,8 @@ use serde::Deserialize;
 
 use crate::error::{Error, reason};
 use crate::launch::shell_word;
-use crate::store::{Backend, CONFIG_FILE, PluginSetting, Task};
+use crate::store::{Backend, CONFIG_FILE, IssueRef, PluginSetting, Task};
+use crate::template;
 
 /// The folder of the user's plugins in the maestro home.
 pub const PLUGINS_DIR: &str = "plugins";
@@ -40,7 +41,7 @@ const RULES_FILE: &str = "rules.md";
 
 /// The keys of the list that maestro itself uses, which no plugin can take. Keep it in step with
 /// `Model::press` and the views of the TUI, and with `press` in `web/src/App.tsx`.
-pub(crate) const RESERVED_KEYS: &str = "q?/nNPeapmsdDcjkbt12345";
+pub(crate) const RESERVED_KEYS: &str = "q?/nNPeapomsdDcjkbt12345";
 
 /// A plugin that comes with maestro.
 struct Builtin {
@@ -171,7 +172,8 @@ impl Plugin {
         if rules.is_empty() {
             return Err(format!("{}: no rules", file(RULES_FILE)));
         }
-        fill(rules, &Vars::launch("", "")).map_err(|e| format!("{}: {e}", file(RULES_FILE)))?;
+        template::fill(rules, &[("maestro", ""), ("id", "")], &[])
+            .map_err(|e| format!("{}: {e}", file(RULES_FILE)))?;
         Ok(Plugin {
             name: name.to_owned(),
             key: m.key,
@@ -189,12 +191,14 @@ impl Plugin {
     /// binary.
     pub fn rules(&self, id: &str, maestro: &str) -> String {
         // The placeholders were checked when the plugin was read.
-        let rules = fill(&self.rules, &Vars::launch(&shell_word(maestro), id)).unwrap_or_default();
+        let cli = shell_word(maestro);
+        let values = [("maestro", cli.as_str()), ("id", id)];
+        let rules = template::fill(&self.rules, &values, &[]).unwrap_or_default();
         format!("\n{rules}\n")
     }
 }
 
-/// The plugin of a back-end other than the files: the rules that the agent of one of its tasks
+/// The plugin of a back-end: the rules that the agent of one of its tasks
 /// gets after the work rules. Its code is compiled into maestro.
 ///
 /// The rules of the GitHub issues back-end know these placeholders besides `{{maestro}}` and
@@ -215,10 +219,6 @@ pub struct BackendPlugin {
     rules: String,
 }
 
-/// The placeholders of the rules of the GitHub issues back-end, besides those of every plugin.
-const ISSUE_VALUES: [&str; 2] = ["url", "number"];
-const ISSUE_FLAGS: [&str; 1] = ["in_repo"];
-
 impl BackendPlugin {
     /// Reads the plugin of a back-end from the text of its two files. `file` names a file of the
     /// plugin in errors.
@@ -238,8 +238,8 @@ impl BackendPlugin {
             ));
         };
         let rules = trim_rules(rules);
-        let vars = Vars::backend(backend, "", "", None);
-        fill(rules, &vars).map_err(|e| format!("{}: {e}", file(RULES_FILE)))?;
+        fill_backend(rules, backend, "", "", &IssueRef::default())
+            .map_err(|e| format!("{}: {e}", file(RULES_FILE)))?;
         Ok(BackendPlugin {
             name: name.to_owned(),
             backend,
@@ -252,123 +252,51 @@ impl BackendPlugin {
     /// with a line break. Empty when the rules are, and for a task that the back-end keeps in a
     /// file. `maestro` is the absolute path of the maestro binary.
     pub fn rules(&self, t: &Task, maestro: &str) -> String {
-        let (Backend::Github, Some(_)) = (self.backend, &t.issue) else {
+        let Some(issue) = &t.issue else {
             return String::new();
         };
-        if self.rules.is_empty() {
-            return String::new();
-        }
-        let vars = Vars::backend(self.backend, &shell_word(maestro), &t.id, Some(t));
         // The placeholders were checked when the plugin was read.
-        let rules = fill(&self.rules, &vars).unwrap_or_default();
-        format!("{rules}\n")
+        let rules = fill_backend(
+            &self.rules,
+            self.backend,
+            &shell_word(maestro),
+            &t.id,
+            issue,
+        )
+        .unwrap_or_default();
+        // A section can leave nothing.
+        match rules.trim_end() {
+            "" => String::new(),
+            rules => format!("{rules}\n"),
+        }
     }
+}
+
+/// Fills the placeholders of `rules`, the rules of the plugin of `backend`: `maestro`, the maestro
+/// binary as a shell word, the task ID `id`, and those of the back-end's own tasks.
+fn fill_backend(
+    rules: &str,
+    backend: Backend,
+    maestro: &str,
+    id: &str,
+    issue: &IssueRef,
+) -> Result<String, String> {
+    let number = issue.number.to_string();
+    let mut values = vec![("maestro", maestro), ("id", id)];
+    let mut flags = Vec::new();
+    match backend {
+        Backend::Files | Backend::Todoist => {}
+        Backend::Github => {
+            values.extend([("url", issue.url.as_str()), ("number", number.as_str())]);
+            flags.push(("in_repo", issue.in_repo));
+        }
+    }
+    template::fill(rules, &values, &flags)
 }
 
 /// The rules of `rules.md`, without the blank lines before them and the blank space after them.
 fn trim_rules(rules: &str) -> &str {
     rules.trim_start_matches(['\n', '\r']).trim_end()
-}
-
-/// What the placeholders of rules stand for. A value replaces `{{name}}`. A flag keeps the text
-/// between `{{#name}}` and `{{/name}}` when it is true, and that between `{{^name}}` and
-/// `{{/name}}` when it is false.
-struct Vars {
-    values: Vec<(&'static str, String)>,
-    flags: Vec<(&'static str, bool)>,
-}
-
-impl Vars {
-    /// The placeholders of every plugin: `maestro`, the maestro binary as a shell word, and `id`.
-    fn launch(maestro: &str, id: &str) -> Vars {
-        Vars {
-            values: vec![("maestro", maestro.to_owned()), ("id", id.to_owned())],
-            flags: Vec::new(),
-        }
-    }
-
-    /// The placeholders of the rules of `backend`, for task `t`. Without a task, the values are
-    /// empty and the flags false, to check rules.
-    fn backend(backend: Backend, maestro: &str, id: &str, t: Option<&Task>) -> Vars {
-        let mut vars = Vars::launch(maestro, id);
-        match backend {
-            Backend::Files => {}
-            Backend::Github => {
-                let issue = t.and_then(|t| t.issue.clone()).unwrap_or_default();
-                let values = [issue.url, issue.number.to_string()];
-                vars.values.extend(ISSUE_VALUES.into_iter().zip(values));
-                let flags = [issue.in_repo];
-                vars.flags.extend(ISSUE_FLAGS.into_iter().zip(flags));
-            }
-        }
-        vars
-    }
-
-    fn value(&self, name: &str) -> Option<&str> {
-        let found = self.values.iter().find(|(n, _)| *n == name);
-        found.map(|(_, v)| v.as_str())
-    }
-
-    fn flag(&self, name: &str) -> Option<bool> {
-        let found = self.flags.iter().find(|(n, _)| *n == name);
-        found.map(|(_, on)| *on)
-    }
-
-    /// The placeholders, for an error: "{{maestro}} or {{id}}".
-    fn names(&self) -> String {
-        let values = self.values.iter().map(|(n, _)| format!("{{{{{n}}}}}"));
-        let flags = self
-            .flags
-            .iter()
-            .flat_map(|(n, _)| [format!("{{{{#{n}}}}}"), format!("{{{{^{n}}}}}")]);
-        let names: Vec<String> = values.chain(flags).collect();
-        match names.split_last() {
-            Some((last, [])) => last.clone(),
-            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
-            None => String::new(),
-        }
-    }
-}
-
-/// Fills the placeholders of `rules` with `vars`. Any other placeholder is an error, and so are a
-/// `{{` without its `}}` and a section without its end.
-fn fill(rules: &str, vars: &Vars) -> Result<String, String> {
-    let mut out = String::with_capacity(rules.len());
-    // The sections that the text is in: each one's tag, and whether its text shows.
-    let mut sections: Vec<(&str, bool)> = Vec::new();
-    let shows = |sections: &[(&str, bool)]| sections.iter().all(|(_, on)| *on);
-    let mut rest = rules;
-    while let Some(open) = rest.find("{{") {
-        if shows(&sections) {
-            out.push_str(&rest[..open]);
-        }
-        let inside = &rest[open + 2..];
-        let Some(close) = inside.find("}}") else {
-            return Err("{{ without }}".into());
-        };
-        let tag = &inside[..close];
-        rest = &inside[close + 2..];
-        let unknown = || format!("unknown placeholder {{{{{tag}}}}}: use {}", vars.names());
-        if let Some(name) = tag.strip_prefix('/') {
-            match sections.pop() {
-                Some((start, _)) if start[1..] == *name => {}
-                _ => return Err(format!("{{{{{tag}}}}} ends no section")),
-            }
-        } else if let Some(name) = tag.strip_prefix(['#', '^']) {
-            let on = vars.flag(name).ok_or_else(unknown)?;
-            sections.push((tag, on == tag.starts_with('#')));
-        } else {
-            let value = vars.value(tag).ok_or_else(unknown)?;
-            if shows(&sections) {
-                out.push_str(value);
-            }
-        }
-    }
-    if let Some((start, _)) = sections.last() {
-        return Err(format!("{{{{{start}}}}} without {{{{/{}}}}}", &start[1..]));
-    }
-    out.push_str(rest);
-    Ok(out)
 }
 
 /// Reports whether `name` can name a plugin: as a project, `^[A-Za-z0-9][A-Za-z0-9._-]*$`.

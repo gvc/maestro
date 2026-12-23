@@ -21,7 +21,9 @@ mod off;
 mod project;
 pub(crate) mod record;
 mod review;
+mod service;
 mod task;
+mod todoist;
 mod yaml;
 
 #[cfg(test)]
@@ -40,8 +42,8 @@ use jiff::ZonedDateTime;
 pub use agent::{AGENTS_DIR, Agent, AgentState};
 pub use backend::{Backend, Change, ProjectBackend, ProjectCheck, TaskBackend, TaskEdit};
 pub use config::{
-    AgentCli, CONFIG_FILE, Config, DEFAULT_KEEP_DONE_DAYS, PluginSetting, Project, default_prefix,
-    load_config, parse_config,
+    AgentCli, CONFIG_FILE, Config, DEFAULT_KEEP_DONE_DAYS, PluginSetting, Project, TEMP_DIR,
+    TEMP_PREFIX, TEMP_PROJECT, default_prefix, load_config, parse_config, temp_dir,
 };
 pub use draft::{Draft, EDITS_DIR};
 pub use files::{DELETED_DIR, PROJECTS_DIR};
@@ -55,16 +57,21 @@ pub use project::ProjectEdit;
 pub use review::REVIEWS_DIR;
 pub(crate) use task::CHECKLIST_HEADING;
 pub use task::{ChecklistItem, Comment, IssueRef, Status, Task, parse, valid_id};
+pub use todoist::TODOIST_DIR;
 
 use crate::error::{Error, ErrorKind, Result, quote};
-use crate::gh;
+use crate::{gh, todoist as service_todoist};
 use config::{PREFIX_PATTERN, PROJECT_NAME_PATTERN, valid_prefix, valid_project_name};
 use files::Files;
 use github::Github;
 use launch::check_record_key;
 use off::Off;
+use todoist::Todoist;
 
 const LOCK_FILE: &str = ".lock";
+
+/// The file, inside the maestro home, that holds the user's Todoist API token.
+pub const TODOIST_TOKEN_FILE: &str = "todoist-token";
 
 /// A clock: returns the current time.
 pub type Clock = Arc<dyn Fn() -> ZonedDateTime + Send + Sync>;
@@ -89,8 +96,13 @@ pub struct Store {
     /// Runs gh for the projects whose tasks are GitHub issues. Set it before
     /// [`Store::open_backends`].
     pub gh: gh::Client,
+    /// Calls Todoist for the projects whose tasks are there. Set it before
+    /// [`Store::open_backends`].
+    pub todoist: service_todoist::Client,
     /// The back-end of the projects whose tasks are GitHub issues. `None` without such a project.
     github: Option<Arc<Github>>,
+    /// The same for the projects whose tasks are in Todoist.
+    todoist_tasks: Option<Arc<Todoist>>,
     /// The back-end of each project whose tasks are not in files.
     task_backends: BTreeMap<String, Arc<dyn TaskBackend>>,
     /// The projects whose back-end [`Store::open_backends`] opened.
@@ -102,15 +114,21 @@ pub struct Store {
 impl Store {
     /// Returns a store for the given maestro home.
     pub fn new(home: impl Into<PathBuf>) -> Store {
+        let home = home.into();
         Store {
-            home: home.into(),
             user_home: String::new(),
             now: None,
             gh: gh::Client::default(),
+            todoist: service_todoist::Client {
+                token_file: home.join(TODOIST_TOKEN_FILE),
+                ..service_todoist::Client::default()
+            },
             github: None,
+            todoist_tasks: None,
             task_backends: BTreeMap::new(),
             opened: BTreeSet::new(),
             project_backend: None,
+            home,
         }
     }
 
@@ -144,39 +162,68 @@ impl Store {
         for name in std::mem::take(&mut self.opened) {
             self.task_backends.remove(&name);
         }
-        let mut issues = BTreeMap::new();
+        let off = |b: Backend| Backend::PLUGINS.contains(&b) && !cfg.plugin_on(b.name());
         for p in &cfg.projects {
-            let backend: Arc<dyn TaskBackend> = match p.backend {
-                Backend::Files => {
-                    self.task_backends.remove(&p.name);
-                    continue;
-                }
-                b if !cfg.plugin_on(b.name()) => Arc::new(Off {
+            if p.backend == Backend::Files {
+                self.task_backends.remove(&p.name);
+            } else if off(p.backend) {
+                let backend = Arc::new(Off {
                     files: self.files(),
-                    backend: b,
-                }),
-                Backend::Github => {
-                    issues.insert(p.name.clone(), p.clone());
-                    continue;
-                }
-            };
-            self.task_backends.insert(p.name.clone(), backend);
-            self.opened.insert(p.name.clone());
+                    backend: p.backend,
+                });
+                self.assign(&(backend as _), [&p.name]);
+            }
         }
-        if issues.is_empty() && self.github.is_none() {
-            return;
+        let of = |backend: Backend| -> BTreeMap<String, Project> {
+            let projects = cfg.projects.iter();
+            let projects = projects.filter(|p| p.backend == backend && !off(backend));
+            projects.map(|p| (p.name.clone(), p.clone())).collect()
+        };
+        let issues = of(Backend::Github);
+        if !issues.is_empty() || self.github.is_some() {
+            let (files, gh) = (self.files(), self.gh.clone());
+            let github = self
+                .github
+                .get_or_insert_with(|| Arc::new(Github::new(files, gh)));
+            github.set_projects(issues.clone());
+            let backend = Arc::clone(github) as _;
+            self.assign(&backend, issues.keys());
         }
-        let (files, gh) = (self.files(), self.gh.clone());
-        let github = self
-            .github
-            .get_or_insert_with(|| Arc::new(Github::new(files, gh)));
-        let backend: Arc<dyn TaskBackend> = Arc::clone(github) as _;
-        for name in issues.keys() {
-            self.task_backends
-                .insert(name.clone(), Arc::clone(&backend));
+        let items = of(Backend::Todoist);
+        if !items.is_empty() || self.todoist_tasks.is_some() {
+            let (files, client) = (self.files(), self.todoist.clone());
+            let todoist = self
+                .todoist_tasks
+                .get_or_insert_with(|| Arc::new(Todoist::new(files, client)));
+            todoist.set_projects(items.clone());
+            let backend = Arc::clone(todoist) as _;
+            self.assign(&backend, items.keys());
+        }
+    }
+
+    /// Gives `backend` the projects `names`, until the next [`Store::open_backends`].
+    fn assign<'a>(
+        &mut self,
+        backend: &Arc<dyn TaskBackend>,
+        names: impl IntoIterator<Item = &'a String>,
+    ) {
+        for name in names {
+            self.task_backends.insert(name.clone(), Arc::clone(backend));
             self.opened.insert(name.clone());
         }
-        github.set_projects(issues);
+    }
+
+    /// Checks `token` with Todoist, keeps it for the calls of every maestro on this computer, and
+    /// returns its user and their projects.
+    pub fn login_todoist(
+        &self,
+        token: &str,
+    ) -> Result<(service_todoist::User, Vec<service_todoist::Project>)> {
+        let account = self.todoist.account(todoist::deadline(), token)?;
+        create_dir_all(&self.home)?;
+        todoist::forget_others(&self.home, &account.0.id)?;
+        write_atomic(&self.todoist.token_file, token.as_bytes(), 0o600)?;
+        Ok(account)
     }
 
     /// Keeps the tasks of `project` in `backend`.
@@ -190,6 +237,14 @@ impl Store {
         let github = self.github.as_ref().unwrap();
         github.settle(project);
         github.read(project)
+    }
+
+    /// Reads the tasks of `project` from Todoist into the cache, after the read that a list started.
+    #[cfg(test)]
+    pub(crate) fn read_todoist(&self, project: &str) -> Result<()> {
+        let todoist = self.todoist_tasks.as_ref().unwrap();
+        todoist.wait(project);
+        todoist.read(project)
     }
 
     /// Returns the path of the file of task `id` in `project`. The file may not exist.
@@ -355,7 +410,8 @@ impl Store {
     ///
     /// A task with a launch record does not move: its worktree, branch and agent state are filed
     /// under its old ID. Nor does a task move to another back-end: a task in a file moves to a
-    /// project whose new tasks are in files, and an issue to one whose new tasks are issues.
+    /// project whose new tasks are in files, an issue to one whose new tasks are issues, and a Todoist
+    /// task to one whose new tasks are there.
     pub fn move_task(&self, from: &str, id: &str, to: &Project) -> Result<Task> {
         check_record_key(from, id)?;
         if !valid_project_name(&to.name) {
@@ -403,7 +459,7 @@ impl Store {
     }
 
     /// Deletes the todo or backlog task `id` of `project`. The user can undo it: see
-    /// [`DELETED_DIR`], and the closed issues of a GitHub repository.
+    /// [`DELETED_DIR`], the closed issues of a GitHub repository, and the completed tasks of Todoist.
     ///
     /// A task with a launch record stays: its worktree, branch and agent would have no task.
     pub fn delete_task(&self, project: &str, id: &str) -> Result<()> {

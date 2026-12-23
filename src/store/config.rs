@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{self, Path};
 
 use jiff::SignedDuration;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -18,6 +18,17 @@ pub const CONFIG_FILE: &str = "config.yml";
 /// How many days a done task stays in the Done view when its project sets no `keep_done_days`,
 /// or is not in `config.yml`.
 pub const DEFAULT_KEEP_DONE_DAYS: i64 = 7;
+
+/// The name of the built-in project, whose tasks each run in an empty folder of their own, with
+/// no git repository, branch or pull request. maestro has it without an entry in `config.yml`.
+pub const TEMP_PROJECT: &str = "temp";
+
+/// The prefix of the built-in project when its entry sets none.
+pub const TEMP_PREFIX: &str = "TMP";
+
+/// The folder, inside the maestro home, that holds one empty folder per launched task of the
+/// built-in project. It is the project's repo.
+pub const TEMP_DIR: &str = "tmp";
 
 /// The pattern a project name must match, as error messages print it.
 pub(crate) const PROJECT_NAME_PATTERN: &str = "^[A-Za-z0-9][A-Za-z0-9._-]*$";
@@ -136,6 +147,10 @@ pub struct Project {
     /// the project's own. Only the GitHub back-end reads it.
     #[serde(deserialize_with = "or_zero")]
     pub issues_repo: String,
+    /// The ID of the Todoist project whose tasks are the project's. Only the Todoist back-end reads
+    /// it, and needs it.
+    #[serde(deserialize_with = "or_zero")]
+    pub todoist_project: String,
 }
 
 /// Reads a value that may be null; null gives the type's zero value, as go-yaml does.
@@ -148,6 +163,11 @@ where
 }
 
 impl Project {
+    /// Whether this is the built-in project, whose tasks run in empty folders.
+    pub fn is_temp(&self) -> bool {
+        self.name == TEMP_PROJECT
+    }
+
     /// How long a done task of the project stays in the Done view.
     pub fn keep_done(&self) -> SignedDuration {
         let days = if self.keep_done_days <= 0 {
@@ -280,12 +300,14 @@ pub fn load_config(home: &Path, user_home: &str) -> Result<Config> {
             });
         }
     };
-    parse_config(&data, user_home).map_err(|e| e.wrap(path.display()))
+    parse_config(&data, home, user_home).map_err(|e| e.wrap(path.display()))
 }
 
-/// Parses `config.yml` content. `user_home` replaces a leading `~` in paths. Projects are returned
-/// sorted by name.
-pub fn parse_config(data: &[u8], user_home: &str) -> Result<Config> {
+/// Parses `config.yml` content of the maestro home `home`. `user_home` replaces a leading `~` in
+/// paths. Projects are returned sorted by name, with the built-in project [`TEMP_PROJECT`] among
+/// them: its entry, when the file has one, sets its keys, and its repo is the folder [`TEMP_DIR`]
+/// of the home.
+pub fn parse_config(data: &[u8], home: &Path, user_home: &str) -> Result<Config> {
     let text = std::str::from_utf8(data).map_err(|e| Error::other(e.to_string()))?;
     // Go's yaml.Decoder reads the first document and ignores the rest. A null document is an
     // empty config.
@@ -297,7 +319,11 @@ pub fn parse_config(data: &[u8], user_home: &str) -> Result<Config> {
     };
     let mut cfg = Config::default();
     let mut prefixes: HashMap<String, String> = HashMap::new();
-    for (name, p) in raw.projects.unwrap_or_default() {
+    let mut todoist: HashMap<String, String> = HashMap::new();
+    let mut projects = raw.projects.unwrap_or_default();
+    // The built-in project is there without an entry, and checked as if it had one.
+    projects.entry(TEMP_PROJECT.into()).or_insert(None);
+    for (name, p) in projects {
         let mut p = p.unwrap_or_default();
         if !valid_project_name(&name) {
             return Err(Error::other(format!(
@@ -305,7 +331,10 @@ pub fn parse_config(data: &[u8], user_home: &str) -> Result<Config> {
                 quote(&name)
             )));
         }
-        if p.repo.is_empty() {
+        if name == TEMP_PROJECT {
+            check_temp(&p)?;
+            p.repo = temp_dir(home);
+        } else if p.repo.is_empty() {
             return Err(Error::other(format!(
                 "project {}: repo is required",
                 quote(&name)
@@ -331,6 +360,18 @@ pub fn parse_config(data: &[u8], user_home: &str) -> Result<Config> {
                     quote(&p.issues_repo)
                 )));
             }
+        }
+        check_todoist(&name, &p)?;
+        if p.backend == Backend::Todoist
+            && let Some(other) = todoist.insert(p.todoist_project.clone(), name.clone())
+        {
+            // Each task would be two.
+            return Err(Error::other(format!(
+                "projects {} and {} share the todoist_project {}",
+                quote(&other),
+                quote(&name),
+                quote(&p.todoist_project)
+            )));
         }
         p.repo = expand_home(&p.repo, user_home);
         p.claude_config_dir = expand_home(&p.claude_config_dir, user_home);
@@ -362,10 +403,56 @@ pub fn parse_config(data: &[u8], user_home: &str) -> Result<Config> {
     Ok(cfg)
 }
 
+/// Checks the key that links project `name` to Todoist.
+fn check_todoist(name: &str, p: &Project) -> Result<()> {
+    let id = &p.todoist_project;
+    let wrong = match (p.backend, id.as_str()) {
+        (Backend::Todoist, "") => {
+            "backend: todoist needs todoist_project: maestro login todoist lists the IDs".into()
+        }
+        (Backend::Todoist, _) if !id.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+            format!("todoist_project {} is not a project ID", quote(id))
+        }
+        (Backend::Todoist, _) | (_, "") => return Ok(()),
+        _ => "todoist_project needs backend: todoist".into(),
+    };
+    Err(Error::other(format!("project {}: {wrong}", quote(name))))
+}
+
+/// Refuses the keys that the entry of the built-in project cannot set: its tasks have no
+/// repository, and they are files.
+fn check_temp(p: &Project) -> Result<()> {
+    let set = [
+        ("repo", !p.repo.is_empty()),
+        ("backend", p.backend != Backend::Files),
+        ("issues_repo", !p.issues_repo.is_empty()),
+        ("todoist_project", !p.todoist_project.is_empty()),
+    ];
+    match set.iter().find(|(_, set)| *set) {
+        Some((key, _)) => Err(Error::other(format!(
+            "project {}: it is built in, and takes no {key}",
+            quote(TEMP_PROJECT)
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Returns the folder of the built-in project in the maestro home `home`, as an absolute path.
+pub fn temp_dir(home: &Path) -> String {
+    let dir = home.join(TEMP_DIR);
+    path::absolute(&dir)
+        .unwrap_or(dir)
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// The prefix of a project that sets none: the first three letters or digits of the name,
 /// upper-cased, skipping leading digits so the prefix starts with a letter. It is empty when the
-/// name has no letter.
+/// name has no letter. The built-in project gets [`TEMP_PREFIX`].
 pub fn default_prefix(name: &str) -> String {
+    if name == TEMP_PROJECT {
+        return TEMP_PREFIX.into();
+    }
     let mut prefix = String::new();
     for c in name.chars() {
         // Go's unicode.ToUpper maps one character to one; a character whose upper case is

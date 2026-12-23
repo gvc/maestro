@@ -14,6 +14,7 @@ mod moves;
 mod project;
 mod store;
 mod task;
+mod todoist;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,7 @@ use super::{
 };
 use crate::error::{Error, Result};
 use crate::testkit::github::Github;
+use crate::testkit::todoist::Todoist;
 
 /// 2026-12-08 18:30 at -03:00, the clock of every store test.
 fn fixed_now() -> ZonedDateTime {
@@ -45,6 +47,16 @@ fn new_test_store() -> (TempDir, Store) {
     let mut s = Store::new(dir.path());
     s.now = Some(Arc::new(fixed_now));
     (dir, s)
+}
+
+/// Returns the built-in project of store `s`, as its config has it without an entry.
+fn temp_project(s: &Store) -> Project {
+    Project {
+        name: super::TEMP_PROJECT.into(),
+        repo: super::temp_dir(&s.home),
+        prefix: super::TEMP_PREFIX.into(),
+        ..Project::default()
+    }
 }
 
 /// Returns the projects of [`github_store`].
@@ -67,6 +79,30 @@ fn github_store() -> (TempDir, Github, Store) {
     s.gh = hub.client();
     s.open_backends(&Config {
         projects: github_projects().into(),
+        ..Config::default()
+    });
+    (home, hub, s)
+}
+
+/// Returns the projects of [`todoist_store`].
+fn todoist_projects() -> [Project; 2] {
+    [("maestro", "MAE", "P1"), ("workbench", "WOR", "P2")].map(|(name, prefix, id)| Project {
+        name: name.into(),
+        repo: "/repo".into(),
+        prefix: prefix.into(),
+        backend: Backend::Todoist,
+        todoist_project: id.into(),
+        ..Project::default()
+    })
+}
+
+/// Returns a store whose projects `maestro` and `workbench` have their new tasks in a fake Todoist.
+fn todoist_store() -> (TempDir, Todoist, Store) {
+    let (home, mut s) = new_test_store();
+    let hub = Todoist::new(&["P1", "P2"]);
+    s.todoist = hub.client();
+    s.open_backends(&Config {
+        projects: todoist_projects().into(),
         ..Config::default()
     });
     (home, hub, s)

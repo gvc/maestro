@@ -120,9 +120,11 @@ impl<'a> Facts<'a> {
             ));
         }
         match self.stopped {
-            Some(check) if check.worktree_missing => {
-                Err(format!("{id}: its worktree is missing: {}", rec.worktree))
-            }
+            Some(check) if check.worktree_missing => Err(format!(
+                "{id}: its {} is missing: {}",
+                rec.place(),
+                rec.worktree
+            )),
             None if !self.asleep() => Ok(Start::Focus),
             // A sleeping agent may not have been checked since it fell asleep.
             _ => self.configured("resume").map(|()| Start::Resume),
@@ -156,7 +158,8 @@ impl<'a> Facts<'a> {
             return Err(format!("{id} is not launched"));
         };
         if self.stopped.is_some_and(|c| c.worktree_missing) {
-            return Err(format!("{id}: its worktree is missing: {}", rec.worktree));
+            let place = rec.place();
+            return Err(format!("{id}: its {place} is missing: {}", rec.worktree));
         }
         let ready = self.agent.is_some_and(|a| a.state == AgentState::Ready);
         Ok(!ready && self.stopped.is_none())
@@ -171,6 +174,9 @@ impl<'a> Facts<'a> {
         let Some(rec) = self.launch else {
             return Err(format!("{id} is not launched"));
         };
+        if rec.is_temp() {
+            return Err(format!("{id} is a temp task: it has no PR"));
+        }
         match self.pr {
             None => Err(format!("{id}: its PR is not checked yet")),
             Some(None) => Err(format!("{id} has no PR")),
@@ -236,10 +242,11 @@ impl<'a> Facts<'a> {
             return Ok(());
         }
         let others = |p: &Project| p.name != self.task.project && !p.archived;
-        Err(match &self.task.issue {
+        Err(match backend_of(self.task) {
             _ if !config.iter().any(others) => "no other project in config.yml: N adds one".into(),
-            Some(_) => "no other project keeps its tasks in GitHub issues".into(),
-            None => "no other project keeps its tasks in files".into(),
+            Backend::Github => "no other project keeps its tasks in GitHub issues".into(),
+            Backend::Todoist => "no other project keeps its tasks in Todoist".into(),
+            Backend::Files => "no other project keeps its tasks in files".into(),
         })
     }
 
@@ -276,10 +283,20 @@ pub(crate) fn change_status(t: &Task, from: &Status, to: &Status) -> Rule<()> {
     ))
 }
 
-/// Whether task `t` can move to project `p`: an issue stays an issue, and a file stays a file.
+/// Where task `t` is.
+fn backend_of(t: &Task) -> Backend {
+    if t.issue.is_some() {
+        Backend::Github
+    } else if t.link.is_some() {
+        Backend::Todoist
+    } else {
+        Backend::Files
+    }
+}
+
+/// Whether task `t` can move to project `p`: a task stays in its back-end.
 pub(crate) fn takes(p: &Project, t: &Task) -> bool {
-    let issues = p.backend == Backend::Github;
-    p.name != t.project && !p.archived && issues == t.issue.is_some()
+    p.name != t.project && !p.archived && p.backend == backend_of(t)
 }
 
 /// Whether done task `t` of `project` is inside the project's keep period. A project missing from

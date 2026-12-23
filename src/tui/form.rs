@@ -83,6 +83,7 @@ pub(crate) const PROJECT_CLAUDE_DIR: usize = 4;
 pub(crate) const PROJECT_PERMISSIONS: usize = 5;
 
 // Fields of the edit form. `Model::open_edit_form` has the order of its fields.
+pub(crate) const EDIT_REPO: usize = 0;
 pub(crate) const EDIT_PREFIX: usize = 1;
 pub(crate) const EDIT_CLAUDE_DIR: usize = 3;
 pub(crate) const EDIT_PERMISSIONS: usize = 4;
@@ -168,6 +169,8 @@ pub(crate) struct Form {
     pub before: String,
     /// Task form only: whether the user chose the agent CLI. Until then, it is the project's.
     pub agent_chosen: bool,
+    /// Edit form only: the field whose text cannot change, as the repo of the built-in project.
+    pub fixed: Option<usize>,
 }
 
 impl Form {
@@ -248,6 +251,9 @@ impl Form {
     /// Puts typed or pasted text at the cursor of the focused field. Every field is one line:
     /// line breaks become spaces, and so do control characters.
     pub fn insert(&mut self, s: &str) {
+        if self.fixed == Some(self.focus) {
+            return;
+        }
         let s = clean(&s.replace("\r\n", " "));
         self.inputs[self.focus].insert(&s);
     }
@@ -256,6 +262,9 @@ impl Form {
     /// the word before it, alt+delete the word after it. ctrl+w and alt+d are the word deletes of
     /// terminals that send Option+Delete as ^W and Option+Fn+Delete as Esc d.
     fn erase(&mut self, key: &str) {
+        if self.fixed == Some(self.focus) {
+            return;
+        }
         let input = &mut self.inputs[self.focus];
         match key {
             "backspace" => input.delete_back(),

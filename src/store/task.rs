@@ -109,6 +109,8 @@ pub struct Task {
     pub agent: Option<AgentCli>,
     /// The issue that the task is. `None` for a task in a file.
     pub issue: Option<IssueRef>,
+    /// The address of the task in Todoist. `None` for a task that is not there.
+    pub link: Option<String>,
     /// The file content the task was parsed from. Empty when its back-end has no file for it.
     pub raw: Vec<u8>,
 }
@@ -205,6 +207,7 @@ pub fn parse(id: &str, data: &[u8]) -> Result<Task> {
         comments: Vec::new(),
         agent,
         issue: None,
+        link: None,
         raw: data.to_vec(),
     };
     parse_body(&mut task, &data[body_start..]);

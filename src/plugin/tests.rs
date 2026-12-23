@@ -345,6 +345,17 @@ fn github_is_a_built_in_back_end() {
 }
 
 #[test]
+fn a_section_can_leave_an_issue_without_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let rules = "{{#in_repo}}- Fixes #{{number}}.{{/in_repo}}\n";
+    add(dir.path(), "github", backend_manifest(), rules);
+    let plugins = Plugins::load(Some(dir.path()), &BTreeMap::new());
+    let github = plugins.backend(Backend::Github).unwrap();
+    assert_eq!(github.rules(&issue(true), MAESTRO), "- Fixes #57.\n");
+    assert_eq!(github.rules(&issue(false), MAESTRO), "");
+}
+
+#[test]
 fn config_turns_the_github_plugin_off() {
     let plugins = Plugins::load(None, &off(&["github"]));
     assert_eq!(plugins.errors(), [] as [String; 0]);

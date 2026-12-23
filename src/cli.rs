@@ -11,13 +11,14 @@ use crate::agents::{self, TASK_ENV};
 use crate::claude::Payload;
 use crate::error::{Error, ErrorKind, Result, quote};
 use crate::exec::{self, Deadline};
-use crate::launch::Launcher;
+use crate::launch::{Launcher, Prompts, write_missing_prompts};
 use crate::store::{self, AgentCli, Config, Status, Store, valid_id};
 use crate::{gh, rex, tui, usage, web};
 
 /// The usage text, printed by `maestro help` and after a usage error.
 pub const USAGE_TEXT: &str = "usage:
   maestro                          open the task list
+  maestro setup                    write the missing prompt files to the maestro home, to edit them there
   maestro new <project> <title> [--backlog] [--agent <CLI>] [-]
                                    create a task and print its ID (with -, its description is read from stdin)
   maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
@@ -27,6 +28,7 @@ pub const USAGE_TEXT: &str = "usage:
   maestro open <URL>               show the agent tab of the task in a maestro://task/<ID> link
   maestro waiting <ID>             show the task's agent as waiting for the user when its turn ends
   maestro web [--port <N>]         serve a web page with the tasks on this computer, until ctrl+c
+  maestro login todoist            keep your Todoist API token, and list your Todoist projects
   maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
   maestro hook --agent <CLI> [<ID>]
                                    the same from a hook of codex or opencode; without an ID, $MAESTRO_TASK's
@@ -100,6 +102,19 @@ fn run(
     };
     match cmd {
         "help" | "-h" | "--help" => Ok(print(&mut stdout, USAGE_TEXT)?),
+        "setup" => {
+            if !rest.is_empty() {
+                return Err(Failure::Usage("setup takes no arguments".into()));
+            }
+            let store = open_store(getenv)?;
+            for (path, written) in write_missing_prompts(&store.home)? {
+                let what = if written { "wrote" } else { "kept" };
+                print(&mut stdout, &format!("{what} {}\n", path.display()))?;
+            }
+            // A kept file may have an error, which would stop the next launch.
+            Prompts::load(&store.home)?;
+            Ok(())
+        }
         "new" => {
             let mut status = Status::Todo;
             // Stdin is read only on request. The stdin of an agent's shell can be a socket that
@@ -235,6 +250,8 @@ fn run(
                 _ => return Err(Failure::Usage("web takes only --port <N>".into())),
             };
             let store = open_store(getenv)?;
+            // A launch uses the default text of a prompt that could not be written.
+            let _ = write_missing_prompts(&store.home);
             // In a Rex pane, focus goes to the app that shows the pane. Elsewhere PATH may have no
             // rex.
             let client = rex::Client {
@@ -248,6 +265,12 @@ fn run(
                 show_rex: SHOW_REX.map(String::from).to_vec(),
             };
             Ok(web::serve(options, &mut stdout)?)
+        }
+        "login" => {
+            if rest != ["todoist"] {
+                return Err(Failure::Usage("login needs a service: todoist".into()));
+            }
+            Ok(login_todoist(&open_store(getenv)?, stdin, &mut stdout)?)
         }
         "hook" => Ok(run_hook(rest, stdin, getenv)?),
         _ => Err(Failure::Usage(format!("unknown command {}", quote(cmd)))),
@@ -297,6 +320,81 @@ fn read_text(stdin: &mut impl Read, what: &str) -> Result<String> {
             .wrap(format_args!("read {what} from stdin"))
     })?;
     Ok(String::from_utf8_lossy(&b).into_owned())
+}
+
+/// Reads the API token of the user from stdin, keeps it when Todoist takes it, and prints the
+/// projects of the user, whose IDs `config.yml` needs. A terminal does not show the token.
+fn login_todoist(store: &Store, mut stdin: impl tui::Input, stdout: &mut impl Write) -> Result<()> {
+    let token = if stdin.is_terminal() {
+        let prompt =
+            "Your API token is in the Todoist settings, under Integrations > Developer.\nToken: ";
+        print(stdout, prompt)?;
+        let line = {
+            let _hidden = HiddenInput::new()?;
+            read_line(&mut stdin)?
+        };
+        print(stdout, "\n")?;
+        line
+    } else {
+        read_text(&mut stdin, "token")?
+    };
+    let (user, projects) = store.login_todoist(token.trim())?;
+    let mut text = format!("Logged in to Todoist as {}.\n", user.full_name);
+    if !projects.is_empty() {
+        text.push_str("\nThe todoist_project of each of your projects:\n");
+    }
+    for p in projects {
+        text.push_str(&format!("  {}  {}\n", p.id, p.name));
+    }
+    print(stdout, &text)
+}
+
+/// Reads one line. A terminal gives no end of input after it.
+fn read_line(stdin: &mut impl Read) -> Result<String> {
+    let mut line = Vec::new();
+    let mut byte = [0];
+    loop {
+        match stdin.read(&mut byte) {
+            Ok(1) if byte[0] != b'\n' => line.push(byte[0]),
+            Ok(_) => return Ok(String::from_utf8_lossy(&line).into_owned()),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(Error::path("read", Path::new("/dev/stdin"), &e)),
+        }
+    }
+}
+
+/// Keeps the terminal of stdin from showing what the user types, until it is dropped.
+struct HiddenInput(libc::termios);
+
+impl HiddenInput {
+    fn new() -> Result<HiddenInput> {
+        let failed = || {
+            let err = std::io::Error::last_os_error();
+            Error::other(format!("cannot hide the token: {err}"))
+        };
+        // SAFETY: tcgetattr fills the termios that it gets, and it is read only when that worked.
+        unsafe {
+            let mut old = std::mem::zeroed::<libc::termios>();
+            if libc::tcgetattr(libc::STDIN_FILENO, &mut old) != 0 {
+                return Err(failed());
+            }
+            let mut hidden = old;
+            hidden.c_lflag &= !libc::ECHO;
+            if libc::tcsetattr(libc::STDIN_FILENO, libc::TCSAFLUSH, &hidden) != 0 {
+                return Err(failed());
+            }
+            Ok(HiddenInput(old))
+        }
+    }
+}
+
+impl Drop for HiddenInput {
+    fn drop(&mut self) {
+        // SAFETY: the settings are those that tcgetattr gave.
+        unsafe {
+            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSAFLUSH, &self.0);
+        }
+    }
 }
 
 /// Writes `text` to stdout. Go's os.Stdout is not buffered: a failed write is the error of the
@@ -407,6 +505,8 @@ fn run_tui(
     // While it holds, a web server leaves the merged and done tasks to this TUI. A home where files
     // cannot be locked is no reason not to open.
     let _open = store.lock_tui();
+    // A launch uses the default text of a prompt that could not be written.
+    let _ = write_missing_prompts(&store.home);
     let pane = getenv(rex::PANE_ENV);
     // Inside Rex, focus goes to the app that shows the TUI.
     let client = rex::Client {

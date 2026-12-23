@@ -204,7 +204,7 @@ fn an_edit_keeps_the_rest_of_the_text() {
     let err = backend.edit("maestro", "MAE-1", &edit).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "task MAE-1: the text of an issue cannot hold this edit"
+        "task MAE-1: the text cannot hold this edit"
     );
     assert_eq!(hub.issue(REPO, 1)["body"], now);
 }

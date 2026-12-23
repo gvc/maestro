@@ -4,8 +4,8 @@
 
 maestro is a terminal command center for coding agents, written in Rust with
 [ratatui](https://ratatui.rs). It follows the main loop of [alto](https://www.usealto.dev/), but
-keeps tasks in Markdown files under `~/.maestro/`, or in GitHub issues, instead of Linear. You manage
-tasks. maestro manages the worktrees, branches, terminal tabs and agents.
+keeps tasks in Markdown files under `~/.maestro/`, in GitHub issues or in Todoist, instead of Linear.
+You manage tasks. maestro manages the worktrees, branches, terminal tabs and agents.
 
 The loop:
 
@@ -53,6 +53,12 @@ key, an endpoint that refused every connection, and its hook trust bypassed. Its
 working and ready under Codex's own session ID, sleep took that session, and resume reopened the
 conversation.
 
+On 2026-12-21 a task of the built-in project `temp` ran through `maestro web` with a scratch home,
+real Rex and Claude Code 2.1.353. With the parent folder of the temp folders trusted once, the
+agent's tab showed no trust dialog. The agent answered in its tab, wrote a file in its folder and
+reported ready. Sleep and resume kept the folder and the conversation, and `done` deleted the
+folder and the launch record.
+
 ## Usage
 
 ### Setup
@@ -68,7 +74,9 @@ conversation.
 3. In each project repository, ignore the worktree folder: add `.claude/worktrees/` to
    `.gitignore` or `.git/info/exclude`. maestro does not edit either file.
 4. Write `~/.maestro/config.yml` (below), or add projects from the TUI with `N`.
-5. Optional: turn on Rex's Remote Control setting in each Rex app you drive maestro from (on iOS:
+5. Optional: run `maestro setup` to write the agents' prompts to `~/.maestro/prompts/`, then edit
+   them (see Prompts). maestro also does this when it opens.
+6. Optional: turn on Rex's Remote Control setting in each Rex app you drive maestro from (on iOS:
    Settings, General). Without it, `enter` and `p` make the tab active in its Rex session but cannot
    switch the Rex app to it.
 
@@ -76,6 +84,17 @@ The first launch in a repository opens Claude Code's workspace-trust dialog in t
 Answer it there. Saying yes trusts the whole repository, so later launches do not ask. Until it is
 answered, no hook runs and the task shows no agent state. Codex asks the same about the folder, and
 once more about maestro's hooks (see Agent CLIs).
+
+Each task of the built-in project `temp` runs in a new folder, so Claude Code would ask about each
+one. Trust their parent folder once instead, in each Claude config folder that you use. Claude Code
+then trusts the folders below it:
+
+```sh
+mkdir -p ~/.maestro/tmp && cd ~/.maestro/tmp && claude   # choose "Yes, I trust this folder", then /exit
+cd ~/.maestro/tmp && CLAUDE_CONFIG_DIR=~/.claude-personal claude   # the same for another config folder
+```
+
+maestro writes no Claude Code settings, so it does not do this for you (see Temp tasks).
 
 ### `config.yml`
 
@@ -90,8 +109,9 @@ projects:
     model: sonnet                      # optional; the model of the project's CLI; Claude's default: opus
     keep_done_days: 14                 # optional; days done tasks stay in the Done view; default: 7
     archived: true                     # optional; hides the project and its tasks; default: false
-    backend: github                    # optional; where new tasks go: files (default) or the github plugin
+    backend: github                    # optional; where new tasks go: files (default), github or todoist
     issues_repo: gvc/tasks             # optional; only with github; default: the GitHub repo of `repo`
+    todoist_project: 6Jf8VQXxpwv56VQ7  # required with todoist, and only there; the ID of the Todoist project
 plugins:                               # optional; every plugin is on unless it is here
   junji:
     enabled: false                     # turns the plugin off: its key does nothing
@@ -100,6 +120,9 @@ plugins:                               # optional; every plugin is on unless it 
 ```
 
 - Unknown keys are an error. Prefixes must be unique.
+- maestro has a built-in project, `temp` (prefix `TMP`), with or without an entry (see Temp
+  tasks). A `temp:` entry sets its other keys. `repo`, `backend`, `issues_repo` and
+  `todoist_project` under `temp:` are an error. Without `config.yml`, `temp` is the only project.
 - `claude_config_dir` empty and `claude_config_dir: ~/.claude` differ. With the second, Claude
   reads `.claude.json` inside that folder instead of `~/.claude.json`.
 - `agent` is `claude`, `codex` or `opencode`, and any other value is an error. A task can run
@@ -112,13 +135,14 @@ plugins:                               # optional; every plugin is on unless it 
   opencode agents without a `model` get their CLI's default too.
 - Without `keep_done_days`, or with `0`, a done task stays in the Done view for 7 days. Tasks of a
   project that is not in `config.yml` get 7 days too. A negative value is an error.
-- `backend` is `files` or `github`, and any other value is an error. With `github`, new tasks are
-  GitHub issues (see Tasks in GitHub issues). `github` is the name of the plugin of that back-end
-  (see Plugins), and `files` is maestro's own. `issues_repo` has the form `OWNER/REPO`. The forms do
-  not show the two keys: set them by hand.
-- `plugins:` turns plugins off, launch modes and back-ends (see Plugins). An entry may only name a
-  plugin that exists, built in or in `~/.maestro/plugins/`, and `enabled` is its only key. A wrong
-  entry shows as an error, and the projects and the other plugins still load.
+- `backend` is `files`, `github` or `todoist`, and any other value is an error. With `github`, new
+  tasks are GitHub issues (see Tasks in GitHub issues), and `issues_repo` has the form `OWNER/REPO`.
+  `github` is also the name of the plugin of that back-end (see Plugins). With `todoist`, new tasks
+  are in the Todoist project `todoist_project` (see Tasks in Todoist). The forms do not show the
+  three keys: set them by hand.
+- `plugins:` turns plugins off, launch modes and the GitHub back-end (see Plugins). An entry may only
+  name a plugin that exists, built in or in `~/.maestro/plugins/`, and `enabled` is its only key. A
+  wrong entry shows as an error, and the projects and the other plugins still load.
 - `MAESTRO_HOME` moves the whole home away from `~/.maestro`.
 - `N` in the TUI adds a project. maestro appends the entry at the end of `projects:`, indented like
   the entries above it, and keeps the rest of the file as it is. It creates the file when missing
@@ -233,6 +257,92 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
   before. Its issues do not show, it takes no new task, and the error line says why. The issues and
   their IDs come back when the plugin is on again.
 
+### Tasks in Todoist
+
+With `backend: todoist`, the new tasks of a project are tasks of one Todoist project. To set it up:
+
+1. Copy your API token from the Todoist settings, under Integrations > Developer.
+2. Run `maestro login todoist` and paste the token. maestro checks it, keeps it in
+   `~/.maestro/todoist-token`, and lists your Todoist projects with their IDs.
+3. Set `backend: todoist` and `todoist_project: <ID>` in the project's entry of `config.yml`.
+
+The project keeps the task files that it has. They show beside the Todoist tasks and work as before,
+and new IDs follow the highest number of both.
+
+| In maestro | In Todoist |
+|---|---|
+| a task of the project | a task of the Todoist project that is not a subtask and is not assigned to another person |
+| ID `MAE-57` | the last line of the description: `maestro: MAE-57` |
+| backlog | in the section `Backlog` |
+| todo | in no section, or in any other one |
+| in progress | in the section `In progress` |
+| done | completed |
+| description | the description, less its checklist and the line with the ID |
+| checklist | the `## Checklist` section of the description |
+| comments | the comments of the task |
+| agent CLI of the task | not in Todoist: `~/.maestro/todoist/<project>/agents.json` |
+
+- maestro reads the changes every 30 seconds while the TUI or `maestro web` is open. A change that
+  you or an agent makes through maestro shows at once.
+- A task that you add in a Todoist app gets its ID at the next read, and shows from then on. A task
+  that was completed before it had an ID never shows.
+- maestro hides the line with the ID, and writes it again when you remove it. When two tasks have
+  the same ID, such as a task and its copy, the older one keeps it and the other gets a new one. A
+  Todoist task also gets a new ID when a task file has the one it had.
+- `done` ends a recurring task for good. When you tick one in an app, it moves to its next date and
+  stays open.
+- `D` completes the task and changes its line to `maestro: deleted MAE-57`, which hides it. To undo
+  it, reopen the task in Todoist.
+- maestro makes the two sections when it first needs them. It leaves subtasks, dates, priorities and
+  labels alone.
+- `P` moves a task only to a project that keeps its tasks in Todoist too. Its comments go with it.
+- The details of a task show its address in Todoist, or `in Todoist` when the line is too short.
+- Without a connection, the last known tasks stay on screen and the error line says why. A change
+  then fails.
+- Two projects cannot have the same `todoist_project`.
+- Everybody who shares the Todoist project can read the comments of your agents. The prompt does not
+  say so.
+
+### Temp tasks
+
+`temp` is a project that maestro has built in, with the prefix `TMP`. Use it for a quick question
+or a throwaway job that belongs to no repository. Its agents run in Rex tabs, as other agents do,
+but each one in an empty folder of its own, with no git repository, branch or pull request.
+
+```
+ n  "How do I list open ports?"  ─>  project TMP  ─>  ctrl+enter
+                                          │
+             ~/.maestro/tmp/TMP-3 (empty) + a tab in the Rex session temp + agent
+                                          │
+           the agent answers in its tab  ─>  d y  ─>  the cleanup deletes the folder
+```
+
+- Make the task with `n`, choose `TMP` in the project field, and press `ctrl+enter`. On the web
+  page, the new-task form does the same. `maestro new temp "<title>"` makes the task too.
+- The launch makes the folder `tmp/<ID>` in the maestro home. It fetches nothing and makes no
+  branch.
+- The prompt has the task, then rules of its own: answer in the tab as plain text, keep the files
+  in the folder, write a page only when the user asks for one, and make no commit or pull request.
+  `maestro waiting` and `maestro check` work as in other tasks.
+- The folder stays while the task is open: when its agent stops, sleeps or resumes, and when
+  maestro restarts.
+- Only you end a temp task, with `d` `y` or `maestro done`. The cleanup then deletes the folder and
+  everything in it. Copy out what you want to keep first.
+- `p` and `m` refuse, because a temp task has no PR. maestro runs no PR checks for it. Its details
+  show the folder in place of the branch.
+- The Projects view marks `temp` as built-in. `e` changes its settings and `a` archives it. The
+  first change writes a `temp:` entry at the end of the projects in `config.yml`. The repo field
+  shows the parent folder of the temp folders, `~/.maestro/tmp`, and does not change. `N` refuses the name
+  `temp` and the prefix that `temp` has.
+- A task can move to `temp` with `P`, and away from it, as between other projects with task files.
+- In the Stats view, the sessions of temp tasks count for `temp`, because they start in its folder.
+- The plugins work in `temp`. maestro looks for the skills that they need in the Claude config folder
+  and its plugins only, because `temp` has no repository.
+- Without the trust step of Setup, each launch shows Claude Code's trust dialog in its tab.
+- Without `claude_config_dir`, maestro sets no `CLAUDE_CONFIG_DIR`, as for other projects: the
+  agent gets the one of the Rex pane's login shell, else `~/.claude`. To pin a Claude config folder,
+  set the Claude dir of `temp` with `e`.
+
 ### Keys
 
 | Key | Where | Action |
@@ -252,11 +362,12 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
 | `J` | todo or backlog task of a project with the junji skill | launch with an agent that writes a junji plan before it builds (the junji plugin; see Junji) |
 | a plugin's key | todo or backlog task of a project with the plugin's skill, if it names one | launch with the plugin's rules after the prompt (see Plugins) |
 | `p` | launched task with a PR | show the PR beside the task list: the summary and the diff (see Pull requests) |
+| `o` | launched task with a PR | open the PR on GitHub, in the default browser (see Pull requests) |
 | `m`, then `y` | open, non-draft PR | squash-merge the PR |
 | `s` | launched in-progress task | put its agent to sleep (see Sleep); asks first when the agent is not ready |
 | `d`, then `y` | in-progress task | mark done and close its tab |
 | `d` | done task with a launch record | run its cleanup again |
-| `D`, then `y` | todo or backlog task, not launched | delete the task (see Task files and Tasks in GitHub issues) |
+| `D`, then `y` | todo or backlog task, not launched | delete the task (see Task files, Tasks in GitHub issues and Tasks in Todoist) |
 | `D`, then `y` | done task whose worktree was kept | delete the worktree and its uncommitted changes (see Done and cleanup) |
 | `b` | todo task, Tasks view | move to backlog |
 | `t` | backlog task, Backlog view | move to todo |
@@ -266,10 +377,13 @@ The icon is the GitHub mark in Rex, which has the icons of Nerd Fonts, and `⊙`
 | `c` | anywhere | turn the cyber look on or off (see Cyber look) |
 | `q`, `ctrl+c` | anywhere | quit |
 
+When the selected task is marked done, goes to sleep or is deleted, the cursor does not follow it. It
+goes to the task below, or to the one above when there is none below.
+
 The hints row lists only the keys that apply to the selected task or project. When the row is too
-narrow, `↑↓ select` drops out first, then `q quit`, then `D delete`, then `/ project`. At 80 columns
-a todo task's row has neither `↑↓ select` nor `q quit`, and with both `g` and `J` it has no
-`D delete` either. `N` and `?` show at the right end of the tabs row. When that row is too narrow,
+narrow, `↑↓ select` drops out first, then `q quit`, then `D delete`, then `/ project`, then
+`o github`. At 80 columns a todo task's row has neither `↑↓ select` nor `q quit`, and with both `g`
+and `J` it has no `D delete` either. `N` and `?` show at the right end of the tabs row. When that row is too narrow,
 `N` drops out first, then `?`, then the names of the views that are not open. At 80 columns there is
 no `N`, and at 60 columns the other views show only their numbers. In a form, `←/→ cursor` drops out
 first, then `tab field`, then `type filter`.
@@ -376,7 +490,8 @@ archived ones, each with its prefix, its repo and its number of tasks that are n
 ```
 
 `e` opens a form with the settings of the selected project. An optional field that you empty takes
-its key out of `config.yml`, and an empty prefix becomes the default one.
+its key out of `config.yml`, and an empty prefix becomes the default one. The built-in project
+`temp` is in the list too, marked built-in, with its folder in the repo column (see Temp tasks).
 
 - A new prefix applies to new tasks. Tasks keep their IDs. A prefix that another project uses, or
   has in the IDs of its tasks on disk, is refused, because an ID must name one task.
@@ -480,7 +595,7 @@ can: then Show in Rex goes to the Rex app that shows that pane, as `enter` does 
   sleeping agent.
 - `p` shows the PR in place of the task, with a link to GitHub. It is the page of the TUI's `p`. `m`
   merges the commit that this page shows: after a newer push, maestro refuses until you read the new
-  page.
+  page. `o` opens the PR on GitHub in a new tab, from the task or from its page.
 - `n` and `e` open a form with the title, the description and the checklist. A click on a checklist
   item ticks it, and the field under the comments adds one. When an agent changed a field that you
   edited, the save fails and the form keeps your text. You can then read the new text and replace
@@ -502,6 +617,7 @@ done and cleans them up. While none is open, the server does.
 
 ```
 maestro                          open the task list
+maestro setup                    write the missing prompt files to the maestro home, to edit them there
 maestro new <project> <title> [--backlog] [--agent <CLI>] [-]
                                  create a task and print its ID (with -, its description is read from stdin)
 maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
@@ -511,6 +627,7 @@ maestro review <ID>              make the review page of the task's PR, so that 
 maestro open <URL>               show the agent tab of the task in a maestro://task/<ID> link
 maestro waiting <ID>             show the task's agent as waiting for the user when its turn ends
 maestro web [--port <N>]         serve a web page with the tasks on this computer, until ctrl+c
+maestro login todoist            keep your Todoist API token, and list your Todoist projects
 maestro hook <ID>                record the task's agent state from a Claude Code hook payload on stdin
 maestro hook --agent <CLI> [<ID>]
                                  the same from a hook of codex or opencode; without an ID, $MAESTRO_TASK's
@@ -537,9 +654,12 @@ maestro comment "$id" "Found while testing the signup page."
 ```
 
 - `<project>` is the whole name or prefix of a project in `config.yml`, in upper or lower case:
-  `maestro`, `MAE` or `mae`. An archived project is an error.
+  `maestro`, `MAE` or `mae`. An archived project is an error. The built-in project is `temp` or
+  `TMP`, also without `config.yml`.
 - The title is one argument, so quote it. It cannot start with `-`.
 - Without `-`, maestro does not read stdin and the task gets no description.
+
+`maestro login todoist` asks for the token without showing it. From a pipe, it reads all of stdin.
 
 ## How it works
 
@@ -548,16 +668,21 @@ maestro comment "$id" "Found while testing the signup page."
 ```
 ~/.maestro/
   config.yml
+  prompts/                        the first prompts of agents, which you can edit (see Prompts)
   projects/<project>/<ID>.md      task files
   deleted/<project>/<ID>.md       task files that `D` deleted
   issues/<project>/cache.json     the last known issues of a project with `backend: github`
   issues/<project>/suffixed.json  the issues that have a `G` in their ID
   issues/<project>/agents.json    the issues that run another agent CLI than their project's
+  todoist-token                   your Todoist API token, written by `maestro login todoist`
+  todoist/<project>/cache.json    the last known tasks of a project with `backend: todoist`
+  todoist/<project>/agents.json   its tasks that run another agent CLI than their project's
   launches/<project>/<ID>.json    one launch record per launched task
   reviews/<project>/<ID>.html     the page that `p` shows, until cleanup
   agents/<project>/<ID>.json      agent state, written by the hook
   edits/<ID>-<number>.md          copies of tasks without a file, while `e` has them open
   opencode-plugin/                maestro's plugin for opencode agents, written at their launch
+  tmp/<ID>/                       the folder of a launched temp task, until its cleanup
   look                            plain or cyber, written by `c`
   tui.lock                        locked while a TUI is open
   cleanup.lock                    locked during a cleanup, so the TUI and the server take turns
@@ -580,13 +705,15 @@ to back-ends. A back-end implements one of two traits in `src/store/backend.rs`:
                                      │         │ `backend` of each project
                                      │         v
                                      ├──> TaskBackend ──┬──> files
-                                     │                  └──> GitHub issues (plugin github)
+                                     │                  ├──> GitHub issues (plugin github)
+                                     │                  └──> Todoist
                                      └──> launches, agents, reviews, look
 ```
 
-- `ProjectBackend` loads, adds and edits the projects. maestro has one, and it is `config.yml`.
+- `ProjectBackend` loads, adds and edits the projects. maestro has one, and it is `config.yml`. It
+  gives the built-in project `temp` too, with the keys of its entry, when it has one.
 - `TaskBackend` lists, creates, changes, moves and deletes tasks. Each project names its own with
-  `backend`. Every back-end but the files is a plugin: its code is compiled in, under the name that
+  `backend`. The GitHub issues back-end is a plugin too: its code is compiled in, under the name that
   `backend` gives it, and `plugins:` can turn it off. A project whose back-end is off gets one that
   serves its task files and refuses the rest (`src/store/off.rs`).
 - Launch records, agent states, review pages and the look have no back-end. They describe this
@@ -625,18 +752,34 @@ The GitHub back-end (`src/store/github.rs`) runs `gh api graphql` for every call
   CLI does not call `list`, so it never waits for a read of all issues.
 - The task files go through the `files` back-end. An ID with a file is that file's task.
 
+The Todoist back-end (`src/store/todoist.rs`) calls the Sync API with `curl` (`src/todoist.rs`):
+
+- Each answer has a token, and a request with that token gets only what changed since then. So a read
+  is one request for each project. The first one gets everything, then the completed tasks, because
+  the highest ID may be on one of them.
+- A write takes the lock of the project's `todoist/` folder, gets the changes, checks them, and then
+  sends its commands in one request. The answer brings the cache up to date.
+- Todoist runs the commands of a request in order and goes on after one that fails. The cache then
+  has what did change, and the command fails with Todoist's reason.
+- A read drops its result when the token in the cache changed in the meantime.
+- `curl` gets the whole request on stdin, because other users of the computer can see the arguments
+  of a process.
+
+`src/store/service.rs` has what this back-end and the GitHub one share.
+
 To add a back-end:
 
 1. Implement `TaskBackend` in a new file under `src/store/`.
-2. Add it to the `Backend` enum and to `Backend::PLUGINS`, and open it in `Store::open_backends`.
-   The compiler points to the other places that name each back-end.
-3. Make its plugin: a folder in `plugins/` with a `plugin.yml` that says `kind: backend` and a
-   `rules.md`, and an entry in `BUILTINS` of `src/plugin/mod.rs`. Give its rules the placeholders
-   of its tasks in `Vars::backend`.
-4. Add the keys that link a project to the service to `Project` in `src/store/config.rs`.
+2. Add it to the `Backend` enum, and open it in `Store::open_backends`. The compiler points to the
+   other places that name each back-end.
+3. Add the keys that link a project to the service to `Project` in `src/store/config.rs`.
+4. To make it a plugin, which `plugins:` can turn off and which can have rules for agents, add it to
+   `Backend::PLUGINS`. Then make a folder in `plugins/` with a `plugin.yml` that says `kind: backend`
+   and a `rules.md`, and add it to `BUILTINS` of `src/plugin/mod.rs`. Give its rules the
+   placeholders of its tasks in `fill_backend`.
 5. Run the tests of `src/store/tests/backend.rs` on it. They already run on the files, on a
-   back-end in memory and on GitHub issues, with a script in place of `gh` that remembers its
-   issues (`src/testkit/github.rs`).
+   back-end in memory, on GitHub issues and on Todoist. The last two have a script in place of `gh`
+   and `curl` that remembers its tasks (`src/testkit/github.rs`, `src/testkit/todoist.rs`).
 
 ### Launch
 
@@ -655,7 +798,9 @@ To add a back-end:
      fetch refspec per branch, and git fails the whole fetch when one of those branches was deleted
      on GitHub.
 
-   maestro then adds the branch to `maestro.<ID>.branch` in the repo's local git config.
+   maestro then adds the branch to `maestro.<ID>.branch` in the repo's local git config. A temp
+   task skips all of this step: it gets the empty folder `tmp/<ID>` of the maestro home, and no
+   branch.
 2. Writes the launch record (agent CLI, session ID, worktree, branch) before the agent starts.
 3. Opens a Rex tab `<ID> <title>` in the Rex session named after the project (created when
    missing), in the worktree, running the task's CLI with maestro's hooks and the prompt (see Agent
@@ -665,7 +810,8 @@ To add a back-end:
 4. Saves the Rex session, tab and pane in the record, then sets the task in progress.
 
 If Rex fails to open the tab, the record is removed and the worktree kept for the next try. A CLI
-that is not on the PATH stops the launch before it makes the worktree.
+that is not on the PATH stops the launch before it makes the worktree. So does a prompt file with an
+error (see Prompts).
 
 Branch names carry no task ID, so the git config key `maestro.<ID>.branch` tells a task's own
 branch from another task's. It holds every branch the task got, the current one last, and it stays
@@ -681,18 +827,41 @@ after cleanup deletes a branch. A new name is taken when:
 So a task relaunched after its branch was deleted gets a new name, such as `<user>/<slug>-2`. PR
 checks and cleanup read the branch from the launch record.
 
-The prompt carries the title, description, numbered checklist and comments, plus work rules: work
-on this branch, open a PR only when asked for new work and at most one, answer anything else
-without a PR as an HTML page, show pages for review with scena (a Claude artifact without scena),
-write them in scena's Swiss look unless told otherwise, open web pages with terminal-browser (the
-default browser without it), keep the task ID and maestro out of commits and the PR, run
-`maestro waiting` before ending a turn with a question for the user, tick items with
-`maestro check`, comment the PR link and a short summary with `maestro comment`, and then make the
-PR's page with `maestro review`. For an issue, the prompt names the author of each comment that is
-not yours, and the plugin of the back-end adds its rules right after the work rules: the issue's
-link and the rules above (see Tasks in GitHub issues). maestro reads the plugins at each launch, so
-an edit of the user's plugin needs no restart. A launch with the key of a plugin adds its rules: `g`
-the grilling rules and `J` the junji rules (see Plugins).
+The default prompt carries the title, description, numbered checklist and comments, plus work rules:
+work on this branch, open a PR only when asked for new work and at most one, answer anything else
+without a PR as an HTML page, publish pages for review as Claude artifacts, keep the task ID and
+maestro out of commits and the PR, run `maestro waiting` before ending a turn with a question for
+the user, tick items with `maestro check`, comment the PR link and a short summary with `maestro
+comment`, and then make the PR's page with `maestro review`. For an issue, the prompt names the author of each
+comment that is not yours, and the `github` plugin adds its rules right after the work rules: the
+issue's link and the rules above (see Tasks in GitHub issues). A launch with the key of a plugin
+adds its rules: `g` the grilling rules and `J` the junji rules (see Plugins).
+
+### Prompts
+
+The text of the prompt is in two files in `~/.maestro/prompts/` (`$MAESTRO_HOME/prompts/`). Edit
+them to change what agents are told. Each launch reads them, so an edit needs no build and no
+restart. Agents that already run keep the prompt they got.
+
+| File | Text | Placeholders |
+|---|---|---|
+| `task.md` | the prompt of a task | `{{task}}` `{{maestro}}` `{{id}}` `{{branch}}` |
+| `temp.md` | the prompt of a task of the project `temp` | `{{task}}` `{{maestro}}` `{{id}}` `{{folder}}` |
+
+- `{{task}}` is the ID, project, title, description, checklist and comments of the task. Both files
+  must have it. `{{maestro}}` is the path of the maestro binary, quoted for the shell.
+- Any other `{{...}}` is an error. A file with an error stops the launch, and the message names the
+  file.
+- `maestro setup` writes the missing files, with the default text from `prompts/` of this repository.
+  It prints `wrote` or `kept` for each file, and fails when a file has an error. The TUI and
+  `maestro web` also write the missing files when they start. None of them changes a file that is
+  there.
+- To get a default back, delete the file and run `maestro setup`. While a file is missing, launches
+  use the default from the binary.
+- The rules for a GitHub issue are not here. They are in the `github` plugin (see Plugins).
+- maestro depends on some of the rules. Without `maestro waiting`, a task that waits for your answer
+  shows as ready. Without `maestro comment` and `maestro review`, the page of a pull request has no
+  summary from the agent and is not ready before you press `p`.
 
 ### Plugins
 
@@ -756,8 +925,8 @@ between `{{^in_repo}}` and `{{/in_repo}}` for one in `issues_repo`:
 - The keys of the launch modes come after `enter` in the hints and the key help: the built-in ones
   first, then the user's by name. A replacement keeps the built-in plugin's place.
 - A plugin that cannot be read is left out, and its error shows where errors of `config.yml` show,
-  in the TUI and on the web page. So is a launch mode whose key maestro uses (`q ? / n N P e a p m s
-  d D c j k b t 1 2 3 4 5`) or an earlier plugin took. A replacement that cannot be read leaves the
+  in the TUI and on the web page. So is a launch mode whose key maestro uses (`q ? / n N P e a p o m
+  s d D c j k b t 1 2 3 4 5`) or an earlier plugin took. A replacement that cannot be read leaves the
   built-in plugin in place. A plugin that is off takes no key, so another can have it.
 - The TUI and `maestro web` read the plugins every second with `config.yml`, so a new plugin or an
   edit needs no restart. While `config.yml` cannot be read, the plugins stay as they were. A launch
@@ -943,8 +1112,12 @@ drops out first, then the date, then the state.
 ### Pull requests
 
 - The TUI looks up each launched task's PR with `gh pr view <branch>` in its worktree: at first
-  sight, every 30 seconds, and as soon as the agent turns ready.
+  sight, every 30 seconds, and as soon as the agent turns ready. A temp task has no branch, and no
+  PR check.
 - `p` shows the PR beside the task list (below). maestro opens no pane for a PR until you press it.
+- `o` opens the PR on GitHub with `gh pr view <url> --web`, in the default browser. The page beside
+  the list cannot link there, because scena refuses a page that links to another site: go back to
+  maestro's pane and press `o`.
 - `m` `y` merges with `gh pr merge <url> --squash --match-head-commit <head>`. A push after the last
   check makes GitHub refuse the merge, and the next check shows the new head.
 - From `y` on, the task shows a spinner and `merging` in place of its agent state. When `gh`
@@ -1025,7 +1198,8 @@ each step:
 2. Remove the worktree, but only when `git status --porcelain` is empty. Otherwise the worktree
    stays, the reason (`uncommitted changes in N files`) shows on the task, and cleanup stops there.
    Commit or discard the changes, then press `d` to finish. To give the changes up, press `D`, then
-   `y`: maestro deletes the worktree with them and goes on with step 3.
+   `y`: maestro deletes the worktree with them and goes on with step 3. A temp task has no git: its
+   folder goes with everything in it, and cleanup skips step 3.
 3. Delete the local branch, but only when `gh` says its PR is merged and the branch tip is part of
    the PR head. Otherwise the branch stays.
 4. Remove the launch record. The task leaves the Tasks view.
@@ -1180,7 +1354,8 @@ each launch record:
 - Pane gone: the task shows `■ stopped` with its count of uncommitted files. A Rex pane closes when
   its command exits, which is how a dead agent shows up. `enter` resumes it: a new tab runs
   `claude --resume <session ID>` in the same worktree with the same hooks.
-- Worktree missing: shown in red; no resume.
+- Worktree missing: shown in red; no resume. The same holds for the folder of a temp task, which
+  maestro checks without git.
 
 The first start also runs PR checks (merged → done → cleanup) and any pending cleanups.
 
@@ -1284,6 +1459,10 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - A task launched before branch names dropped the ID has no `maestro.<ID>.branch` until its next
   launch. If its worktree is gone by then, that launch starts a new branch and leaves the old
   `<user>/<id>-<title slug>` branch alone.
+- The cleanup of a temp task deletes its folder only. Files that its agent wrote elsewhere stay.
+- Codex may ask for trust in each new temp folder: trust of `~/.maestro/tmp` may not cover the
+  folders below it. Only Claude Code has been seen to skip the dialog below a trusted folder.
+- The temp project has not run live with Codex or opencode.
 - Cleanup does not delete the remote branch. Turn on GitHub's "Automatically delete head branches"
   for the repository.
 - Cleanup leaves the project's Rex session open with no tabs. The next launch reuses it.
@@ -1321,11 +1500,14 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   the marketplace entry names the path, and not `plugin.json`. It also ignores `skillOverrides` in
   Claude Code's settings, so `g` or `J` stays when its skill is turned off there.
 - A back-end plugin needs code in maestro: a folder of the user can replace the rules of `github`,
-  not add a back-end. The tool lines of the work rules (scena, terminal-browser) and the looks are
-  still built into the binary.
+  not add a back-end. The Todoist back-end is not a plugin yet, so `plugins:` cannot turn it off and
+  its agents get no rules of their own. The looks are still built into the binary.
 - The launcher of a TUI or of `maestro web` keeps the back-ends that the projects had at its start.
   After a change of `backend` to `github`, or a `plugins:` that turns `github` on when it was off at
   the start, the list shows the issues, and their launch fails as an unknown task until a restart.
+- A new version of maestro does not update the files in `~/.maestro/prompts/`, whether you
+  edited them or not. Delete a file to get the new default.
+- The prompts are the same for all projects.
 - A plugin's rules cannot be turned off per project. A plugin with a `skill` can: the project's
   agents then lack the skill.
 - There is no command that lists the plugins or copies a built-in one into `~/.maestro/plugins/`.
@@ -1365,7 +1547,13 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   it, then delete it.
 - Without a readable `config.yml`, the CLI looks for every task in files, so that agents can still
   write to those. A task of another back-end is then an unknown task.
-- A task cannot move from a file to an issue, or back.
+- A task cannot move from one back-end to another.
+- The Todoist back-end ran on a real account on 2026-12-23: the login, new tasks, a comment, the
+  backlog, done, a task from the Todoist app, a delete and a reopen. A move between two Todoist
+  projects, a shared project and a recurring task have run only against the fake in the tests.
+- Two computers that give out the same Todoist ID at the same moment sort it out at the next read:
+  the older task keeps the ID. An agent that was launched on the other one keeps a worktree with the
+  old ID.
 - Two computers that change one issue at the same moment can undo each other: GitHub has no call that
   changes an issue only when nobody else did. The lock covers one computer.
 - You need write access to the repository of the issues, to make the labels and to be assigned.
@@ -1464,7 +1652,18 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   numbers that task files already had.
 - The status of an issue is a label. A field of a GitHub project would need one more permission for
   `gh`, and the list of issues does not show it.
-- Old task files are not copied to GitHub. Their IDs are in branches, records and other tasks.
+- maestro calls Todoist's Sync API and not its MCP server. The MCP tools answer a language model: a
+  list shortens long descriptions, comments take a request for each task, and the creation date is
+  missing. The server also asks for an OAuth login, whose scope does not cover deletes.
+- The ID of a Todoist task is in its description, because Todoist has no field for it and a file here
+  would give each computer other IDs.
+- The status of a Todoist task is a section. A task is in one section at a time, while it can have
+  two labels, and the board of the project then shows the workflow.
+- The checklist of a Todoist task is text. Todoist completes the subtasks with their task, so a done
+  task would lose which items were open.
+- `D` completes a Todoist task, because Todoist cannot bring a deleted one back.
+- maestro runs `curl` as it runs `gh`, so it needs no HTTP client of its own.
+- Old task files are not copied to GitHub or Todoist. Their IDs are in branches, records and other tasks.
 - The back-ends are traits inside the binary. An HTTP server or outside programs would each add a
   process to manage, and maestro has no daemon.
 - Projects and tasks have separate traits, because maestro must read the entry of a project to know
@@ -1508,20 +1707,11 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   or docs change. Questions, reviews and investigations end without a PR, and `d` marks them done.
 - The agent writes such an answer as an HTML page outside the worktree: an untracked file there
   would block cleanup.
-- Pages, documents and other artifacts for review go to scena with `scena open <file>` when the
-  `scena` command is available. scena keeps its own copy of the page, so the review outlives the
-  file. Without scena, the agent publishes a Claude artifact. Markdown files meant for the repo
-  are committed, not reviewed this way.
-- Agents write their scena pages with the scena skill and `--taste index`, its Swiss grid with black
-  type and red accents. Without a taste the skill leaves the look to each agent. The prompt says
-  both "index" and "Swiss", because scena has no taste called `swiss`. A task that asks for another
-  taste or look gets that one. maestro writes the page of `maestro review` itself, so that page
-  keeps its own style sheet.
-- The agent opens web pages with `terminal-browser new-tab <url>` when the `terminal-browser`
-  command is available, so the page shows in a pane next to the agent. Without it, the agent uses
-  the default browser. With both commands, `scena open --no-browser --json <file>` prints the
-  review's `launcher_url`, and the agent opens that link with terminal-browser. `scena open` alone
-  would start the desktop browser.
+- Agents publish pages, documents and other artifacts for review as Claude artifacts. Markdown files
+  meant for the repo are committed, not reviewed this way.
+- The default prompt names no tool that you must install, such as scena or terminal-browser. If you
+  want agents to use one, add a rule to `task.md` and `temp.md`. `p` still uses both for the page of
+  a PR.
 - `p` opens the PR in maestro's tab because you review and merge from the task list. It used to
   switch to the agent's tab, and you had to find your way back for each PR.
 - The text above the diff is the comment that the agent writes when it opens the PR. The agent knows
@@ -1645,8 +1835,8 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
   read them itself.
 - Grilling and junji are plugins, built in and on by default. A launch mode is only a key, a few
   words and a block of rules, so a new one is a folder and not a change to maestro. The first pass
-  made only launch modes plugins. The GitHub back-end followed. The looks and the tool lines of the
-  work rules still need code, and a kind of plugin for them waits until there is a second case.
+  made only launch modes plugins. The GitHub back-end followed. The looks and the Todoist
+  back-end are still only code.
 - A back-end plugin is Rust compiled into maestro behind its name, and a folder for what needs no
   code: the manifest and the work rules of its tasks. An outside program would need a protocol for
   the eleven operations of `TaskBackend` and for its cache, since reads must return at once, and a
@@ -1656,9 +1846,9 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - The files back-end stays maestro's own, the default and always on. The GitHub back-end keeps the
   old task files in it, the CLI falls back to it without a `config.yml`, and without it maestro
   would have no tasks once every plugin is off.
-- What moved into the plugin is what needs no code: the work rules of an issue, from
-  `src/launch/prompt.rs` to `plugins/github/rules.md`, byte for byte. A test holds them to the old
-  text. `issues_repo` stays a key of the project, as `repo` is, so `config.yml` files keep working.
+- What moved into the plugin is what needs no code: the work rules of an issue, in
+  `plugins/github/rules.md`. They are not in `prompts/` of the maestro home, so they have one place.
+  A test holds them to their text from before the plugin. `issues_repo` stays a key of the project, as `repo` is, so `config.yml` files keep working.
   The `gh` calls stay in `src/gh/issue.rs`, beside those of pull requests: they share the runner,
   the errors and the fake `gh` of the tests.
 - The two rules of an issue differ by one sentence for an issue in `issues_repo`. Rules got sections
@@ -1689,7 +1879,12 @@ tmux session badge is `neon` and `page` in the dark mode, `spring` and `ink` in 
 - A name under `plugins:` that matches no plugin is an error, as unknown keys of `config.yml` are,
   so a typo does not leave a plugin on. It does not stop the projects from loading: the CLI and the
   TUI still work.
-- Templates know only `{{maestro}}` and `{{id}}`, and any other placeholder fails when the plugin is
+- The prompts are files in the maestro home, so a change needs no build. maestro writes them there,
+  so you edit a file that exists and do not have to find the default text first. The defaults stay
+  in the binary for a new home and for a deleted file.
+- A prompt file with an error stops the launch. With the default in its place, an agent would start
+  without your rules and you might not notice.
+- Rules know only `{{maestro}}` and `{{id}}`, and any other placeholder fails when the plugin is
   read, not in an agent's prompt. The task's title, branch and project are already in the prompt.
 - The web page gets the plugins from the server: their keys, labels and help, and for each task
   whether each one can run. A new plugin needs no change to the web app.

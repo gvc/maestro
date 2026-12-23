@@ -21,8 +21,10 @@ pub mod rex;
 mod rules;
 pub mod scena;
 pub mod store;
+mod template;
 #[cfg(test)]
 mod testkit;
+pub mod todoist;
 pub mod tui;
 pub mod usage;
 mod watch;

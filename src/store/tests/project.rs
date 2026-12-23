@@ -64,7 +64,7 @@ fn test_add_project_creates_config() {
         prefix: "APP".into(),
         ..Project::default()
     };
-    assert_eq!(cfg.projects, [want]);
+    assert_eq!(cfg.projects, [want, temp_project(s)]);
 }
 
 // go: internal/store TestAddProjectKeepsTheFile
@@ -100,7 +100,7 @@ projects:
     let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600, "permissions");
     let names: Vec<&str> = cfg.projects.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["alpha", "app", "zeta"]);
+    assert_eq!(names, ["alpha", "app", "temp", "zeta"]);
     let app = cfg.project("app").unwrap();
     assert_eq!(
         app.claude_config_dir,
@@ -371,10 +371,11 @@ projects:
         archived: true,
         backend: Backend::Files,
         issues_repo: String::new(),
+        todoist_project: String::new(),
     };
     assert_eq!(cfg.project("app"), Some(&changed));
     let names: Vec<&str> = cfg.projects.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["app", "beta", "zeta"]);
+    assert_eq!(names, ["app", "beta", "temp", "zeta"]);
 }
 
 /// The edits find the projects among the other keys, and leave `plugins:` as it is.
@@ -426,7 +427,7 @@ plugins:
         "model: haiku\n  app:\n    repo: ~/code/app\n    prefix: APP\n",
     );
     assert_eq!(read_config(s), want);
-    assert_eq!(cfg.projects.len(), 2);
+    assert_eq!(cfg.projects.len(), 3);
     assert!(!cfg.plugins["junji"].enabled);
     let edit = ProjectEdit {
         archived: Some(true),
@@ -689,4 +690,105 @@ fn a_project_with_launched_tasks_keeps_its_folders() {
         ..none()
     };
     s.edit_project("app", edit).unwrap();
+}
+
+#[test]
+fn the_built_in_project_is_there_without_a_config() {
+    let ps = project_store();
+    let s = &ps.s;
+    assert_eq!(s.config().unwrap().projects, [temp_project(s)]);
+    assert!(!s.home.join(CONFIG_FILE).exists());
+}
+
+#[test]
+fn the_first_change_of_the_built_in_project_writes_its_entry() {
+    let ps = project_store();
+    let s = &ps.s;
+    // No config.yml yet: the change makes it.
+    let edit = ProjectEdit {
+        model: Some("sonnet".into()),
+        ..ProjectEdit::default()
+    };
+    let cfg = s.edit_project("temp", edit).unwrap();
+    assert_eq!(
+        read_config(s),
+        "projects:\n  temp:\n    prefix: TMP\n    model: sonnet\n"
+    );
+    let want = Project {
+        model: "sonnet".into(),
+        ..temp_project(s)
+    };
+    assert_eq!(s.config().unwrap().projects, std::slice::from_ref(&want));
+    assert_eq!(cfg.projects, [want]);
+
+    // The entry goes after the other projects, and the plugins stay as they are.
+    let before = "projects:
+  beta:
+    repo: /src/beta   # mine
+
+plugins:
+  junji:
+    enabled: false
+";
+    write_config(s, before, 0o644);
+    let archive = |archived| ProjectEdit {
+        archived: Some(archived),
+        ..ProjectEdit::default()
+    };
+    let cfg = s.edit_project("temp", archive(true)).unwrap();
+    let archived = before.replace(
+        "# mine\n",
+        "# mine\n  temp:\n    prefix: TMP\n    archived: true\n",
+    );
+    assert_eq!(read_config(s), archived);
+    assert!(cfg.project("temp").unwrap().archived);
+    assert!(!cfg.plugins["junji"].enabled);
+
+    // A later change edits the entry, and an empty prefix is the built-in one.
+    let edit = ProjectEdit {
+        prefix: Some(String::new()),
+        ..archive(false)
+    };
+    let cfg = s.edit_project("temp", edit).unwrap();
+    assert_eq!(
+        read_config(s),
+        before.replace("# mine\n", "# mine\n  temp:\n    prefix: TMP\n")
+    );
+    assert_eq!(cfg.project("temp"), Some(&temp_project(s)));
+}
+
+#[test]
+fn the_built_in_project_keeps_its_name_and_its_folder() {
+    let ps = project_store();
+    let s = &ps.s;
+    write_config(s, "projects:\n  beta:\n    repo: /src/beta\n", 0o644);
+    let err = s
+        .add_project(Project {
+            name: "temp".into(),
+            ..app("~/code/app")
+        })
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "project temp is built in: e in the Projects view changes it"
+    );
+    let err = s
+        .add_project(Project {
+            name: "scratch".into(),
+            prefix: "TMP".into(),
+            ..app("~/code/app")
+        })
+        .unwrap_err();
+    assert_eq!(err.to_string(), "prefix TMP is taken by project temp");
+
+    let edit = ProjectEdit {
+        repo: Some("~/code/other".into()),
+        ..ProjectEdit::default()
+    };
+    let err = s.edit_project("temp", edit).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "project temp is built in: its folder cannot change"
+    );
+    assert!(!read_config(s).contains("temp"), "{}", read_config(s));
 }

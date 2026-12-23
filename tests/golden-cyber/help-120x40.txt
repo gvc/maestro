@@ -11,7 +11,7 @@ keys · esc close
 ┃   enter      launch, focus or resume      alt+backspace  delete the word before                                      ┃
 ┃   g          launch to grill              alt+delete     delete the word after                                       ┃
 ┃   J          launch to plan               enter          create, save or apply                                       ┃
-┃   p          show the PR here             ctrl+enter     create and launch                                           ┃
+┃   p, o       the PR here, on GitHub       ctrl+enter     create and launch                                           ┃
 ┃   m          merge the PR                 esc            cancel                                                      ┃
 ┃   s          put the agent to sleep                                                                                  ┃
 ┃   d          mark done, or clean up     Project and agent fields                                                     ┃

@@ -400,9 +400,10 @@ impl Board {
         let due: Vec<(Launch, PrState)> = st
             .launches
             .iter()
-            .filter(|(k, _)| {
+            .filter(|(k, rec)| {
                 let merge = st.merging.get(*k);
                 !st.over(k)
+                    && !rec.is_temp()
                     && !st.pr_checking.contains(*k)
                     && merge != Some(&Merge::Running)
                     && (merge.is_some() || PrState::due(st.prs.get(*k), st.agents.get(*k), now))

@@ -18,7 +18,8 @@ fn workbench_project() -> Project {
 }
 
 /// Runs `test` on a store with task files, then on one whose two projects share a back-end in
-/// memory, then on one whose two projects have issues on GitHub.
+/// memory, then on one whose two projects have issues on GitHub, then on one
+/// whose two projects have tasks in Todoist.
 fn on_each_task_backend(test: impl Fn(&Store)) {
     let (_home, files) = new_test_store();
     test(&files);
@@ -36,6 +37,11 @@ fn on_each_task_backend(test: impl Fn(&Store)) {
     test(&github);
     let written = github.home.join(PROJECTS_DIR).exists();
     assert!(!written, "issues went to files");
+
+    let (_home, _hub, todoist) = todoist_store();
+    test(&todoist);
+    let written = todoist.home.join(PROJECTS_DIR).exists();
+    assert!(!written, "Todoist tasks went to files");
 }
 
 fn new_task(s: &Store, title: &str) -> Task {
@@ -461,9 +467,11 @@ fn projects_are_added_and_edited_in_each_back_end() {
         };
         s.add_project(project("workbench", "")).unwrap();
         let cfg = s.add_project(project("maestro", "MAE")).unwrap();
+        // Only config.yml has the built-in project.
+        let added: Vec<&Project> = cfg.projects.iter().filter(|p| !p.is_temp()).collect();
         assert_eq!(
-            cfg.projects,
-            [project("maestro", "MAE"), project("workbench", "WOR")]
+            added,
+            [&project("maestro", "MAE"), &project("workbench", "WOR")]
         );
         assert_eq!(s.config().unwrap(), cfg);
 

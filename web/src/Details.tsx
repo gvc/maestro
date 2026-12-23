@@ -6,6 +6,9 @@ import { post, taskPath } from './server';
 import { cliTitle, type AgentCli, type Project, type Task } from './types';
 import { PR_GLYPHS, STATUS_GLYPHS, statusWord } from './views';
 
+/** Where the new tasks of a project go, by its back-end. */
+const BACKENDS = { files: 'files', github: 'GitHub issues', todoist: 'Todoist' };
+
 /** Tells the user why an action failed. */
 export type Report = (error: string) => void;
 
@@ -51,7 +54,7 @@ interface TaskDetailsProps extends ButtonsProps {
 }
 
 export function TaskDetails({ task, projectCli, onError, ...buttons }: TaskDetailsProps) {
-  const { issue, checklist, comments } = task;
+  const { issue, link, checklist, comments } = task;
   const ticked = checklist.filter((item) => item.done).length;
   // The CLI that its agent runs, else the one it would run. Claude Code goes without saying.
   const cli = task.launch?.agentCli ?? task.agentCli ?? projectCli;
@@ -74,6 +77,7 @@ export function TaskDetails({ task, projectCli, onError, ...buttons }: TaskDetai
               {!issue.mine && ' of another user'}
             </Link>
           )}
+          {link && <Link to={link}>in Todoist</Link>}
         </p>
         <h1>{task.title}</h1>
       </header>
@@ -135,7 +139,8 @@ function LaunchFacts({ task }: { task: Task }) {
   const { pr, stopped, cleanup } = launch;
   const rows: [string, ReactNode][] = [];
   if (agent) rows.push(['Agent', <AgentState agent={agent} />]);
-  if (stopped?.worktreeMissing) rows.push(['', 'Its worktree is missing.']);
+  const place = launch.temp ? 'folder' : 'worktree';
+  if (stopped?.worktreeMissing) rows.push(['', `Its ${place} is missing.`]);
   else if (stopped && stopped.changes > 0) {
     const files = stopped.changes === 1 ? '1 file' : `${stopped.changes} files`;
     rows.push(['', `It left uncommitted changes in ${files}.`]);
@@ -155,8 +160,8 @@ function LaunchFacts({ task }: { task: Task }) {
     ]);
   } else if (launch.prChecked && !launch.prError) rows.push(['PR', 'none']);
   if (launch.prError) rows.push(['', <Problem>{launch.prError}</Problem>]);
-  rows.push(['Branch', <code>{launch.branch}</code>]);
-  rows.push(['Worktree', <code>{launch.worktree}</code>]);
+  if (!launch.temp) rows.push(['Branch', <code>{launch.branch}</code>]);
+  rows.push([launch.temp ? 'Folder' : 'Worktree', <code>{launch.worktree}</code>]);
   if (cleanup?.running) rows.push(['Cleanup', 'running']);
   else if (cleanup?.error) rows.push(['Cleanup', <Problem>{cleanup.error}</Problem>]);
   else if (cleanup?.kept) rows.push(['Cleanup', `kept the worktree: ${cleanup.kept}`]);
@@ -255,14 +260,16 @@ export function ProjectDetails({ project: p, onEdit, onArchive }: ProjectDetails
     .filter((status) => p.counts[status])
     .map((status) => `${p.counts[status]} ${statusWord(status)}`);
   const rows: [string, ReactNode][] = [
-    ['Repo', <code>{p.repo}</code>],
+    p.builtIn
+      ? ['Folder', <><code>{p.repo}</code> · built-in</>]
+      : ['Repo', <code>{p.repo}</code>],
     ['Prefix', <code>{p.prefix}</code>],
     ['Agent', cliTitle(p.agentCli)],
     ['Claude dir', p.claudeConfigDir ? <code>{p.claudeConfigDir}</code> : 'default'],
     ['Permissions', p.permissionMode || 'default'],
     ['Model', p.model || 'default'],
     ['Done tasks', p.keepDoneDays ? `kept ${p.keepDoneDays} days` : 'kept 7 days'],
-    ['New tasks', p.issues ? 'GitHub issues' : 'files'],
+    ['New tasks', BACKENDS[p.backend]],
     ['Tasks', counts.join(', ') || 'none'],
   ];
   return (
