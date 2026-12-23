@@ -11,13 +11,14 @@ use crate::agents::{self, TASK_ENV};
 use crate::claude::Payload;
 use crate::error::{Error, ErrorKind, Result, quote};
 use crate::exec::{self, Deadline};
-use crate::launch::{Launcher, write_missing_prompts};
+use crate::launch::{Launcher, Prompts, write_missing_prompts};
 use crate::store::{self, AgentCli, Config, Status, Store, valid_id};
 use crate::{gh, rex, tui, usage, web};
 
 /// The usage text, printed by `maestro help` and after a usage error.
 pub const USAGE_TEXT: &str = "usage:
   maestro                          open the task list
+  maestro setup                    write the missing prompt files to the maestro home, to edit them there
   maestro new <project> <title> [--backlog] [--agent <CLI>] [-]
                                    create a task and print its ID (with -, its description is read from stdin)
   maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
@@ -101,6 +102,19 @@ fn run(
     };
     match cmd {
         "help" | "-h" | "--help" => Ok(print(&mut stdout, USAGE_TEXT)?),
+        "setup" => {
+            if !rest.is_empty() {
+                return Err(Failure::Usage("setup takes no arguments".into()));
+            }
+            let store = open_store(getenv)?;
+            for (path, written) in write_missing_prompts(&store.home)? {
+                let what = if written { "wrote" } else { "kept" };
+                print(&mut stdout, &format!("{what} {}\n", path.display()))?;
+            }
+            // A kept file may have an error, which would stop the next launch.
+            Prompts::load(&store.home)?;
+            Ok(())
+        }
         "new" => {
             let mut status = Status::Todo;
             // Stdin is read only on request. The stdin of an agent's shell can be a socket that

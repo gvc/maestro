@@ -74,7 +74,9 @@ folder and the launch record.
 3. In each project repository, ignore the worktree folder: add `.claude/worktrees/` to
    `.gitignore` or `.git/info/exclude`. maestro does not edit either file.
 4. Write `~/.maestro/config.yml` (below), or add projects from the TUI with `N`.
-5. Optional: turn on Rex's Remote Control setting in each Rex app you drive maestro from (on iOS:
+5. Optional: run `maestro setup` to write the agents' prompts to `~/.maestro/prompts/`, then edit
+   them (see Prompts). maestro also does this when it opens.
+6. Optional: turn on Rex's Remote Control setting in each Rex app you drive maestro from (on iOS:
    Settings, General). Without it, `enter` and `p` make the tab active in its Rex session but cannot
    switch the Rex app to it.
 
@@ -605,6 +607,7 @@ done and cleans them up. While none is open, the server does.
 
 ```
 maestro                          open the task list
+maestro setup                    write the missing prompt files to the maestro home, to edit them there
 maestro new <project> <title> [--backlog] [--agent <CLI>] [-]
                                  create a task and print its ID (with -, its description is read from stdin)
 maestro comment <ID> [text...]   append a comment to the task (text read from stdin when omitted)
@@ -836,9 +839,12 @@ restart. Agents that already run keep the prompt they got.
   and `temp.md` must have it. `{{maestro}}` is the path of the maestro binary, quoted for the shell.
 - Any other `{{...}}` is an error. A file with an error stops the launch, and the message names the
   file.
-- The TUI and `maestro web` write the missing files when they start, with the default text from
-  `prompts/` of this repository. They never change a file that is there. To get a default back,
-  delete the file. Until the next start, launches use the default from the binary.
+- `maestro setup` writes the missing files, with the default text from `prompts/` of this repository.
+  It prints `wrote` or `kept` for each file, and fails when a file has an error. The TUI and
+  `maestro web` also write the missing files when they start. None of them changes a file that is
+  there.
+- To get a default back, delete the file and run `maestro setup`. While a file is missing, launches
+  use the default from the binary.
 - An empty `issue.md` or `issue-other-repo.md` adds nothing.
 - maestro depends on some of the rules. Without `maestro waiting`, a task that waits for your answer
   shows as ready. Without `maestro comment` and `maestro review`, the page of a pull request has no

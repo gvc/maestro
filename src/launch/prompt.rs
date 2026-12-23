@@ -12,7 +12,7 @@
 use std::fmt::Write;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
 use crate::gotime;
@@ -80,12 +80,15 @@ impl File {
 }
 
 /// Writes the prompts that are missing in the maestro home `home`, with their default text.
-pub fn write_missing_prompts(home: &Path) -> Result<()> {
+/// Returns the path of each prompt, and whether this call wrote it.
+pub fn write_missing_prompts(home: &Path) -> Result<Vec<(PathBuf, bool)>> {
     let dir = home.join(PROMPTS_DIR);
     fs::create_dir_all(&dir).map_err(|e| Error::path("mkdir", &dir, &e))?;
+    let mut files = Vec::new();
     for file in [TASK, TEMP, ISSUE, ISSUE_OTHER_REPO] {
         let path = dir.join(file.name);
         if fs::symlink_metadata(&path).is_ok() {
+            files.push((path, false));
             continue;
         }
         // A link puts the whole text in place in one step, and fails when a file is there by now.
@@ -97,10 +100,10 @@ pub fn write_missing_prompts(home: &Path) -> Result<()> {
             Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
                 return Err(Error::path("write", &path, &e));
             }
-            _ => {}
+            linked => files.push((path, linked.is_ok())),
         }
     }
-    Ok(())
+    Ok(files)
 }
 
 /// The text of the prompts, with their placeholders.

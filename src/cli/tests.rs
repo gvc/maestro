@@ -107,6 +107,42 @@ fn test_comment_from_args() {
     );
 }
 
+#[test]
+fn setup_writes_the_missing_prompts_and_keeps_the_others() {
+    let e = new_env();
+    let prompts = Path::new(&e.home).join("prompts");
+    let names = ["task.md", "temp.md", "issue.md", "issue-other-repo.md"];
+    let lines = |what: [&str; 4]| -> String {
+        let lines = what.iter().zip(names);
+        lines
+            .map(|(what, name)| format!("{what} {}\n", prompts.join(name).display()))
+            .collect()
+    };
+    assert_eq!(
+        e.run("", &["setup"]),
+        (0, lines(["wrote"; 4]), String::new())
+    );
+
+    // A second run restores a deleted file and leaves an edited one alone.
+    fs::write(prompts.join("task.md"), "Mine: {{task}}\n").unwrap();
+    fs::remove_file(prompts.join("temp.md")).unwrap();
+    let want = lines(["kept", "wrote", "kept", "kept"]);
+    assert_eq!(e.run("", &["setup"]), (0, want, String::new()));
+    let task = fs::read_to_string(prompts.join("task.md")).unwrap();
+    assert_eq!(task, "Mine: {{task}}\n");
+
+    // An error in an edited file shows now, not at the next launch.
+    fs::write(prompts.join("task.md"), "Do it.\n").unwrap();
+    let (code, _, err) = e.run("", &["setup"]);
+    assert!(code == 1 && err.contains("task.md: no {{task}}"), "{err}");
+
+    let (code, _, err) = e.run("", &["setup", "now"]);
+    assert!(
+        code == 2 && err.contains("setup takes no arguments"),
+        "{err}"
+    );
+}
+
 // go: internal/cli TestCommentFromStdin
 #[test]
 fn test_comment_from_stdin() {
